@@ -33,3 +33,34 @@ test('2.0 source and package declare GPL v3 only and retain prior ISC notice wit
  assert.match(workflow,/gh release create[^\n]*"release-output\/\$source_archive"/);
  assert.equal(lock.packages['node_modules/jszip'].license,'(MIT OR GPL-3.0-or-later)');
 });
+
+test('native SBOM inventory distinguishes missing, possible source-review alternatives and exact version source hints',()=>{
+ const {inventory,render}=require('../../scripts/native-license-inventory.cjs');
+ const rows=inventory(JSON.stringify({bomFormat:'CycloneDX',components:[
+  {name:'lib',version:'1.2.3',purl:'pkg:cargo/lib@1.2.3',licenses:[{expression:'MPL-2.0'}]},
+  {name:'alt',version:'2.0.0',licenses:[{expression:'MIT OR GPL-3.0-or-later'}]},
+  {name:'missing',version:'1.0.0',purl:'pkg:cargo/missing@9.0.0'},
+  {name:'permissive',licenses:[{license:{id:'MIT'}}]}
+ ]}));
+ assert.equal(rows.find(x=>x.name==='alt').flag,'source-license-review');
+ assert.equal(rows.find(x=>x.name==='missing').flag,'missing-license-review');
+ assert.equal(rows.find(x=>x.name==='missing').sourceHint,null);
+ assert.equal(rows.find(x=>x.name==='lib').sourceHint,'https://crates.io/crates/lib/1.2.3');
+ assert.match(render(rows),/4 components; 1 missing declarations; 2 possible source-license review entries/);
+ assert.throws(()=>inventory('{"bomFormat":"CycloneDX","components":[{"name":"bad\\nname"}]}'),/safe name/);
+ const actual=collect();assert.ok(actual.nativeReviews.length>0);assert.match(actual.text,/Native source-license review:/);assert.match(actual.text,/not verified matching source/);
+});
+
+test('pinned native source review uses exact versions, rejects changed archives, and publishes a separate source asset',t=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{createHash}=require('node:crypto');
+ const {checked,fileFor}=require('../../scripts/prepare-native-sources.cjs'),manifest=require('../../licenses/canvas-1.1.1-source-manifest.json');
+ assert.equal(manifest.crates.length,4);assert.equal(manifest.upstream,'@napi-rs/canvas@1.1.1');
+ for(const c of manifest.crates)assert.match(fileFor(c),/\.crate$/);
+ assert.throws(()=>fileFor({name:'../escape',version:'1.0.0',sha256:'0'.repeat(64)}),/Invalid/);
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shinian-source-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));const f=path.join(dir,'sample.crate');fs.writeFileSync(f,'source');
+ const hash=createHash('sha256').update('source').digest('hex');assert.equal(checked(f,hash).toString(),'source');fs.writeFileSync(f,'modified');assert.throws(()=>checked(f,hash),/checksum mismatch/);
+ const workflow=fs.readFileSync(path.join(__dirname,'../../.github/workflows/ci.yml'),'utf8');
+ assert.match(workflow,/prepare-native-sources\.cjs native-source-staging --online/);
+ assert.match(workflow,/sha256sum[^\n]*"\$native_source_archive"/);
+ assert.match(workflow,/gh release create[^\n]*"release-output\/\$native_source_archive"/);
+});

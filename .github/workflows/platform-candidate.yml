@@ -26,6 +26,12 @@ on:
       - 'src/main/linux-trash-review.js'
       - 'src/main/mac-trash-review.js'
       - 'src/main/release-check.js'
+      - 'scripts/collect-notices.cjs'
+      - 'scripts/native-license-inventory.cjs'
+      - 'scripts/prepare-native-sources.cjs'
+      - 'licenses/canvas-1.1.1-source-manifest.json'
+      - 'licenses/MPL-2.0-*.txt'
+      - 'tests/unit/third-party-notices.test.js'
       - 'tests/unit/release-check.test.js'
       - 'tests/unit/mac-trash-review.test.js'
       - 'src/main/app-sweep-review.js'
@@ -145,7 +151,14 @@ jobs:
               exit "$status"
             }
             trap cleanup_cross_volume EXIT
-            HAZEL_CROSS_VOLUME_TEST_ROOT="$mount" npm test
+            # Intel hosted runners can saturate native framework initialization
+            # when all file-system suites run concurrently. Keep every case and
+            # the same production 60-second limit; bound only test-runner parallelism.
+            if [ "${{ matrix.arch }}" = x64 ]; then
+              HAZEL_CROSS_VOLUME_TEST_ROOT="$mount" npm test -- --test-concurrency=2
+            else
+              HAZEL_CROSS_VOLUME_TEST_ROOT="$mount" npm test
+            fi
           else
             HAZEL_CROSS_VOLUME_TEST_ROOT=/dev/shm npm test
           fi

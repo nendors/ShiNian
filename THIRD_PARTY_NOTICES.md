@@ -70,3 +70,8 @@
 
 ## 构建产物许可证据
 `npm run pack` 从本次实际安装的运行时依赖收集顶层及嵌套许可证、通知和本地原生 SBOM；如包缺失明确许可文件且无已核对上游补充资料，停止打包。生成的 `THIRD_PARTY_LICENSES.txt` 随安装包附带，实际原生安装和Windows升级验收复核该文件与构建证据的SHA256。补充来源见 [licenses/README.md](licenses/README.md)。此证据不代表未列出的原生传递组件已经通过法律审核。
+
+### 原生组件待核验清单
+安装包随附证据新增实际原生 CycloneDX SBOM 的逐项审查摘要：未声明许可、可能涉及源码提供的许可分支（包括可选许可组合）单独标识，并列出从确切 Cargo purl 推导的版本定位线索，不声称线索已验证为对应源码或许可已满足。当前 Linux x64 的实际 canvas SBOM 有138项，其中9项未声明、4项标记MPL-2.0；这些以及其他平台实际清单必须独立完成原文、对应源码、通知与发行义务核验，不能只用项目 GPL 源码包代替第三方义务。
+
+对上述四个 MPL-2.0 条目，已从发布标签 v1.1.1 对应的 Canvas Cargo.lock 和官方 crates.io registry index 核对确切版本及 SHA-256，并实际下载四份未修改 registry .crate 源码归档逐一比对通过。Manifest、原始 MPL 许可文本见 [licenses/README.md](licenses/README.md)。正式发行步骤生成独立 native-sources.tar.gz 附件并列入 SHA256SUMS；该范围只覆盖这四个已核验条目，不代替其他原生及 Electron/Chromium 传递许可与源码审查。

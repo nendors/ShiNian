@@ -3,6 +3,7 @@
 // packages; do not scan user folders or copy arbitrary dependency source.
 const fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..'),lock=require('../package-lock.json');
+const nativeInventory=require('./native-license-inventory.cjs');
 const maxFile=12*1024*1024,maxTotal=48*1024*1024;
 const supplemental={
  '@nodable/entities':['nodable-entities-MIT.txt'],
@@ -12,7 +13,7 @@ const supplemental={
 };
 const noticeName=/^(?:licen[cs]e|notice|copying|copyright)(?:$|[._-])/i;
 function collect(project=root){
- const depRoot=fs.realpathSync(path.join(project,'node_modules')),blocks=[],summary=[];let total=0;
+ const depRoot=fs.realpathSync(path.join(project,'node_modules')),blocks=[],summary=[],nativeReviews=[];let total=0;
  function add(label,file){
   const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.size>maxFile)throw Error('Unsafe notice file: '+label);
   const content=fs.readFileSync(file,'utf8');total+=Buffer.byteLength(content);if(total>maxTotal)throw Error('Notice aggregate too large');
@@ -37,7 +38,7 @@ function collect(project=root){
   const pkg=JSON.parse(fs.readFileSync(path.join(canonical,'package.json'),'utf8'));
   if(pkg.version!==record.version)throw Error('Dependency version mismatch: '+key);
   const notices=[];visit(canonical,'',notices);let licenseFiles=0;
-  for(const item of notices.sort((a,b)=>a.label.localeCompare(b.label))){add(pkg.name+'@'+pkg.version+'/'+item.label,item.target);if(noticeName.test(path.basename(item.label)))licenseFiles++;}
+  for(const item of notices.sort((a,b)=>a.label.localeCompare(b.label))){add(pkg.name+'@'+pkg.version+'/'+item.label,item.target);if(noticeName.test(path.basename(item.label)))licenseFiles++;if(item.label.endsWith('sbom.cdx.json')){const rows=nativeInventory.inventory(fs.readFileSync(item.target,'utf8'));nativeReviews.push({package:pkg.name,version:pkg.version,rows});}}
   const supplement=[...(supplemental[pkg.name]||[])];
   if(pkg.name.startsWith('@napi-rs/canvas-')){supplement.push('skia-BSD-3-Clause.txt');add(pkg.name+' — parent MIT license',path.join(depRoot,'@napi-rs/canvas/LICENSE'));}
   if(pkg.name==='@napi-rs/canvas')supplement.push('skia-BSD-3-Clause.txt');
@@ -58,8 +59,10 @@ function collect(project=root){
  add('ShiNian legacy ISC copyright and permission notice',path.join(project,'licenses','ShiNian-1.x-ISC.txt'));
  add('ShiNian third-party attribution',path.join(project,'THIRD_PARTY_NOTICES.md'));
  add('Supplemental license sources',path.join(project,'licenses','README.md'));
+ for(const name of ['canvas-1.1.1-source-manifest.json','MPL-2.0-cssparser.txt','MPL-2.0-dtoa-short.txt'])add('Pinned native source evidence: '+name,path.join(project,'licenses',name));
  const header='ShiNian — bundled third-party license and notice evidence\nRuntime packages installed for this build: '+summary.length+'\nElectron and Chromium notices are distributed with the standard Electron runtime. Native SBOM records, where provided, supplement these texts; a separate native transitive license review remains necessary before formal distribution.\n'+summary.map(x=>x.name+'@'+x.version+' | '+x.declared+' | '+x.notices+' license/notice files, '+x.supplement+' supplements'+(x.sbom?', SBOM':'')).join('\n')+'\n';
- return {summary,text:header+blocks.join('')};
+ const review=nativeReviews.map(x=>'\n===== Native source-license review: '+x.package+'@'+x.version+' =====\n'+nativeInventory.render(x.rows)+'\n').join('');
+ return {summary,nativeReviews,text:header+review+blocks.join('')};
 }
 if(require.main===module){const result=collect();const out=path.join(root,'artifacts','THIRD_PARTY_LICENSES.txt');fs.mkdirSync(path.dirname(out),{recursive:true});fs.writeFileSync(out,result.text);console.log('Bundled license notices:',result.summary.length,'packages,',Buffer.byteLength(result.text),'bytes');}
 module.exports={collect};
