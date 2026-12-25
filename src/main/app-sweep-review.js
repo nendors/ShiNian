@@ -41,7 +41,7 @@ function normalizeInventory(raw){
   const id=hash(key.toLowerCase());const prior=byId.get(id);if(prior&&(prior.name!==name||prior.publisher!==publisher)){complete=false;continue;}
   byId.set(id,{id,name,publisher});
  }
- const diagnostics={};for(const key of ['rootsUnavailable','unsafeRoot','systemAliases','localAliases','unknownAliases','nonDirectoryBundles','unreadableBundles','changedRoots','budgetExceeded','ignoredIds','duplicateIds']){
+ const diagnostics={};for(const key of ['rootsUnavailable','unsafeRoot','systemAliases','localAliases','unknownAliases','aliasChanged','aliasOutsideRoot','aliasNested','aliasUnverifiedTarget','nonDirectoryBundles','unreadableBundles','changedRoots','budgetExceeded','ignoredIds','duplicateIds']){
   const v=raw.diagnostics?.[key];if(Number.isSafeInteger(v)&&v>=0&&v<=LIMIT+1)diagnostics[key]=v;
  }
  return{complete,apps:[...byId.values()],...(Object.keys(diagnostics).length?{diagnostics}:{})};

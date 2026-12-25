@@ -28,7 +28,7 @@ async function bundleId(dir,extract=extractBundleId){
  }finally{await h.close();}
 }
 async function probeMac({roots=['/Applications',path.join(os.homedir(),'Applications')],extract=extractBundleId}={}){
- const apps=[],ids=new Set(),started=Date.now(),diagnostics={rootsUnavailable:0,unsafeRoot:0,systemAliases:0,localAliases:0,unknownAliases:0,nonDirectoryBundles:0,unreadableBundles:0,changedRoots:0,budgetExceeded:0,ignoredIds:0,duplicateIds:0};let complete=true,count=0;
+ const apps=[],ids=new Set(),started=Date.now(),diagnostics={rootsUnavailable:0,unsafeRoot:0,systemAliases:0,localAliases:0,unknownAliases:0,aliasChanged:0,aliasOutsideRoot:0,aliasNested:0,aliasUnverifiedTarget:0,nonDirectoryBundles:0,unreadableBundles:0,changedRoots:0,budgetExceeded:0,ignoredIds:0,duplicateIds:0};let complete=true,count=0;
  for(const [index,root] of roots.entries()){
   let st;try{st=await lstatExact(root);}catch(e){if(e.code==='ENOENT'&&index>0)continue;diagnostics.rootsUnavailable++;complete=false;continue;}
   if(!st.isDirectory()||st.isSymbolicLink()){diagnostics.unsafeRoot++;complete=false;continue;}
@@ -42,7 +42,7 @@ async function probeMac({roots=['/Applications',path.join(os.homedir(),'Applicat
      try{const file=path.join(root,item.name),identity=await lstatExact(file),raw=await fs.readlink(file);
       if(!identity.isSymbolicLink()||!sameRevision(identity,await lstatExact(file))||raw.length>4096)throw Error('替身已变化');
       aliases.push({file,identity,raw});
-     }catch{diagnostics.unknownAliases++;complete=false;}
+     }catch{diagnostics.unknownAliases++;diagnostics.aliasChanged++;complete=false;}
      continue;
     }
     if(!item.isDirectory()){diagnostics.nonDirectoryBundles++;complete=false;continue;}
@@ -63,13 +63,21 @@ async function probeMac({roots=['/Applications',path.join(os.homedir(),'Applicat
    for(const a of aliases){
     try{
      if(Date.now()-started>=15000){diagnostics.budgetExceeded=1;complete=false;break;}
-     if(!sameRevision(a.identity,await lstatExact(a.file))||await fs.readlink(a.file)!==a.raw)throw Error('替身已变化');
+     if(!sameRevision(a.identity,await lstatExact(a.file))||await fs.readlink(a.file)!==a.raw){diagnostics.aliasChanged++;diagnostics.unknownAliases++;complete=false;continue;}
      if(/^\/System\/(?:Applications|Volumes\/Preboot\/Cryptexes\/App\/System\/Applications)\/[^/]+\.app$/i.test(a.raw)){diagnostics.systemAliases++;continue;}
-     const leaf=path.isAbsolute(a.raw)?(path.dirname(a.raw)===root?a.raw.slice(root.length+1):null):a.raw;
-     const target=leaf&&/^[^/\\]+\.app$/i.test(leaf)?direct.get(leaf):null;
-     if(!target||!sameRevision(target.identity,await lstatExact(target.target)))throw Error('不明替身目标');
+     let leaf=a.raw;
+     if(path.isAbsolute(leaf)){
+      if(path.dirname(leaf)!==root){diagnostics.aliasOutsideRoot++;diagnostics.unknownAliases++;complete=false;continue;}
+      leaf=leaf.slice(root.length+1);
+     }else if(leaf.startsWith('./'))leaf=leaf.slice(2);
+     // Only an optional single lexical ./ prefix is equivalent to a direct
+     // child. No normalization of ../, nested or chained links.
+     if(!/^[^/\\]+\.app$/i.test(leaf)){diagnostics.aliasNested++;diagnostics.unknownAliases++;complete=false;continue;}
+     const target=direct.get(leaf);
+     if(!target){diagnostics.aliasUnverifiedTarget++;diagnostics.unknownAliases++;complete=false;continue;}
+     if(!sameRevision(target.identity,await lstatExact(target.target))){diagnostics.aliasChanged++;diagnostics.unknownAliases++;complete=false;continue;}
      diagnostics.localAliases++;
-    }catch{diagnostics.unknownAliases++;complete=false;}
+    }catch{diagnostics.unknownAliases++;diagnostics.aliasChanged++;complete=false;}
    }
    await recheck(parents);if(!sameRevision(st,await lstatExact(root))){diagnostics.changedRoots++;complete=false;}
   }catch{diagnostics.unsafeRoot++;complete=false;}
