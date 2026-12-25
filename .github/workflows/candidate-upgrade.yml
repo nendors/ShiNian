@@ -4,6 +4,7 @@ on:
     branches: [develop]
     paths:
       - 'tests/desktop/installed-upgrade.cjs'
+      - 'tests/desktop/platform-install.cjs'
       - '.github/workflows/candidate-upgrade.yml'
       - '.github/workflows/ci.yml'
       - 'scripts/validate-release-evidence.cjs'

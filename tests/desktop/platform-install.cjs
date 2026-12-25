@@ -65,6 +65,7 @@ async function launch(){
  assert.ok(result?.target&&result.undoFingerprint&&!result.error&&!result.skipped);assert.equal(await fs.readFile(result.target,'utf8'),'native installed package fixture');assert.equal(await fs.readFile(fixture,'utf8'),'native installed package fixture');
  const saved=await c.eval('api.state()');assert.equal(saved.history.length,1);assert.equal((await c.eval('api.historyArchiveStatus()')).committed.count,1);mark('actual native package launch, preload, safe file copy and independent history',{history:1});
  assert.equal(saved.startupPlatform,platform);assert.equal(saved.startupAvailable,true);
+ let macBaseline=null;
  if(platform==='linux'){
   // Isolated genuine desktop trash directory: test the installed package's
   // preload/IPC route, not the runner's personal trash or a mocked response.
@@ -80,8 +81,19 @@ async function launch(){
   const registration=path.join(env.XDG_CONFIG_HOME,'autostart','com.hinto.shinian.desktop');assert.equal(await exists(registration),false);
   await c.eval('api.preferences({startup:true})');assert.equal((await c.eval('api.state()')).startup,true);assert.match(await fs.readFile(registration,'utf8'),/X-ShiNian-Managed=true/);
   await c.eval('api.preferences({startup:false})');assert.equal((await c.eval('api.state()')).startup,false);assert.equal(await exists(registration),false);mark('actual Linux private XDG registration and removal verified');
- }else mark('actual macOS main-app login status inspected without changing runner login settings',{status:saved.startupStatus});
+ }else {
+  mark('actual macOS main-app login status inspected without changing runner login settings',{status:saved.startupStatus});
+  // Actual installed application path through preload/IPC; the runner is
+  // disposable. Only app identifiers, never any user's documents or deletion.
+  const macDb=path.join(profile,'.shinian-mac-app-sweep.sqlite'),review=await c.eval('api.appSweepReview()');
+  assert.equal(review.supported,true);assert.ok(Number.isInteger(review.currentCount));assert.equal(review.knownCount,0);assert.equal(review.candidates.length,0);assert.equal(await exists(macDb),false);
+  if(review.complete){const captured=await c.eval('api.appSweepCapture()');assert.ok(captured.supported&&captured.knownCount>=captured.currentCount);macBaseline=captured.knownCount;assert.ok(await exists(macDb));}
+  mark('actual installed macOS app inventory read-only review',{complete:review.complete,baseline:macBaseline});
+ }
+
 
  await stop();await install(secondary);c=await launch();state=await c.eval('api.state()');assert.deepEqual(state.history.map(h=>h.id),saved.history.map(h=>h.id));assert.equal((await c.eval('api.historyArchiveStatus()')).committed.count,1);
+ if(platform==='linux'){const repeat=await c.eval('api.reviewRecycle({days:30,limitGB:1})');assert.equal(repeat.complete,true);assert.equal(repeat.totalCount,1);assert.equal(repeat.candidates[0].name,'final.txt');assert.equal(await fs.readFile(path.join(env.XDG_DATA_HOME,'Trash','files','id-1'),'utf8'),'local package fixture');mark('actual Linux secondary package preserves isolated trash metadata');}
+ else{const review=await c.eval('api.appSweepReview()');assert.equal(review.supported,true);assert.equal(review.knownCount,macBaseline??0);mark('actual macOS secondary package preserves local app baseline',{baseline:macBaseline});}
  const undo=await c.eval('api.undo('+JSON.stringify(result.id)+')');assert.ok(undo.undoneAt);assert.equal(await exists(fixture),true);assert.equal(await exists(result.target),false);mark('actual package replacement, restart and persisted undo worked');report.success=true;
 })().catch(e=>{report.success=false;report.error=e.stack||String(e);console.error('NATIVE PACKAGE FAIL',report.error);process.exitCode=1;}).finally(async()=>{await stop();if(mount){try{cmd('hdiutil',['detach',mount]);}catch{}}if(root)await fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:200}).catch(()=>{});await fs.writeFile(process.env.HAZEL_NATIVE_REPORT||'native-package-report.json',JSON.stringify(report,null,2));console.log('NATIVE PACKAGE RESULT',report.success?'PASS':'FAIL');});

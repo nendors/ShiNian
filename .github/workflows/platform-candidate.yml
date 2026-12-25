@@ -22,6 +22,14 @@ on:
       - 'src/main/platform-link.js'
       - 'scripts/start.js'
       - 'tests/desktop/platform-install.cjs'
+      - 'src/main/recycle-review.js'
+      - 'src/main/linux-trash-review.js'
+      - 'src/main/app-sweep-review.js'
+      - 'src/main/mac-app-sweep.js'
+      - 'src/renderer/components/RecycleReviewPanel.jsx'
+      - 'src/renderer/components/AppSweepPanel.jsx'
+      - 'tests/unit/linux-trash-review.test.js'
+      - 'tests/unit/mac-app-sweep.test.js'
       - '.github/workflows/platform-candidate.yml'
   workflow_dispatch:
   workflow_call:

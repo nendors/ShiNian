@@ -2,7 +2,8 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const workflows=path.join(__dirname,'../../.github/workflows');
 const sources={
- 'candidate-upgrade.yml':['tests/desktop/installed-upgrade.cjs','src/main/recycle-review.js','src/main/linux-trash-review.js','src/main/app-sweep-review.js','src/main/mac-app-sweep.js','src/main/cloud-files.js'],
+ 'candidate-upgrade.yml':['tests/desktop/installed-upgrade.cjs','tests/desktop/platform-install.cjs','src/main/recycle-review.js','src/main/linux-trash-review.js','src/main/app-sweep-review.js','src/main/mac-app-sweep.js','src/main/cloud-files.js'],
+ 'platform-candidate.yml':['tests/desktop/platform-install.cjs','src/main/linux-trash-review.js','src/main/mac-app-sweep.js','tests/unit/linux-trash-review.test.js','tests/unit/mac-app-sweep.test.js'],
  'integrated-soak.yml':['src/main/exact-stat.js','src/main/workflow-wait.js','src/main/cloud-files.js','src/main/sync-protection.js'],
  'performance-compare.yml':['src/main/exact-stat.js','src/main/source-monitor.js','src/main/cloud-files.js','src/main/sync-protection.js'],
 };
