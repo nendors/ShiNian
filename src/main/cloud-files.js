@@ -5,9 +5,22 @@ const {protectedRoot}=require('./sync-protection');
 
 // FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE
 const RECALL_FLAGS = 0x400000 | 0x40000 | 0x1000;
+const REPARSE_POINT = 0x400;
+const PATH_LIMIT = 4096;
+const ENUMERATION_LIMIT = 20000;
+const validAttribute = n => Number.isInteger(n) && n >= 0 && n <= 0x7fffffff;
+// Unknown/ambiguous provider data may not authorize a content read.
+function isStrictUnknown(n) {
+  return !validAttribute(n) || n===0 || (n & REPARSE_POINT)!==0;
+}
+function parseAttributes(output,count) {
+  const lines=output.split(/\r?\n/).filter(line=>line.trim()!=='');
+  if(lines.length!==count || lines.some(line=>!/^\d{1,10}$/.test(line)||!validAttribute(Number(line))))throw new Error('云盘文件状态返回无效');
+  return lines.map(Number);
+}
 
 function isOnlineOnly(attributes) {
-  return Number.isInteger(attributes) && attributes > 0 && (attributes & RECALL_FLAGS) !== 0;
+  return validAttribute(attributes) && attributes > 0 && (attributes & RECALL_FLAGS) !== 0;
 }
 
 function syncRoots(env = process.env) {
@@ -31,11 +44,18 @@ function isUnderRoot(file, roots) {
 // enumerates descendant metadata without opening streams and stops at the first placeholder.
 // Paths travel as base64 UTF-8 JSON so non-ASCII names are not mangled by the console code page.
 function readAttributes(files, { timeoutMs = 20000 } = {}) {
+  if (!Array.isArray(files) || files.length>PATH_LIMIT || files.some(file=>typeof file!=='string'||!path.isAbsolute(file)||file.length>32767||/[\x00-\x1f]/.test(file)))return Promise.reject(new Error('云盘状态查询路径无效或超过限制'));
+  if(!files.length)return Promise.resolve([]);
+  if(!Number.isFinite(timeoutMs)||timeoutMs<=0||timeoutMs>60000)return Promise.reject(new Error('云盘状态查询超时配置无效'));
+  const input=Buffer.from(JSON.stringify(files),'utf8').toString('base64');
+  if(input.length>16*1024*1024)return Promise.reject(new Error('云盘状态查询输入超过限制'));
+  const binary=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
   const script = [
     "$ErrorActionPreference = 'Stop'",
     '$raw = [Console]::In.ReadToEnd().Trim()',
     '$json = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($raw))',
     '$paths = ConvertFrom-Json $json',
+    `$remaining = ${ENUMERATION_LIMIT}`,
     `$flags = ${RECALL_FLAGS}`,
     'foreach ($p in $paths) {',
     '  try {',
@@ -50,11 +70,13 @@ function readAttributes(files, { timeoutMs = 20000 } = {}) {
     '        $stack.RemoveAt($last)',
     '        try {',
     '          foreach ($f in [System.IO.Directory]::EnumerateFiles($dir)) {',
-    '            try { if (([int][System.IO.File]::GetAttributes($f) -band $flags) -ne 0) { $found = $true; break } } catch { $found = $true; break }',
+    '            if ($remaining -le 0) { $found = $true; break }; $remaining--',
+    '            try { if (([int][System.IO.File]::GetAttributes($f) -band ($flags -bor 1024)) -ne 0) { $found = $true; break } } catch { $found = $true; break }',
     '          }',
     '          if (-not $found) {',
     '            foreach ($sub in [System.IO.Directory]::EnumerateDirectories($dir)) {',
-    '              try { $sa = [int][System.IO.File]::GetAttributes($sub); if (($sa -band $flags) -ne 0) { $found = $true; break } elseif (($sa -band 1024) -eq 0) { [void]$stack.Add($sub) } } catch { $found = $true; break }',
+    '              if ($remaining -le 0) { $found = $true; break }; $remaining--',
+    '              try { $sa = [int][System.IO.File]::GetAttributes($sub); if (($sa -band ($flags -bor 1024)) -ne 0) { $found = $true; break } else { [void]$stack.Add($sub) } } catch { $found = $true; break }',
     '            }',
     '          }',
     '        } catch { $found = $true }',
@@ -67,26 +89,30 @@ function readAttributes(files, { timeoutMs = 20000 } = {}) {
   ].join('\n');
   const encoded = Buffer.from(script, 'utf16le').toString('base64');
   return new Promise((resolve, reject) => {
-    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-InputFormat', 'Text', '-EncodedCommand', encoded],
+    const child = spawn(binary, ['-NoProfile', '-NonInteractive', '-InputFormat', 'Text', '-EncodedCommand', encoded],
       { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
-    let output = '';
-    const timer = setTimeout(() => { child.kill(); reject(new Error('读取云盘文件状态超时')); }, timeoutMs);
-    child.stdout.on('data', chunk => { output += chunk; });
-    child.on('error', error => { clearTimeout(timer); reject(error); });
-    child.on('close', () => {
-      clearTimeout(timer);
-      const values = output.split(/\r?\n/).filter(line => line.trim() !== '').map(Number);
-      if (values.length !== files.length) reject(new Error('云盘文件状态返回数量不一致'));
-      else resolve(values);
+    let output = '', settled=false;
+    const finish=(error,values)=>{if(settled)return;settled=true;clearTimeout(timer);if(error)reject(error);else resolve(values);};
+    const timer = setTimeout(() => { child.kill(); finish(new Error('读取云盘文件状态超时')); }, timeoutMs);
+    child.stdout.on('data', chunk => {
+      if(settled)return;
+      if(output.length+chunk.length>files.length*14+32){child.kill();finish(new Error('云盘状态查询输出超过限制'));return;}
+      output += chunk.toString('utf8');
     });
-    child.stdin.on('error', () => {});
-    child.stdin.end(Buffer.from(JSON.stringify(files), 'utf8').toString('base64'));
+    child.on('error', () => finish(new Error('无法启动本机云盘状态检查')));
+    child.on('close', code => {
+      if(settled)return;
+      if(code!==0){finish(new Error('云盘文件状态查询未成功'));return;}
+      try{finish(null,parseAttributes(output,files.length));}catch(error){finish(error);}
+    });
+    child.stdin.on('error', () => {child.kill();finish(new Error('云盘状态查询输入失败'));});
+    child.stdin.end(input);
   });
 }
 
 // Returns the subset of `files` that are cloud placeholders whose content is not on disk.
-// Only paths inside a known OneDrive root are probed, so ordinary folders never spawn a process.
-// If the probe fails the files are processed as before (fail open), never silently skipped.
+// Probe only known or expressly protected sync roots; ordinary folders never spawn a process.
+// Preserve legacy auto-detection on failure; every explicitly protected path fails closed.
 async function findOnlineOnly(files, {
   platform = process.platform,
   roots = syncRoots(),
@@ -106,8 +132,8 @@ async function findOnlineOnly(files, {
   } catch {
     return new Set(candidates.filter(strict));
   }
-  candidates.forEach((file, index) => { if (isOnlineOnly(attributes[index]) || (strict(file)&&(!Number.isInteger(attributes[index])||attributes[index]<=0))) flagged.add(file); });
+  candidates.forEach((file, index) => { if (isOnlineOnly(attributes?.[index]) || (strict(file)&&isStrictUnknown(attributes?.[index]))) flagged.add(file); });
   return flagged;
 }
 
-module.exports = { findOnlineOnly, isOnlineOnly, syncRoots, isUnderRoot, readAttributes };
+module.exports = { findOnlineOnly, isOnlineOnly, syncRoots, isUnderRoot, readAttributes, parseAttributes, isStrictUnknown };

@@ -53,7 +53,7 @@ async function launch(){
  assert.equal(process.env.GITHUB_ACTIONS,'true');assert.equal(process.env.HAZEL_PLATFORM_ACCEPTANCE,'1');assert.ok(['darwin','linux'].includes(platform));assert.ok(process.env.RUNNER_TEMP);
  const artifact=path.resolve(process.argv[2]),secondary=path.resolve(process.argv[3]);assert.ok(await exists(artifact)&&await exists(secondary));report.artifact=path.basename(artifact);report.sha256=await sha(artifact);report.secondary={artifact:path.basename(secondary),sha256:await sha(secondary)};
  root=await fs.mkdtemp(path.join(process.env.RUNNER_TEMP,'shinian-native-package-'));root=await fs.realpath(root);
- env={...process.env};delete env.ELECTRON_RUN_AS_NODE;delete env.SHI_NIAN_SMOKE_DIR;delete env.SHI_NIAN_TEST_APP;env.XDG_CONFIG_HOME=path.join(root,'config');env.XDG_CACHE_HOME=path.join(root,'cache');delete env.APPIMAGE_EXTRACT_AND_RUN;env.TMPDIR=root;
+ env={...process.env};delete env.ELECTRON_RUN_AS_NODE;delete env.SHI_NIAN_SMOKE_DIR;delete env.SHI_NIAN_TEST_APP;env.XDG_CONFIG_HOME=path.join(root,'config');env.XDG_CACHE_HOME=path.join(root,'cache');if(platform==='linux')env.XDG_DATA_HOME=path.join(root,'data');delete env.APPIMAGE_EXTRACT_AND_RUN;env.TMPDIR=root;
  // macOS uses the runner's actual Application Support directory; refuse
  // to seed any previously existing profile. Linux uses private XDG config.
  const profile=platform==='darwin'?path.join(os.homedir(),'Library','Application Support','hazelforhinto'):path.join(env.XDG_CONFIG_HOME,'hazelforhinto');
@@ -66,6 +66,17 @@ async function launch(){
  const saved=await c.eval('api.state()');assert.equal(saved.history.length,1);assert.equal((await c.eval('api.historyArchiveStatus()')).committed.count,1);mark('actual native package launch, preload, safe file copy and independent history',{history:1});
  assert.equal(saved.startupPlatform,platform);assert.equal(saved.startupAvailable,true);
  if(platform==='linux'){
+  // Isolated genuine desktop trash directory: test the installed package's
+  // preload/IPC route, not the runner's personal trash or a mocked response.
+  const files=path.join(env.XDG_DATA_HOME,'Trash','files'),info=path.join(env.XDG_DATA_HOME,'Trash','info');
+  await fs.mkdir(files,{recursive:true});await fs.mkdir(info,{recursive:true});
+  const payload=path.join(files,'id-1'),evidence=path.join(info,'id-1.trashinfo');
+  await fs.writeFile(payload,'local package fixture');await fs.writeFile(evidence,'[Trash Info]\nPath=/old/final.txt\nDeletionDate=2001-01-01T10:00:00\n');
+  const review=await c.eval('api.reviewRecycle({days:30,limitGB:1})');
+  assert.equal(review.supported,true);assert.equal(review.complete,true);assert.equal(review.totalCount,1);
+  assert.equal(review.totalBytes,Buffer.byteLength('local package fixture'));assert.equal(review.candidates.length,1);assert.equal(review.candidates[0].name,'final.txt');
+  assert.equal(review.canOpen,false);assert.equal(await fs.readFile(payload,'utf8'),'local package fixture');
+  assert.match(await fs.readFile(evidence,'utf8'),/DeletionDate=2001-01-01/);mark('actual Linux package reads isolated home-trash metadata without mutation',{count:review.totalCount});
   const registration=path.join(env.XDG_CONFIG_HOME,'autostart','com.hinto.shinian.desktop');assert.equal(await exists(registration),false);
   await c.eval('api.preferences({startup:true})');assert.equal((await c.eval('api.state()')).startup,true);assert.match(await fs.readFile(registration,'utf8'),/X-ShiNian-Managed=true/);
   await c.eval('api.preferences({startup:false})');assert.equal((await c.eval('api.state()')).startup,false);assert.equal(await exists(registration),false);mark('actual Linux private XDG registration and removal verified');

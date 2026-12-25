@@ -91,7 +91,7 @@ class VersionReview{
   if(this.settings().versionReviewEnabled===false)throw Error('开发者设置已关闭版本整理');
   const one=this.item(a),two=this.item(b);if(pathKey(one.target)===pathKey(two.target))throw Error('请选择两个不同文件');
   const f1=one.target,f2=two.target;
-  const roots=this.roots();const paths=[f1,f2];if(paths.some(f=>this.privateRoots().some(root=>contains(root,f))))throw Error('应用或系统私有目录不允许比较');if(paths.some(f=>{const p=pathPolicy(f,roots);return p&&p.kind!=='protected';})||(await findOnlineOnly(paths,{strictRoots:roots})).size)throw Error('同步文件状态未知或内容尚未本地可用，未读取；请先固定本机副本');
+  const roots=this.roots();const paths=[f1,f2];if(paths.some(f=>this.privateRoots().some(root=>contains(root,f))))throw Error('应用或系统私有目录不允许比较');if(paths.some(f=>{const p=pathPolicy(f,roots);return p&&p.kind!=='protected';})||(await findOnlineOnly(paths,{strictRoots:roots})).size)throw Error('同步文件状态未知或内容尚未本地可用，未读取；请先复制到非同步的普通本机目录，或核验无重解析属性的本机副本');
   const parents1=await checkedParent(f1),parents2=await checkedParent(f2);
   const s1=await this.fileSystem.lstat(f1),s2=await this.fileSystem.lstat(f2);
   if(one.scan&&one.scanRevision!==signature(s1)||two.scan&&two.scanRevision!==signature(s2))throw Error('扫描后文件变化，请刷新目录');

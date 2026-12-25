@@ -11,6 +11,6 @@ test('recycle review cannot claim full list if changed or truncated; rejects unk
  assert.throws(()=>normalize({...base,totalBytes:'-1'},{days:30,limitGB:1},now),/无效/);assert.throws(()=>parseOptions({days:0,limitGB:1}),/无效/);assert.throws(()=>parseOptions({days:30,limitGB:Infinity}),/无效/);
  const weird=normalize({...base,rows:[{name:'excess',deleted:date(60),size:'9007199254740991'}]},{days:30,limitGB:1},now);assert.equal(weird.knownOldBytes,null);
 });
-test('Windows actual native recycle bin review is read-only; non-Windows reports unavailable rather than fake zero',async()=>{
+test('Windows actual native recycle bin review is read-only; macOS reports unavailable rather than fake zero',{skip:process.platform==='linux'},async()=>{
  const r=await reviewRecycle({days:30,limitGB:5});if(process.platform==='win32'){assert.equal(r.supported,true);assert.ok(Number.isSafeInteger(r.totalCount)&&Number.isSafeInteger(r.totalBytes));assert.ok(r.scanned<=2000);assert.ok(r.candidates.every(x=>x.older&&x.deleted));}else assert.equal(r.supported,false);
 });

@@ -325,7 +325,7 @@ function registerIpc({
       configStore.config.paused=true;await configStore.save();broadcast();return true;
     },'人工确认复制登记');
   });
-  const appSweep=new(require('./app-sweep-review').AppSweepReview)(path.join(app.getPath('userData'),'.shinian-app-sweep.sqlite'));
+  const appSweep=new(require('./app-sweep-review').AppSweepReview)(path.join(app.getPath('userData'),process.platform==='darwin'?'.shinian-mac-app-sweep.sqlite':'.shinian-app-sweep.sqlite'));
   ipcMain.handle('appSweepCapture',()=>appSweep.capture());
   ipcMain.handle('appSweepReview',()=>appSweep.review());
   ipcMain.handle('appSweepLocate',async(_,token)=>{const file=await appSweep.locate(token);shell.showItemInFolder(file);return true;});

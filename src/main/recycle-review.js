@@ -66,6 +66,6 @@ function queryWindows(){
   child.once('error',()=>{clearTimeout(timer);reject(fail('不能启动本机回收站接口'));});child.once('close',code=>{clearTimeout(timer);if(stopped||code){reject(fail('系统回收站无法读取或超时'));return;}try{resolve(JSON.parse(Buffer.concat(parts).toString('utf8').replace(/^\uFEFF/,'')));}catch{reject(fail('系统证据返回无效'));}});
  });
 }
-async function reviewRecycle(options){parseOptions(options);if(process.platform!=='win32')return{supported:false,reason:'当前系统没有已验收的回收站检查接口；请使用系统原生工具。'};return normalize(await queryWindows(),options);}
+async function reviewRecycle(options){parseOptions(options);if(process.platform==='linux')return require('./linux-trash-review').reviewLinuxTrash(options);if(process.platform!=='win32')return{supported:false,reason:'当前系统没有已验收的回收站检查接口；请使用系统原生工具。'};return normalize(await queryWindows(),options);}
 function openRecycle(){if(process.platform!=='win32')throw fail('当前平台不支持此入口');return new Promise((resolve,reject)=>{const binary=path.join(process.env.SystemRoot||'C:\\Windows','explorer.exe'),child=spawn(binary,['shell:RecycleBinFolder'],{windowsHide:true,stdio:'ignore',detached:true});child.once('error',()=>reject(fail('无法打开系统回收站')));child.once('spawn',()=>{child.unref();resolve(true);});});}
 module.exports={normalize,parseOptions,reviewRecycle,openRecycle};

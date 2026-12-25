@@ -72,7 +72,7 @@ class NameReview{
   if(this.settings().nameReviewEnabled===false)throw Error('开发者设置已关闭智能内容预览');
   const h=this.item(id),file=h.target;
   if(this.privateRoots().some(root=>contains(root,file)))throw Error('应用或系统私有目录不允许内容预览或改名');
-  const policy=pathPolicy(file,this.roots());if(policy&&(h.scan||policy.kind!=='protected'||(await findOnlineOnly([file],{strictRoots:this.roots()})).has(file)))throw Error('同步文件可能未完整下载或状态未知，未读取内容，请先固定本机副本并在Windows核验');
+  const policy=pathPolicy(file,this.roots());if(policy&&(h.scan||policy.kind!=='protected'||(await findOnlineOnly([file],{strictRoots:this.roots()})).has(file)))throw Error('同步文件可能未完整下载或状态未知，未读取内容，请先复制到非同步的普通本机目录，或在Windows核验无重解析属性的本机副本');
   const parents=await checkedParent(file);
   const before=await this.fileSystem.lstat(file);
   if(h.scan&&signature(before)!==h.scanRevision)throw Error('文件扫描后已变化，请刷新目录');

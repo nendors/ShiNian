@@ -8,7 +8,7 @@ const path = require('node:path');
 const { statNoLinks, readRecord, readEvents, inspectJournal } = require('./recovery-worker');
 const { proofOf, compareProof, validFingerprint, absolute, same } = require('./recovery-format');
 const { RecoveryRegistry } = require('./recovery-registry');
-const { syncRoots, isUnderRoot, readAttributes, isOnlineOnly } = require('./cloud-files');
+const { syncRoots, isUnderRoot, readAttributes, isOnlineOnly, isStrictUnknown } = require('./cloud-files');
 
 function assert(condition, message) { if (!condition) throw new Error(message); }
 function overlapRoot(root, file) {
@@ -50,7 +50,7 @@ async function verifyLocalCandidate(file) {
     if (isUnderRoot(file, syncRoots())) {
       let attrs;
       try { [attrs] = await readAttributes([file]); } catch { throw new Error('无法核实云盘本地状态，不执行另存'); }
-      assert(Number.isInteger(attrs) && attrs > 0 && !isOnlineOnly(attrs), '云盘候选不是已核实的本地文件');
+      assert(!isStrictUnknown(attrs) && !isOnlineOnly(attrs), '云盘候选不是已核实的本地文件');
     }
   } else if (process.platform === 'darwin') {
     assert(!file.endsWith('.icloud'), 'iCloud 占位文件不支持恢复另存');
