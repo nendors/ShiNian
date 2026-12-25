@@ -9,6 +9,8 @@ test('FreeDesktop metadata uses local deletion date and first valid keys; never 
  assert.equal(r.name,'合同.pdf');assert.equal(r.from,'/data/Reports');assert.equal(r.deleted,new Date(old).valueOf());
  assert.equal(decodeInfo(meta('../else'),' /data'),null);
  assert.equal(decodeInfo(meta('%ZZ'),'/data'),null);
+ assert.deepEqual(decodeInfo(meta('/old/dir\\file.txt'),'/data'),{name:'dir\\file.txt',from:'/old',deleted:new Date(old).valueOf()});
+ assert.equal(decodeInfo(meta('relative.txt'),'C:\\data'),null);
  assert.equal(decodeInfo(meta('/private/unknown','2026-02-30T10:00:00'),'/data').deleted,null);
  assert.equal(decodeInfo(meta('/private/unknown','unknown'),'/data').deleted,null);
 });

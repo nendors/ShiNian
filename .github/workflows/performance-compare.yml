@@ -9,6 +9,8 @@ on:
       - 'src/main/exact-stat.js'
       - 'src/main/duplicate-index.js'
       - 'src/main/source-monitor.js'
+      - 'src/main/cloud-files.js'
+      - 'src/main/sync-protection.js'
   workflow_dispatch:
   workflow_call:
 permissions:

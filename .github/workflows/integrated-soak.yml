@@ -7,6 +7,9 @@ on:
       - '.github/workflows/integrated-soak.yml'
       - 'src/main/exact-stat.js'
       - 'src/main/workflow-wait.js'
+      - 'src/main/cloud-files.js'
+      - 'src/main/sync-protection.js'
+      - 'tests/unit/cloud-residency-bounds.test.js'
   workflow_dispatch:
   workflow_call:
 permissions:

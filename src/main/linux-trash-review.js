@@ -14,7 +14,10 @@ function decodeInfo(s,base){
  for(const l of lines.slice(1)){if(l.startsWith('Path=')&&file===undefined)file=l.slice(5);if(l.startsWith('DeletionDate=')&&when===undefined)when=l.slice(13);}
  try{file=decodeURIComponent(file??'');}catch{return null;}
  if(!file||/[\x00-\x1f\x7f]/.test(file)||file.split('/').some(x=>x==='..'))return null;
- const original=path.isAbsolute(file)?path.normalize(file):path.resolve(base,file);
+ // FreeDesktop stores POSIX paths regardless of the host running the
+ // parser's tests. Never reinterpret a Linux path as a Windows drive path.
+ const posix=path.posix;if(typeof base!=='string'||!posix.isAbsolute(base))return null;
+ const original=posix.isAbsolute(file)?posix.normalize(file):posix.resolve(base,file);
  if(original==='/'||original===base)return null;
  // Specification stores local civil time; don't infer from file mtime.
  let deleted=null;
@@ -23,7 +26,7 @@ function decodeInfo(s,base){
   if(Number.isFinite(d.valueOf())&&d.getFullYear()>=1970&&
    [String(d.getFullYear()).padStart(4,'0'),pad(d.getMonth()+1),pad(d.getDate())].join('-')+'T'+[pad(d.getHours()),pad(d.getMinutes()),pad(d.getSeconds())].join(':')===when)deleted=d.valueOf();
  }
- return {name:text(path.basename(original),512),from:text(path.dirname(original),1024),deleted};
+ return {name:text(posix.basename(original),512),from:text(posix.dirname(original),1024),deleted};
 }
 async function boundedNames(handle){
  const names=[];let truncated=false;const dir=await fs.opendir(fdPath(handle));

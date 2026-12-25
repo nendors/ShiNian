@@ -1,0 +1,18 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const workflows=path.join(__dirname,'../../.github/workflows');
+const sources={
+ 'candidate-upgrade.yml':['tests/desktop/installed-upgrade.cjs','src/main/recycle-review.js','src/main/linux-trash-review.js','src/main/app-sweep-review.js','src/main/mac-app-sweep.js','src/main/cloud-files.js'],
+ 'integrated-soak.yml':['src/main/exact-stat.js','src/main/workflow-wait.js','src/main/cloud-files.js','src/main/sync-protection.js'],
+ 'performance-compare.yml':['src/main/exact-stat.js','src/main/source-monitor.js','src/main/cloud-files.js','src/main/sync-protection.js'],
+};
+test('staged safety modules trigger the existing relevant candidate verification rather than relying on a release-only check',()=>{
+ for(const [file,paths] of Object.entries(sources)){
+  const yaml=fs.readFileSync(path.join(workflows,file),'utf8');
+  const push=yaml.match(/\n  push:\r?\n([\s\S]*?)\n  workflow_dispatch:/)?.[1]||'';
+  assert.match(push,/branches:\s*\[develop\]/,file);
+  assert.match(push,/\n    paths:/,file);
+  for(const source of paths)assert.ok(push.includes("- '"+source+"'"),file+' misses '+source);
+  assert.match(yaml,/cancel-in-progress:\s*false/,file);
+ }
+});

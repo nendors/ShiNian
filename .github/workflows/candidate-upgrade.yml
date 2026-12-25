@@ -20,6 +20,13 @@ on:
       - 'src/main/native-hidden-extension.js'
       - 'src/main/mac-shortcuts-action.js'
       - 'src/main/automator-action.js'
+      - 'src/main/recycle-review.js'
+      - 'src/main/linux-trash-review.js'
+      - 'src/main/app-sweep-review.js'
+      - 'src/main/mac-app-sweep.js'
+      - 'src/main/cloud-files.js'
+      - 'tests/unit/cloud-residency-bounds.test.js'
+      - 'tests/unit/linux-trash-review.test.js'
   workflow_dispatch:
 permissions:
   contents: read
