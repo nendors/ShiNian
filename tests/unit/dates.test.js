@@ -32,3 +32,10 @@ test('文件夹写入可关闭，内部文件仍梳理；写入错误保留在�
   t.after(async()=>{normalizer.close();await fs.rm(root,{recursive:true,force:true});});
   const report=(await normalizer.prepare([folder],{includeFolders:false})).get(folder);assert.equal(requested.length,1);assert.equal(path.basename(requested[0].path),'child-2021年.txt');assert.equal(report.errors.length,1);assert.equal(report.entries.length,2);
 });
+
+test('actual Linux classifies filename year without projecting or pretending to write unavailable creation time',{skip:process.platform!=='linux'},async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-linux-logical-date-')),file=path.join(root,'2018年材料.txt');t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));await fs.writeFile(file,'original bytes');
+ const d=new DateNormalizer();t.after(()=>d.close());const before=await fs.stat(file);
+ const preview=(await d.prepare([file],{enabled:true,fixModified:false},true)).get(file);assert.equal(preview.info.filenameYear,2018);assert.equal(preview.creationUnsupported,1);assert.equal(preview.proposed,0);assert.equal(preview.metadata.ruleTimeProjected.created,false);
+ const actual=(await d.prepare([file],{enabled:true,fixModified:false},false)).get(file);assert.equal(actual.creationUnsupported,1);assert.equal(actual.changed,0);assert.deepEqual(actual.errors,[]);const after=await fs.stat(file);assert.equal(after.birthtimeMs,before.birthtimeMs);assert.equal(after.mtimeMs,before.mtimeMs);
+});

@@ -41,7 +41,12 @@ test('支持 Any 条件逻辑、不包含、正则、大小范围及单文件诊
 
     const diag = await diagnose(file, config);
     assert.equal(diag.rules[0].matched, true);
-    assert.equal(diag.rules[0].checks.some(c => c.label === '文件名正则' && c.passed), true);
+    assert.equal(diag.rules[0].checks.find(c => c.label === '文件名正则').status, 'not-evaluated');
+    assert.equal(diag.rules[0].checks.find(c => c.label === '文件名正则').passed, null);
+    config.rules[0].kind='any';
+    const regexOnly=await diagnose(file,config);
+    assert.equal(regexOnly.rules[0].checks.find(c=>c.label==='文件名正则').passed,true);
+    config.rules[0].kind='file';
     assert.equal(diag.rules[0].checks.some(c => c.label === '文件名包含' && !c.passed), true);
 
     config.rules[0].matchMode = 'all';

@@ -1,0 +1,131 @@
+'use strict';
+const path=require('node:path'),{randomUUID}=require('node:crypto');
+const {signature}=require('../shared/file-signature');
+const {pathKey}=require('../shared/path-key');
+const {analyzeRenameCandidates}=require('../shared/rename-candidates');
+const {isRecoveryArtifact}=require('./safe-install');
+const {NameLearning}=require('./name-learning');
+const {pathPolicy,intersectsProtected,contains}=require('./sync-protection');
+const {findOnlineOnly,syncRoots}=require('./cloud-files');
+const {validateFileName}=require('./rename-history');
+const {checkedParent,recheck,finalizeVerifiedCopy}=require('./verified-copy');
+const {execute}=require('./organizer');
+const {optionalStat}=require('./safe-install');
+const taskHistory=require('../shared/task-history');
+const filesystem=require('./filesystem');
+const ACTIVE=item=>item?.id&&item.target&&!item.error&&!item.skipped&&!item.undoneAt&&!item.replacedAt&&!item.trashed&&!isRecoveryArtifact(item.target);
+function safeTitle(value){
+ let s=String(value||'').normalize('NFKC').replace(/[<>:"/\\|?*\x00-\x1f]/g,' ').replace(/\s+/g,' ').trim().replace(/[. ]+$/,'');
+ // Exclude apparent personal identifiers or contact details from suggested names.
+ if(s.length<4||s.length>68||/\d{7,}|身份证|证(?:件|书)?(?:编)?号|手机号|手机号码|联系电话|\b[\w.+-]+@[\w.-]+\b/i.test(s))return '';
+ if(/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(s))return '';
+ return s;
+}
+function findDate(text){
+ const m=String(text).slice(0,3500).match(/\b(20\d{2}|19\d{2})[年\-/.](\d{1,2})[月\-/.](\d{1,2})(?:日|号|\b)/u);
+ if(!m)return null;const [y,mo,d]=m.slice(1).map(Number),date=new Date(Date.UTC(y,mo-1,d));if(date.getUTCFullYear()!==y||date.getUTCMonth()+1!==mo||date.getUTCDate()!==d)return null;
+ return String(y)+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0');
+}
+function candidates(text,filename){
+ const lines=String(text||'').normalize('NFKC').split(/\r?\n/).map(x=>x.trim()).filter(Boolean).slice(0,40);
+ const candidates=[];
+ for(let i=0;i<lines.length;i++){
+  const l=lines[i];const tagged=l.match(/^(?:标题|文件名称|文档名称|主题|title)\s*[:：]\s*(.+)$/i);
+  const title=safeTitle(tagged?.[1]||l);
+  if(!title)continue;
+  const docHeading=/(?:通知|公告|报告|方案|说明|意见|公示|清单|登记表|申请表|统计表|采购表|会议纪要|计划|总结|合同|名单|验收表|成绩表)(?:[（(].*[）)])?$/u.test(title);
+  if(tagged||docHeading)candidates.push({title,score:tagged?100:80-Math.min(i,30),evidence:tagged?'检测到明确标题字段':'检测到文档标题样式'});
+  // PDF text layouts can contain a heading on a short first line; do not
+  // generate a filename from arbitrary paragraph text when uncertain.
+ }
+ const heading=candidates.sort((a,b)=>b.score-a.score)[0];if(!heading)return{title:null,date:null,options:[],reason:'没有足够明确的标题，建议手动命名；不猜测内容'};
+ const ext=path.extname(filename);const date=findDate(text);
+ const names={title:heading.title+ext};
+ if(date){names['date-title']=date+'_'+heading.title+ext;names['title-date']=heading.title+'_'+date+ext;names['year-title']=date.slice(0,4)+'年_'+heading.title+ext;}
+ const options=Object.entries(names).map(([style,name])=>({style,name}));
+ return{title:heading.title,date,options,reason:heading.evidence};
+}
+class NameReview{
+ constructor({history,recognizer,dataDirectory,settings=()=>({}),saveHistory=async()=>{},broadcast=()=>{},fileSystem=filesystem}){Object.assign(this,{history,recognizer,settings,saveHistory,broadcast,fileSystem,dataDirectory});this.learner=new NameLearning(path.join(dataDirectory,'name-learning.json'));this.tokens=new Map();this.scanned=new Map();this.scanInfo=null;this.scanning=false;}
+ roots(){return [...new Set([...(this.settings().syncProtectedRoots||[]),...syncRoots()])];}
+ privateRoots(){return [this.dataDirectory,...(process.platform==='win32'?[process.env.SystemRoot,process.env.ProgramFiles,process.env['ProgramFiles(x86)']]:[]).filter(Boolean)];}
+ async scan(folder,recursive=false){
+  if(this.scanning)throw Error('已有命名扫描正在运行');
+  this.scanning=true;try{
+   const result=await this.fileSystem.scanNameReview(folder,recursive===true,this.roots(),this.privateRoots());
+   this.scanned=new Map(result.rows.map(row=>{const id='scan-'+randomUUID();return[id,{id,target:row.file,scanRevision:row.revision,scanRoot:result.root,scan:true}];}));
+   const {rows,...info}=result;this.scanInfo=info;this.tokens.clear();return {...info,count:rows.length};
+  }finally{this.scanning=false;}
+ }
+ async rescan(){if(!this.scanInfo)throw Error('请先选择目录');return this.scan(this.scanInfo.root,this.scanInfo.recursive);}
+ list({query='',mode='suggested',scope='history',offset=0,limit=30}={}){
+  const records=this.history(),archived=new Set(records.filter(h=>ACTIVE(h)&&h.versionArchive&&h.versionSourceRecordId).map(h=>h.versionSourceRecordId));
+  const history=new Map();for(const h of records)if(ACTIVE(h)&&!archived.has(h.id)&&!history.has(pathKey(h.target)))history.set(pathKey(h.target),h);
+  const unique=scope==='selected'?new Map():new Map(history);
+  if(scope==='selected'||scope==='both')for(const h of this.scanned.values()){const key=pathKey(h.target);if(!unique.has(key))unique.set(key,history.get(key)||h);}
+  const matches=analyzeRenameCandidates([...unique.values()]).filter(e=>(mode==='all'||e.needsRename)&&[e.currentPath,e.reason].join(' ').toLowerCase().includes(String(query).toLowerCase().trim()));
+  limit=Math.max(1,Math.min(100,Number(limit)||30));offset=Math.max(0,Math.floor(Number(offset)||0));
+  return{total:matches.length,offset,nextOffset:offset+limit<matches.length?offset+limit:null,scanInfo:this.scanInfo,items:matches.slice(offset,offset+limit).map(e=>({id:e.item.id,file:e.currentPath,name:e.baseName,reason:e.reason||'手动整理',directory:!!e.item.directory,scan:!!e.item.scan}))};
+ }
+ item(id){const h=this.history().find(x=>x.id===id);if(ACTIVE(h))return h;const scanned=this.scanned.get(id);if(scanned&&this.scanInfo&&contains(this.scanInfo.root,scanned.target))return scanned;throw Error('文件候选或历史记录无效，请刷新');}
+ async prepare(id){
+  if(this.settings().nameReviewEnabled===false)throw Error('开发者设置已关闭智能内容预览');
+  const h=this.item(id),file=h.target;
+  if(this.privateRoots().some(root=>contains(root,file)))throw Error('应用或系统私有目录不允许内容预览或改名');
+  const policy=pathPolicy(file,this.roots());if(policy&&(h.scan||policy.kind!=='protected'||(await findOnlineOnly([file],{strictRoots:this.roots()})).has(file)))throw Error('同步文件可能未完整下载或状态未知，未读取内容，请先固定本机副本并在Windows核验');
+  const parents=await checkedParent(file);
+  const before=await this.fileSystem.lstat(file);
+  if(h.scan&&signature(before)!==h.scanRevision)throw Error('文件扫描后已变化，请刷新目录');
+  if(!before.isFile()||before.isSymbolicLink())throw Error('仅支持普通文件的内容预览');
+  const snapshot=signature(before);let localMetadata=null,localMetadataError='',observed=null,recentRuleSuccess=[];try{const rs=require('./rule-state');if(rs.configured()){observed=rs.arrival(file,before);recentRuleSuccess=rs.recentSuccess(before);}}catch{}try{localMetadata=await require('./local-metadata').readLocalMetadata(file,before);}catch(e){localMetadataError=e.message;}let view={text:'',image:null,contentError:'',imageError:''};
+  try{view=await this.recognizer.text(file,{preview:true});}catch(e){view.contentError=e.message;}
+  await recheck(parents);
+  if(this.item(id).target!==file||signature(await this.fileSystem.lstat(file))!==snapshot)throw Error('文件在预览期间变化，请重新预览');
+  const suggestion=candidates(view.text||'',path.basename(file));
+  let learned=null,vector=[],exampleId=null,modelGeneration=null,modelWarning='';
+  // Learning is opt-in, and only confirmed names influence the local model.
+  if(this.settings().nameLearning===true)try{const m=await this.learner.prepare(view.text||'',{threshold:(this.settings().nameLearningThreshold||30)/100,minExamples:this.settings().nameLearningMinExamples||3},'file:'+before.dev+':'+before.ino);learned=m.prediction;vector=m.vector;exampleId=m.exampleId;modelGeneration=m.generation;}catch(e){modelWarning='本地学习记录不可读；仍可手动命名';}
+  if(learned&&suggestion.options.some(x=>x.style===learned.style))suggestion.options.sort((a,b)=>Number(b.style===learned.style)-Number(a.style===learned.style));
+  const now=Date.now();for(const [token,v] of this.tokens)if(v.expires<=now)this.tokens.delete(token);if(this.tokens.size>=32)this.tokens.delete(this.tokens.keys().next().value);
+  const token=randomUUID();this.tokens.set(token,{id,file,snapshot,expires:now+15*60000,options:suggestion.options,vector,exampleId,modelGeneration});
+  return{token,file,localMetadata,localMetadataError,observed,recentRuleSuccess,originalName:path.basename(file),reason:suggestion.reason,options:suggestion.options,learned,modelWarning,excerpt:String(view.text||'').slice(0,4000),image:view.image||null,contentError:view.contentError||'',imageError:view.imageError||'',offline:true};
+ }
+ async confirm(token,newName,learn){
+  if(this.settings().nameReviewEnabled===false)throw Error('智能命名已关闭');
+  const pending=this.tokens.get(token);this.tokens.delete(token);
+  if(!pending||pending.expires<Date.now())throw Error('预览已过期，请重新查看文件');
+  const h=this.item(pending.id),file=h.target;
+  if(this.privateRoots().some(root=>contains(root,file)))throw Error('应用或系统私有目录不允许改名');
+  if(intersectsProtected(file,this.roots()))throw Error('同步保护目录不允许自动改名，先核对客户端同步状态');
+  const stat=await this.fileSystem.lstat(file);
+  if(file!==pending.file||signature(stat)!==pending.snapshot||stat.isSymbolicLink()||!stat.isFile())throw Error('文件已变更，请重新预览，不会改名');
+  const clean=validateFileName(newName);
+  if(path.extname(clean)!==path.extname(file))throw Error('内容命名不得改变文件扩展名');
+  if(clean===path.basename(file))return{updated:null,learned:false,learningWarning:''};
+  const target=path.join(path.dirname(file),clean);
+  if(pathKey(target)===pathKey(file))throw Error('仅改变大小写的重命名请使用批量改名');
+  if(await optionalStat(this.fileSystem,target))throw Error('同目录已存在同名项目，不覆盖');
+  const parents=await checkedParent(file);
+  const check=async()=>{await recheck(parents);if(signature(await this.fileSystem.lstat(file))!==pending.snapshot)throw Error('文件已变更，请重新预览，不会改名');};
+  const result=await execute({source:file,target,action:'move',directory:false,conflictPolicy:'skip'},check);
+  if(!result.undoFingerprint||result.skipped||result.target!==target)throw Error('重命名未得到已验证的目标');
+  const history=this.history(),key=pathKey(file);let updated;
+  const existing=history.findIndex(x=>ACTIVE(x)&&pathKey(x.target)===key);
+  if(existing>=0){
+   // Keep the original operation and its original undo proof unchanged.
+   updated={...history[existing],target,renamedAt:new Date().toISOString(),nameReviewRecoveryId:result.copyRecovery?.id};history[existing]=updated;
+   for(let i=0;i<history.length;i++)if(history[i]?.replacedAt&&pathKey(history[i].replacement||'')===key)history[i]={...history[i],replacement:target};
+  }else{
+   updated={...result,id:randomUUID(),ruleName:'手动命名整理',manualNameReview:true,time:new Date().toISOString()};taskHistory.stamp([updated],{id:randomUUID(),label:'手动命名整理',startedAt:updated.time});history.unshift(updated);
+  }
+  await this.saveHistory();const cleanup=await finalizeVerifiedCopy(result);
+  const cleanupWarning=cleanup?.complete===false?'已改名，恢复中心保留原件：'+cleanup.reason:'';
+  for(const [id,row]of this.scanned)if(pathKey(row.target)===key)this.scanned.delete(id);
+  this.broadcast();
+  const updatedRows=[updated];
+  let learned=false,learningWarning='';
+  if(updatedRows.length&&learn&&this.settings().nameLearning===true){const style=pending.options.find(x=>x.name===clean)?.style;if(style)try{learned=await this.learner.add(pending.vector,style,pending.exampleId,pending.modelGeneration);}catch(e){learningWarning='已改名，但本地学习保存失败';}}
+  return{updated:updatedRows[0]||null,learned,learningWarning,cleanupWarning};
+ }
+}
+module.exports={NameReview,candidates,safeTitle,findDate};

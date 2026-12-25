@@ -1,0 +1,36 @@
+'use strict';
+// Durable rule-specific sequence reservations. A skipped/failed operation
+// may leave a gap; numbers are never recycled after an ambiguous operation.
+const native=require('node:fs'),path=require('node:path'),{DatabaseSync}=require('node:sqlite'),{createHash}=require('node:crypto');
+const filesystem=require('./filesystem'),{sameRevision,hasExactIdentity}=require('./safe-install'),{pathKey}=require('../shared/path-key');
+const fail=msg=>Object.assign(Error('文件序号：'+msg),{code:'RULE_COUNTER_INVALID'});
+let location=null,writer=null;const MAX=99999999,token='{counter}';
+function configureCounter(file){if(writer)writer.close();writer=null;location=file;}
+function closeCounter(){if(writer)writer.close();writer=null;location=null;}
+function validateCounter(rule){
+ const template=String(rule?.renameTemplate||''),folder=String(rule?.subfolderTemplate||'');
+ if(rule?.counterVersion==null){if(['trash','ignore','continue'].includes(rule?.action))return null;if(template.includes(token)||folder.includes(token))throw fail('使用{counter}必须显式启用序号');return null;}
+ if(rule.counterVersion!==1||!['move','copy'].includes(rule.action||'move')||rule.conflictPolicy!=='skip'||typeof rule.id!=='string'||!rule.id||rule.id.length>128||/[\x00-\x1f]/.test(rule.id)||!['lifetime','year','month'].includes(rule.counterScope)||!Number.isInteger(rule.counterStart)||rule.counterStart<1||rule.counterStart>MAX||!Number.isInteger(rule.counterWidth)||rule.counterWidth<1||rule.counterWidth>8||!template.includes(token)||folder.includes(token)||/[\\/]/.test(template)||template.length>1024)throw fail('需有效规则ID、起始1–99999999、位宽1–8、仅文件名{counter}及同名跳过策略');
+ const stripped=template.replace(/\{(?:year|month|day|name|ext|keyword|rule|counter)\}/g,'').replace(/\{capture\.[A-Za-z][A-Za-z0-9_]{0,31}(?::[A-Za-z0-9-]+)?\}/g,'');
+ if(/[{}]/.test(stripped))throw fail('序号模板含未知变量');
+ return {scope:rule.counterScope,start:rule.counterStart,width:rule.counterWidth};
+}
+function dbExists(){if(!location)throw fail('本机序号登记未初始化');try{const st=native.lstatSync(location);if(!st.isFile()||st.isSymbolicLink())throw fail('本机序号库路径不安全');return true;}catch(e){if(e.code==='ENOENT')return false;throw e;}}
+function openWriter(){if(writer)return writer;dbExists();native.mkdirSync(path.dirname(location),{recursive:true,mode:0o700});const db=new DatabaseSync(location);try{db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS sequences(scope TEXT PRIMARY KEY,next INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS reservations(scope TEXT NOT NULL,source_key TEXT NOT NULL,value INTEGER NOT NULL,created_at TEXT NOT NULL,completed_at TEXT,PRIMARY KEY(scope,source_key),UNIQUE(scope,value))');if(!db.prepare('PRAGMA table_info(reservations)').all().some(c=>c.name==='completed_at'))db.exec('ALTER TABLE reservations ADD COLUMN completed_at TEXT');if(process.platform!=='win32')native.chmodSync(location,0o600);writer=db;return db;}catch(e){db.close();throw e;}}
+const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+function scopeFor(rule,config,date){let period='all';if(config.scope!=='lifetime'){const year=String(date.getFullYear()),month=String(date.getMonth()+1).padStart(2,'0');if(!Number.isFinite(date.getTime()))throw fail('日期无效');period=config.scope==='year'?year:year+'-'+month;}return{scope:hash([rule.id,config.scope,period]),period};}
+async function proof(file){const st=await filesystem.lstat(file);if(!st.isFile()||st.isSymbolicLink()||!hasExactIdentity(st))throw fail('仅支持可核验普通文件');const digest=await filesystem.fingerprint(file);if(!sameRevision(st,await filesystem.lstat(file)))throw fail('序号准备时来源已变化');return{kind:'file',devExact:st.devExact,inoExact:st.inoExact,sizeExact:st.sizeExact,mtimeNsExact:st.mtimeNsExact,ctimeNsExact:st.ctimeNsExact,fingerprint:digest};}
+async function verifyCounterSource(file,prior){const st=await filesystem.lstat(file);if(!sameRevision(prior,st)||prior.fingerprint!==await filesystem.fingerprint(file)||!sameRevision(st,await filesystem.lstat(file)))throw fail('来源修订在序号规划后变化，保留已预留号码');}
+function lookup(db,scope,source){if(!db)return {next:null,value:null,completed:false};const columns=db.prepare('PRAGMA table_info(reservations)').all(),row=db.prepare('SELECT value'+(columns.some(c=>c.name==='completed_at')?',completed_at':'')+' FROM reservations WHERE scope=? AND source_key=?').get(scope,source);return{next:db.prepare('SELECT next FROM sequences WHERE scope=?').get(scope)?.next??null,value:row?.value??null,completed:Boolean(row?.completed_at)};}
+function readExisting(scope,source){if(writer)return lookup(writer,scope,source);if(!dbExists())return lookup(null,scope,source);const db=new DatabaseSync(location,{readOnly:true});try{return lookup(db,scope,source);}finally{db.close();}}
+function allocate(scope,source,start){const db=openWriter();db.exec('BEGIN IMMEDIATE');try{const prior=lookup(db,scope,source);if(prior.value!==null){db.exec('COMMIT');return{value:prior.value,existing:true,completed:prior.completed};}const value=Math.max(prior.next??start,start);if(value>MAX)throw fail('本序号范围已用尽，不循环覆盖');db.prepare('INSERT INTO reservations(scope,source_key,value,created_at) VALUES(?,?,?,?)').run(scope,source,value,new Date().toISOString());db.prepare('INSERT INTO sequences VALUES(?,?) ON CONFLICT(scope) DO UPDATE SET next=excluded.next').run(scope,value+1);db.exec('COMMIT');return{value,existing:false};}catch(e){db.exec('ROLLBACK');throw e;}}
+function previewValue(scope,source,start,context){const prior=readExisting(scope,source);if(prior.value!==null)return{value:prior.value,existing:true,completed:prior.completed};const key=scope+':'+source;if(context?.values.has(key))return{value:context.values.get(key),existing:false};const value=Math.max(prior.next??start,start,context?.next.get(scope)??start);if(value>MAX)throw fail('本序号范围已用尽');if(context){context.values.set(key,value);context.next.set(scope,value+1);}return{value,existing:false};}
+function createCounterContext(preview=true){return{preview,values:new Map(),next:new Map()};}
+async function reserveCounter(rule,file,date,context=createCounterContext(true)){
+ const config=validateCounter(rule);if(!config)return null;
+ const sourceProof=await proof(file),{scope,period}=scopeFor(rule,config,date),source=hash([pathKey(file),sourceProof.devExact,sourceProof.inoExact,sourceProof.fingerprint]);
+ const chosen=context.preview?previewValue(scope,source,config.start,context):allocate(scope,source,config.start);
+ return{value:chosen.value,text:String(chosen.value).padStart(config.width,'0'),period,existing:chosen.existing,completed:Boolean(chosen.completed),preview:context.preview,reservation:{scope,source,value:chosen.value},sourceProof};
+}
+function markCounterCompleted(evidence){const r=evidence?.reservation;if(evidence?.preview||!r||!(/^[a-f0-9]{64}$/.test(r.scope))||!(/^[a-f0-9]{64}$/.test(r.source))||r.value!==evidence.number)throw fail('序号完成登记无效');const db=openWriter(),updated=db.prepare('UPDATE reservations SET completed_at=COALESCE(completed_at,?) WHERE scope=? AND source_key=? AND value=?').run(new Date().toISOString(),r.scope,r.source,r.value);if(updated.changes!==1)throw fail('序号完成记录不存在');}
+module.exports={markCounterCompleted,validateCounter,configureCounter,closeCounter,createCounterContext,reserveCounter,verifyCounterSource};

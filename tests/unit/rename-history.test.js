@@ -100,3 +100,11 @@ test('批量重命名支持同批互换、防重名冲突并更新历史路径�
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('actual distinct same-inode hardlink at a proposed name is never treated as the staged source alias',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-rename-hardlink-'));t.after(()=>fs.rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+ const a=path.join(dir,'original.txt'),b=path.join(dir,'other.txt');await fs.writeFile(a,'original');await fs.link(a,b);
+ const history=[{id:'1',target:a,source:path.join(dir,'source.txt'),undoFingerprint:'saved'}];
+ await assert.rejects(renameHistoryEntries(history,[{id:'1',newName:'other.txt'}]),/已存在同名/);
+ assert.equal(await fs.readFile(a,'utf8'),'original');assert.equal(await fs.readFile(b,'utf8'),'original');assert.equal(history[0].target,a);
+});

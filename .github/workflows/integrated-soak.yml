@@ -1,0 +1,45 @@
+name: Integrated 10000-file two-hour soak
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'scripts/soak-integrated.cjs'
+      - '.github/workflows/integrated-soak.yml'
+      - 'src/main/exact-stat.js'
+      - 'src/main/workflow-wait.js'
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: hazel-integrated-soak
+  cancel-in-progress: false
+jobs:
+  actual-monitor-and-file-transactions:
+    if: github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Verify pinned Node.js
+        shell: pwsh
+        run: |
+          $expected = (Get-Content .nvmrc -Raw).Trim()
+          $actual = node -p "process.versions.node"
+          if ($actual -ne $expected) { throw "Expected Node $expected, got $actual" }
+      - run: npm ci --no-audit --no-fund
+      - name: Real two-hour monitor, rule, transaction and restart workload
+        env:
+          HAZEL_SOAK_REPORT: integrated-soak-report.json
+        run: node scripts/soak-integrated.cjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: integrated-soak-evidence
+          path: integrated-soak-report.json
+          retention-days: 14
+          if-no-files-found: error

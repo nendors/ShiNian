@@ -1,7 +1,10 @@
 const fs = require('./filesystem');
+const {sameRevision}=require('./safe-install');
 const {readStream}=require('./io-watchdog');
 const { createHash } = require('node:crypto');
 const path = require('node:path');
+const {namedStreamProof,addProof}=require('./windows-streams');
+const posixXattrs=require('./posix-xattrs');
 const { execute } = require('./organizer');
 const {readTags,writeTags}=require('./automation');
 async function fingerprint(root, onFileHash = null,onProgress=()=>{}) {
@@ -15,15 +18,19 @@ async function fingerprint(root, onFileHash = null,onProgress=()=>{}) {
     hash.update(JSON.stringify([relative, before.isSymbolicLink() ? 'link' : before.isDirectory() ? 'directory' : 'file']));
     if (before.isSymbolicLink()) hash.update(await fs.readlink(file));
     else if (before.isDirectory()) for (const name of (await fs.readdir(file)).sort()) await visit(path.join(file, name), path.join(relative, name));
-    else { const content = createHash('sha256');let bytesRead=0;for await (const chunk of readStream(file)){content.update(chunk);bytesRead+=chunk.length;onProgress('正在核验归档内容…',{phase:'verification',source:file,bytesRead,bytesTotal:before.size});}const digest=content.digest();fileHash=digest.toString('hex'); hash.update(digest); }
+    else if(before.isFile()) { const content = createHash('sha256');let bytesRead=0;for await (const chunk of readStream(file)){content.update(chunk);bytesRead+=chunk.length;onProgress('正在核验归档内容…',{phase:'verification',source:file,bytesRead,bytesTotal:before.size});}const digest=content.digest();fileHash=digest.toString('hex'); hash.update(digest); }
+    else throw Object.assign(new Error('不支持特殊文件核验'),{code:'UNSUPPORTED_FILE',path:file});
+    if(before.isFile()||before.isDirectory())addProof(hash,await namedStreamProof(file,before,(bytesRead,bytesTotal)=>onProgress('正在核验附加数据流…',{phase:'verification',source:file,bytesRead,bytesTotal})));
+    if(before.isFile()||before.isDirectory())posixXattrs.addProof(hash,await posixXattrs.attributeProof(file,before,(bytesRead,bytesTotal)=>onProgress('正在核验扩展属性…',{phase:'verification',source:file,bytesRead,bytesTotal})));
     const after = await fs.lstat(file);
-    if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || before.ino !== after.ino) throw new Error('核验时文件发生变化，请稍后重试');
+    if (!sameRevision(before,after)) throw new Error('核验时文件发生变化，请稍后重试');
     if(fileHash&&onFileHash)onFileHash(file,fileHash,after);
   }
   await visit(root, ''); return hash.digest('hex');
 }
 async function undo(item) {
-  let undoTagError;
+  if(item.syncProtection)throw new Error('同步安全归档已保留源文件；禁止直接撤销导致同步删除，请先在客户端核对');
+  let undoTagError,undoRecovery;
   if (!item.undoFingerprint || item.undoneAt || item.replacedAt || item.error || item.skipped) throw new Error('该记录不支持撤销、已经撤销或已被新文件替换');
   const confirmUnchanged = async () => {
     if (await fingerprint(item.target) !== item.undoFingerprint) throw new Error('归档内容已被修改，已停止撤销');
@@ -33,13 +40,23 @@ async function undo(item) {
   if (item.action === 'move') {
     try { await fs.lstat(item.source); throw new Error('原位置已有同名项目，已停止撤销'); }
     catch (e) { if (e.code !== 'ENOENT') throw e; }
-    await execute({ source: item.target, target: item.source, action: 'move' }, confirmUnchanged);
+    const reversed=await execute({ source: item.target, target: item.source, action: 'move' }, confirmUnchanged);
+    if(reversed.copyRecovery?.id)undoRecovery={kind:'move',source:reversed.source,target:reversed.target,copyRecovery:reversed.copyRecovery,undoFingerprint:reversed.undoFingerprint};
     if(item.tagsBefore&&process.platform==='darwin')try{await writeTags(item.source,item.tagsBefore);}catch(e){undoTagError=e.message;}
   } else if (item.action === 'copy') {
-    await confirmUnchanged();
-    await fs.rm(item.target, { recursive: true });
+    const retired=await require('./retire-copy').retireCopy(item);
+    if(retired?.id)undoRecovery={kind:'copy',...retired};
   }
   else throw new Error('不支持撤销该操作');
-  return { ...item, undoneAt: new Date().toISOString(), undoTagError };
+  return { ...item, undoneAt: new Date().toISOString(), undoTagError,...(undoRecovery?{undoRecovery}:{}) };
 }
-module.exports = { fingerprint, undo };
+async function finalizeUndo(item){
+ const recovery=item?.undoRecovery;if(!recovery)return;
+ if(recovery.kind==='move')await require('./verified-copy').finalizeVerifiedCopy(recovery);
+ else if(recovery.kind==='copy')await require('./retire-copy').finalizeRetiredCopy(recovery);
+}
+async function persistUndoHistory(configStore,items){
+ await configStore.save();
+ for(const item of items)await finalizeUndo(item);
+}
+module.exports = { fingerprint, undo, finalizeUndo, persistUndoHistory };

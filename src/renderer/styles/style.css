@@ -56,21 +56,14 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .btn-danger{background:transparent;border-color:transparent;color:#9b4d42}
 .btn-danger:hover:not(:disabled){background:#fae8e6;color:#b83f32}
 
-/* Main dropzone processing animation (cartoon book carrier + shimmer + progress bar) */
+/* Main dropzone processing animation (shimmer + progress bar) */
 .drop{position:relative;overflow:hidden}
 .drop.processing{border-style:solid;border-color:#5ca17b;background:radial-gradient(circle at 50% 25%,rgba(126,184,139,.18),#edf3ed 78%);animation:dropGlow 1.9s ease-in-out infinite}
 .drop.processing::after{content:'';position:absolute;inset:0;background:linear-gradient(110deg,transparent 25%,rgba(255,255,255,.55) 50%,transparent 75%);transform:translateX(-100%);animation:dropShimmer 1.7s ease-in-out infinite;pointer-events:none}
-.book-carrier{height:52px;display:flex;align-items:center;justify-content:center;color:#295e4d}
-.carry-stack{transform-origin:29px 35px;animation:carryHop .9s ease-in-out infinite}
-.flying-book{transform-origin:63px 13px;animation:bookArc 1.35s cubic-bezier(.35,.1,.25,1) infinite}
-.top-shelf-book{animation:shelfBounce 1.35s ease-in-out infinite}
 .drop-progress{position:absolute;left:24px;right:24px;bottom:10px;height:4px;border-radius:999px;background:rgba(41,94,77,.12);overflow:hidden}
 .drop-progress i{display:block;width:36%;height:100%;border-radius:999px;background:linear-gradient(90deg,#295e4d,#5ca17b);animation:dropSlide 1.2s ease-in-out infinite}
 @keyframes dropGlow{0%,100%{box-shadow:0 4px 16px rgba(41,94,77,.08)}50%{box-shadow:0 6px 26px rgba(77,135,105,.24)}}
 @keyframes dropShimmer{0%{transform:translateX(-100%)}100%{transform:translateX(100%)}}
-@keyframes carryHop{0%,100%{transform:translate(0,0) rotate(-2deg)}25%{transform:translate(6px,-3px) rotate(2deg)}50%{transform:translate(12px,0) rotate(-1deg)}75%{transform:translate(6px,-2px) rotate(1.5deg)}}
-@keyframes bookArc{0%{opacity:0;transform:translate(-18px,6px) rotate(-18deg) scale(.85)}25%{opacity:1;transform:translate(0,-6px) rotate(-6deg) scale(1)}75%{opacity:1;transform:translate(22px,4px) rotate(4deg) scale(1)}100%{opacity:0;transform:translate(26px,8px) rotate(0) scale(.9)}}
-@keyframes shelfBounce{0%,70%,100%{transform:translateY(0)}82%{transform:translateY(2px)}}
 @keyframes dropSlide{0%{transform:translateX(-110%)}100%{transform:translateX(290%)}}
 
 .watches-top{margin-bottom:20px}
@@ -85,9 +78,6 @@ html[data-theme=dark] .rule-card-footer{border-color:#33463a}
 .history-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
 dialog .actions{justify-content:flex-end}
 
-.verify-magnifier{transform-origin:60px 22px;animation:magnifierScan 1.5s ease-in-out infinite}
-.verify-book-left{animation:bookNudgeLeft 1.5s ease-in-out infinite}
-.verify-book-right{animation:bookNudgeRight 1.5s ease-in-out infinite}
-@keyframes magnifierScan{0%,100%{transform:translate(-18px,-2px) rotate(-8deg)}50%{transform:translate(18px,-2px) rotate(8deg)}}
-@keyframes bookNudgeLeft{0%,100%{transform:translateY(0)}20%{transform:translateY(-2px)}}
-@keyframes bookNudgeRight{0%,100%{transform:translateY(0)}65%{transform:translateY(-2px)}}
+
+.workflow-editor{margin:12px 0;padding:12px;display:flex;gap:8px;flex-direction:column}
+.workflow-editor h3{margin:0 0 4px}.workflow-editor p{margin:4px 0}.workflow-step-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}.workflow-step{border:1px solid var(--border,#d5dcd9);border-radius:10px;padding:10px;display:grid;gap:6px}.workflow-step .row{justify-content:space-between;flex-wrap:wrap}.workflow-step label{min-width:0}.workflow-preview,.workflow-history{font-size:.9em;overflow-wrap:anywhere}.workflow-preview ol{padding-inline-start:24px;margin:5px 0}.workflow-history p{margin:4px 0}.workflow-editor .recovery-warning{white-space:normal}

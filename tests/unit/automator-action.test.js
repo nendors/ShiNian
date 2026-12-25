@@ -1,0 +1,20 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{execFile}=require('node:child_process'),run=require('node:util').promisify(execFile);
+const A=require('../../src/main/automator-action'),{validateWorkflow}=require('../../src/main/workflow-schema');
+async function fixture(t){const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'hazel-automator-test-')));t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:2}));return root;}
+test('bounded Automator package proof is deterministic, detected content change, cannot contain symlinks or unsafe bindings',async t=>{
+ const root=await fixture(t),workflow=path.join(root,'local.workflow'),contents=path.join(workflow,'Contents');await fs.mkdir(contents,{recursive:true});const file=path.join(contents,'document.wflow');await fs.writeFile(file,'synthetic bundle');
+ const first=await A.snapshotWorkflow(workflow),second=await A.snapshotWorkflow(workflow);assert.ok(A.samePlan(first.proof,second.proof));assert.equal(first.proof.entries,3);assert.ok(A.validBinding({path:workflow,sha256:first.proof.sha256}));
+ const step={id:'auto',type:'automator',automator:{path:workflow,sha256:first.proof.sha256,hidden:'not retained'},confirmExternal:true},rule={action:'copy',workflowVersion:1,workflow:[step]};assert.deepEqual(validateWorkflow(rule)[0].automator,{path:workflow,sha256:first.proof.sha256});
+ assert.throws(()=>validateWorkflow({...rule,workflow:[{...step,confirmExternal:false}]}),/明确授权/);
+ if(process.platform!=='darwin')await assert.rejects(A.preflight(step.automator),/真实macOS/);
+ await fs.writeFile(file,'changed bundle');assert.equal(A.samePlan(first.proof,(await A.snapshotWorkflow(workflow)).proof),false);
+ if(process.platform!=='win32'){await fs.symlink(file,path.join(contents,'link'));await assert.rejects(A.snapshotWorkflow(workflow),/链接/);}
+});
+test('real native macOS Automator framework executes a genuine synthetic pass-through workflow from a verified private package',{skip:process.platform!=='darwin'},async t=>{
+ const root=await fixture(t),fixtureTool=path.join(root,'create-fixture'),workflow=path.join(root,'local.workflow'),target=path.join(root,'archive.txt');
+ await run('/usr/bin/xcrun',['clang','-fobjc-arc','-Wno-deprecated-declarations','-framework','Foundation','-framework','Automator',path.resolve(__dirname,'../fixtures/automator-fixture.m'),'-o',fixtureTool],{timeout:30000,maxBuffer:16384});
+ await run(fixtureTool,[workflow],{timeout:30000,maxBuffer:16384});await fs.writeFile(target,'synthetic');
+ const snap=await A.snapshotWorkflow(workflow),binding={path:workflow,sha256:snap.proof.sha256},result=await A.runAutomator(binding,snap.proof,target);
+ assert.equal(result.exitCode,0);assert.equal(result.outputCount,1);assert.equal(result.sha256,binding.sha256);assert.equal(result.output,undefined);assert.equal(await fs.readFile(target,'utf8'),'synthetic');assert.ok(A.samePlan(snap.proof,(await A.snapshotWorkflow(workflow)).proof));
+});

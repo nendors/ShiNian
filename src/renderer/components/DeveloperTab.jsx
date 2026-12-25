@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import {SyncProtectionPanel} from './SyncProtectionPanel.jsx';
 import { useBackend } from '../backend.jsx';
 
 export function DeveloperTab({
@@ -18,13 +19,19 @@ export function DeveloperTab({
   const [stableSeconds, setStableSeconds] = useState(state.stableSeconds ?? 10);
   const [watchPollSeconds, setWatchPollSeconds] = useState(state.watchPollSeconds ?? 3);
   const [retryMaxAttempts, setRetryMaxAttempts] = useState(state.retryMaxAttempts ?? 5);
-  const [historyLimit, setHistoryLimit] = useState(state.historyLimit ?? 300);
+  const [learningStatus,setLearningStatus]=useState(null);
+  const [learningError,setLearningError]=useState('');
+  const [learningThreshold,setLearningThreshold]=useState(state.nameLearningThreshold??30);
+  const [learningExamples,setLearningExamples]=useState(state.nameLearningMinExamples??3);
+  useEffect(()=>{setLearningThreshold(state.nameLearningThreshold??30);setLearningExamples(state.nameLearningMinExamples??3);},[state.nameLearningThreshold,state.nameLearningMinExamples]);
+  useEffect(()=>{if(!hidden&&backend.nameLearningStatus)backend.nameLearningStatus().then(setLearningStatus).catch(()=>setLearningStatus(null));},[hidden,backend]);
+  const [historyLimit, setHistoryLimit] = useState(Math.min(100,state.historyLimit ?? 100));
 
   useEffect(() => {
     setStableSeconds(state.stableSeconds ?? 10);
     setWatchPollSeconds(state.watchPollSeconds ?? 3);
     setRetryMaxAttempts(state.retryMaxAttempts ?? 5);
-    setHistoryLimit(state.historyLimit ?? 300);
+    setHistoryLimit(Math.min(100,state.historyLimit ?? 100));
   }, [state.stableSeconds, state.watchPollSeconds, state.retryMaxAttempts, state.historyLimit]);
 
   const updatePref = patch => onSavePreferences(patch);
@@ -41,6 +48,18 @@ export function DeveloperTab({
         <p>包含底层日期写回、监控与重试参数调优、单文件规则诊断及运行态信息。快捷键 Ctrl+Shift+D 可快速切换。</p>
       </article>
 
+      <SyncProtectionPanel state={state} onSavePreferences={onSavePreferences}/>
+      <article className="panel">
+        <h3>本地智能命名与学习</h3>
+        <p>默认不上传文件，不自动采纳建议。识别、学习和建议均在本机运行；确认后才改名。</p>
+        <label className="check"><input type="checkbox" checked={state.nameReviewEnabled!==false} onChange={e=>updatePref({nameReviewEnabled:e.target.checked})}/> 启用本地命名内容预览</label>
+        <label className="check"><input type="checkbox" checked={state.versionReviewEnabled!==false} onChange={e=>updatePref({versionReviewEnabled:e.target.checked})}/> 启用本地版本内容比较</label>
+        <label className="check"><input type="checkbox" checked={state.nameLearning===true} onChange={e=>updatePref({nameLearning:e.target.checked})}/> 启用本地命名模板增量学习</label>
+        <div className="form-grid"><label>相似度阈值（20–80%）<input type="number" min="20" max="80" value={learningThreshold} onChange={e=>setLearningThreshold(Number(e.target.value))}/></label><label>推荐所需最少确认样本（3–10）<input type="number" min="3" max="10" value={learningExamples} onChange={e=>setLearningExamples(Number(e.target.value))}/></label></div>
+        <div className="actions"><button type="button" className="primary" onClick={()=>updatePref({nameLearningThreshold:learningThreshold,nameLearningMinExamples:learningExamples})}>应用学习参数</button><button type="button" onClick={async()=>{if(!window.confirm('清空本地学习记录？不会修改任何文件或历史。'))return;try{await backend.nameLearningReset();setLearningStatus(await backend.nameLearningStatus());setLearningError('');}catch(e){setLearningError(e.message);}}}>清空学习记录</button></div>
+        {learningError&&<p role="alert">{learningError}</p>}
+        <small>{learningStatus?learningStatus.examples+' / '+learningStatus.maximum+' 个本地确认样本':'暂未读取学习记录'}；仅保存加盐特征和模板类型，不保存提取正文。</small>
+      </article>
       <article className="panel">
         <h3>高级日期写入策略</h3>
         <label className="preference-row">
@@ -117,11 +136,11 @@ export function DeveloperTab({
             />
           </label>
           <label>
-            活动历史保留上限（50–2000 条）
+            活动每页任务上限（50–100，不删除历史）
             <input
               type="number"
               min="50"
-              max="2000"
+              max="100"
               value={historyLimit}
               onChange={e => setHistoryLimit(Number(e.target.value))}
             />
@@ -158,6 +177,7 @@ export function DeveloperTab({
         <p>
           {`监控目录：${state.watches.length} 个 · 规则数：${state.rules.length} 条 · 历史记录：${state.history.length} 条`}
         </p>
+        {state.ruleStateWarning&&<p role="alert" className="recovery-warning">{state.ruleStateWarning}</p>}
         <p>
           {`任务队列：${taskState?.busy ? `执行中（${taskState.active || '未知'}），等待 ${taskState.waiting} 项` : '空闲'} · 重复索引：${state.indexError ? '异常（' + state.indexError + '）' : '正常'} · OCR：${recognition?.active ? recognition.active.file : '空闲'}`}
         </p>

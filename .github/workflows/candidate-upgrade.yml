@@ -1,0 +1,86 @@
+name: Nonpublishing candidate installer upgrade
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'tests/desktop/installed-upgrade.cjs'
+      - '.github/workflows/candidate-upgrade.yml'
+      - '.github/workflows/ci.yml'
+      - 'scripts/validate-release-evidence.cjs'
+      - 'src/main/exact-stat.js'
+      - 'src/main/workflow-wait.js'
+      - 'src/main/windows-streams.js'
+      - 'src/main/private-quarantine.js'
+      - 'src/main/startup.js'
+      - 'tests/desktop/smoke.cjs'
+      - 'src/main/recovery-format.js'
+      - 'src/main/apple-script-action.js'
+      - 'src/main/open-application.js'
+      - 'src/main/platform-link.js'
+      - 'src/main/native-hidden-extension.js'
+      - 'src/main/mac-shortcuts-action.js'
+      - 'src/main/automator-action.js'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hazel-candidate-installer
+  cancel-in-progress: false
+jobs:
+  installed-upgrade:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Verify pinned Node.js
+        shell: pwsh
+        run: |
+          $expected = (Get-Content .nvmrc -Raw).Trim()
+          $actual = node -p "process.versions.node"
+          if ($actual -ne $expected) { throw "Expected Node $expected, got $actual" }
+      - run: npm ci --no-audit --no-fund
+      - name: Build candidate installer without publishing
+        run: npm run pack
+      - name: Download verified official 1.4 baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\hazel-baseline" | Out-Null
+          gh release download v1.4.0 --repo "${{ github.repository }}" --pattern ShiNian-1.4.0-Setup.exe --dir "$env:RUNNER_TEMP\hazel-baseline"
+      - name: Real installed upgrade, history and uninstall/reinstall
+        env:
+          HAZEL_INSTALL_ACCEPTANCE: '1'
+          HAZEL_UPGRADE_REPORT: installed-upgrade-report.json
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          node tests/desktop/installed-upgrade.cjs "$env:RUNNER_TEMP\hazel-baseline\ShiNian-1.4.0-Setup.exe" "dist/v$version/ShiNian-$version-Setup.exe"
+      - name: Checksum verified Windows candidate
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $file = "ShiNian-$version-Setup.exe"
+          $path = "dist/v$version/$file"
+          $hash = (Get-FileHash -Algorithm SHA256 $path).Hash.ToLowerInvariant()
+          "$hash  $file" | Set-Content -Encoding ascii "dist/v$version/SHA256SUMS-Windows.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ShiNian-Windows-tested-candidate
+          path: |
+            dist/v*/ShiNian-*-Setup.exe
+            dist/v*/SHA256SUMS-Windows.txt
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: installed-upgrade-evidence
+          path: installed-upgrade-report.json
+          retention-days: 7
+          if-no-files-found: warn

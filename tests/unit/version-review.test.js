@@ -1,0 +1,58 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
+const {familyHint,groupsFromHistory,VersionReview,textDifferences}=require('../../src/main/version-review');
+const {ContentRecognizer}=require('../../src/main/content');
+test('version hints are conservative, do not strip business year or bare number',()=>{
+ for(const [name,base] of [['方案(1).docx','方案'],['方案_最终版.docx','方案'],['方案_v2.1.docx','方案'],['采购2026.pdf','采购2026'],['房间号1234.xlsx','房间号1234'],['归档 (2026).pdf','归档 (2026)']])assert.equal(familyHint(name).base,base);
+ const rows=['方案.docx','方案(1).docx','方案_最终版.docx','采购2026.pdf','采购2025.pdf'].map((name,i)=>({id:'x'+i,target:path.resolve('/tmp',name)}));const result=groupsFromHistory(rows);assert.equal(result.total,1);assert.equal(result.groups[0].items.length,3);
+ assert.ok(textDifferences('a\na\na','a').similarity<=100);
+});
+test('actual version compare distinguishes same contents from different versions and preserves every file',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-version-')),reader=new ContentRecognizer(path.join(dir,'content.sqlite'));t.after(async()=>{await reader.close();await fs.rm(dir,{recursive:true,force:true});});
+ const data=[['方案.txt','标题：归档方案\n第一条安排'],['方案(1).txt','标题：归档方案\n第一条安排'],['方案_修订版.txt','标题：归档方案\n第二条新安排']];
+ const history=[];for(const [name,content]of data){const file=path.join(dir,name);await fs.writeFile(file,content);history.push({id:name,target:file,time:new Date().toISOString()});}
+ const review=new VersionReview({history:()=>history,recognizer:reader});
+ assert.equal(review.list().groups[0].items.length,3);
+ const equal=await review.compare(data[0][0],data[1][0]);assert.equal(equal.exactDuplicate,true);
+ const diff=await review.compare(data[0][0],data[2][0]);assert.equal(diff.identical,false);assert.equal(diff.differences.available,true);assert.match(diff.differences.added.join(' '),/第二条/);
+ for(const [name,content]of data)assert.equal(await fs.readFile(path.join(dir,name),'utf8'),content);
+ await assert.rejects(fs.access(path.join(dir,'content.sqlite'))); // review is not cached
+});
+const {NameReview}=require('../../src/main/name-review');
+const {configureRecoveryRegistry,inspectRecoveryTransaction}=require('../../src/main/recovery-registry');
+const {undo,persistUndoHistory}=require('../../src/main/undo');
+test('cross-directory grouping is explicit and conservative, with paths and candidate count',()=>{
+ const rows=[['a','方案_v1.txt'],['b','方案第2版.txt'],['c','方案_终稿.txt'],['a','采购2025.txt'],['b','采购2026.txt'],['a','相同.txt'],['b','相同.txt']].map(([d,n],i)=>({id:String(i),target:path.resolve('synthetic',d,n)}));
+ assert.equal(groupsFromHistory(rows).total,0);
+ const r=groupsFromHistory(rows,{crossDirectory:true});assert.equal(r.total,1);assert.equal(r.groups[0].folderCount,3);assert.equal(r.groups[0].candidateCount,3);assert.equal(r.groups[0].baseName,'方案.txt');assert.equal(familyHint('采购2026.txt').base,'采购2026');
+});
+async function archiveFixture(t){
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-version-archive-')),source=path.join(dir,'source'),a=path.join(source,'a'),b=path.join(source,'b'),archive=path.join(dir,'archive'),data=path.join(dir,'app-data');
+ await fs.mkdir(a,{recursive:true});await fs.mkdir(b);await fs.mkdir(archive);await fs.mkdir(data);configureRecoveryRegistry(path.join(data,'recovery'));
+ const reader=new ContentRecognizer(path.join(data,'content.sqlite')),history=[],settings={};let saves=0;
+ t.after(async()=>{await reader.close();await fs.rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
+ const old=path.join(a,'归档方案_v1.txt'),latest=path.join(b,'归档方案_v2.txt');await fs.writeFile(old,'标题：归档方案\n第一版');await fs.writeFile(latest,'标题：归档方案\n第二版');
+ const names=new NameReview({history:()=>history,recognizer:reader,dataDirectory:data,settings:()=>settings});
+ await names.scan(source,true);
+ const review=new VersionReview({history:()=>history,recognizer:reader,nameReview:names,settings:()=>settings,saveHistory:async()=>{saves++;}});
+ const ids=review.list({scope:'selected',crossDirectory:true}).groups[0].items;const oldId=ids.find(h=>h.file===old).id,newId=ids.find(h=>h.file===latest).id;
+ return{dir,source,archive,old,latest,oldId,newId,names,review,history,settings,saves:()=>saves};
+}
+test('real unrecorded versions across folders: collision-safe explicit preview, old archive, durable history and undo; newer never moved',async t=>{
+ const f=await archiveFixture(t),occupied=path.join(f.archive,path.basename(f.old));await fs.writeFile(occupied,'existing independent');
+ const c=await f.review.compare(f.oldId,f.newId);assert.equal(c.identical,false);const plan=await f.review.prepareArchive(c.comparisonId,'left',f.archive);
+ assert.ok(plan.collisionRenamed);assert.notEqual(plan.target,occupied);assert.equal(f.saves(),0);assert.equal(await fs.readFile(f.old,'utf8'),'标题：归档方案\n第一版');assert.equal(await fs.readFile(f.latest,'utf8'),'标题：归档方案\n第二版');
+ const result=await f.review.confirmArchive(plan.planId);assert.ok(result.record.versionArchive);assert.equal(f.saves(),1);assert.equal((await inspectRecoveryTransaction(result.record.copyRecovery.id)).phase,'completed');
+ await assert.rejects(fs.access(f.old));assert.equal(await fs.readFile(plan.target,'utf8'),'标题：归档方案\n第一版');assert.equal(await fs.readFile(f.latest,'utf8'),'标题：归档方案\n第二版');assert.equal(await fs.readFile(occupied,'utf8'),'existing independent');
+ const reversed=await undo(result.record);f.history[0]=reversed;await persistUndoHistory({save:async()=>{}},[reversed]);assert.equal(await fs.readFile(f.old,'utf8'),'标题：归档方案\n第一版');assert.equal(await fs.readFile(f.latest,'utf8'),'标题：归档方案\n第二版');
+});
+test('version archive refuses newly occupied target, changed candidate and protected/monitored destinations without writes',async t=>{
+ const f=await archiveFixture(t);let c=await f.review.compare(f.oldId,f.newId);
+ f.settings.syncProtectedRoots=[f.archive];await assert.rejects(f.review.prepareArchive(c.comparisonId,'left',f.archive),/同步保护/);
+ f.settings.syncProtectedRoots=[];f.settings.watches=[f.archive];await assert.rejects(f.review.prepareArchive(c.comparisonId,'left',f.archive),/监控目录/);f.settings.watches=[];
+ let p=await f.review.prepareArchive(c.comparisonId,'left',f.archive);await fs.writeFile(p.target,'competitor');await assert.rejects(f.review.confirmArchive(p.planId),/占用/);assert.equal(await fs.readFile(p.target,'utf8'),'competitor');assert.equal(await fs.readFile(f.old,'utf8'),'标题：归档方案\n第一版');
+ p=await f.review.prepareArchive(c.comparisonId,'left',f.archive);await fs.writeFile(f.latest,'external changed');await assert.rejects(f.review.confirmArchive(p.planId),/变化/);assert.equal(await fs.readFile(f.old,'utf8'),'标题：归档方案\n第一版');assert.equal(f.saves(),0);
+});
+test('same-object hardlinks are not treated as independent old versions for archiving',async t=>{
+ const f=await archiveFixture(t);await fs.unlink(f.latest);await fs.link(f.old,f.latest);await f.names.rescan();
+ const ids=f.review.list({scope:'selected',crossDirectory:true}).groups[0].items,c=await f.review.compare(ids.find(i=>i.file===f.old).id,ids.find(i=>i.file===f.latest).id);assert.equal(c.sameObject,true);await assert.rejects(f.review.prepareArchive(c.comparisonId,'left',f.archive),/同一文件对象/);
+});

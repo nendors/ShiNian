@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useBackend } from '../backend.jsx';
+import { RuleEvidence } from './RuleEvidence.jsx';
 import HistoryModel from '../../shared/task-history.js';
 import RenameCandidates from '../../shared/rename-candidates.js';
 
@@ -8,6 +9,7 @@ function HistoryItemCard({ h, autoRetry, onUndo, onRename, onRetryVerification, 
   const [renaming, setRenaming] = useState(false);
   const [draftName, setDraftName] = useState('');
   const [renameBusy, setRenameBusy] = useState(false);
+  const [workflowError,setWorkflowError]=useState('');
   const statusLabel = h.undoneAt
     ? '已撤销'
     : h.replacedAt
@@ -22,6 +24,8 @@ function HistoryItemCard({ h, autoRetry, onUndo, onRename, onRetryVerification, 
               ? '待核实重复'
               : h.skipped
                 ? '已跳过'
+                : h.pendingTrash
+                  ? '已隔离、待确认回收'
                 : h.trashed
                   ? '已移入回收站'
                   : h.action === 'copy'
@@ -39,7 +43,7 @@ function HistoryItemCard({ h, autoRetry, onUndo, onRename, onRetryVerification, 
           : '历史日期记录';
 
   const canOpen = Boolean((h.replacement || h.target) && !h.error && !h.skipped);
-  const canUndo = Boolean(h.undoFingerprint && !h.undoneAt && !h.replacedAt && !h.error && !h.skipped);
+  const canUndo = Boolean(!h.syncProtection && h.undoFingerprint && !h.undoneAt && !h.replacedAt && !h.error && !h.skipped);
   const canRename = Boolean(h.target && !h.error && !h.skipped && !h.undoneAt && !h.replacedAt && !h.trashed);
   const canDeleteRetry = HistoryModel.canDeleteRetry(h);
   const currentBaseName = h.target ? h.target.split(/[\\/]/).pop() : '';
@@ -51,7 +55,7 @@ function HistoryItemCard({ h, autoRetry, onUndo, onRename, onRetryVerification, 
     >
       <strong>{statusLabel}</strong>
       <p>{h.source}</p>
-      <p>{h.resolution || h.error || h.skipped || (h.trashed ? '→ 系统回收站' : '→ ' + h.target)}</p>
+      <p>{h.resolution || h.error || h.skipped || (h.pendingTrash ? '→ 私有恢复目录，尚未确认回收' : h.trashed ? '→ 系统回收站' : '→ ' + h.target)}</p>
       <p>{h.time ? new Date(h.time).toLocaleString() : ''}</p>
       {(h.verificationIssues || []).map((issue, idx) => (
         <p key={idx}>{`核验文件：${issue.file} · ${issue.reason}`}</p>
@@ -67,8 +71,11 @@ function HistoryItemCard({ h, autoRetry, onUndo, onRename, onRetryVerification, 
       )}
       {h.retainedTarget && <p>{'保留的副本：' + h.retainedTarget}</p>}
       {h.cleanupWarning && <p>{h.cleanupWarning}</p>}
+      {h.trashWarning && <p>{h.trashWarning}</p>}
+      {h.syncProtection?.sourceRetained && <p className="system-chip chip-paused">同步保护：来源保留 · 远端同步未核实</p>}
+      {h.suffixCleanup && <p>末尾编号：{h.suffixCleanup.status==='cleaned'?'已安全清理':'保留以避免名称冲突'}；{h.suffixCleanup.reason}</p>}
       {h.fastMove && <p>同一磁盘分区，已直接移动，未复制数据</p>}
-      {h.date && <p>{`归档日期：${new Date(h.date).toLocaleDateString()} · ${dateLabel}`}</p>}
+      {h.date && <p>{`归档日期：${new Date(h.date).toLocaleDateString()} · ${dateLabel}{h.dateNormalization?.creationUnsupported>0?' · 系统不支持写创建日期，已按文件名年份归档':''}`}</p>}
       {(canUndo || canRename || canDeleteRetry || (h.verificationPending && !h.resolvedAt) || (h.duplicates?.length > 0 && h.skipped && !h.resolvedAt)) && !renaming && (
         <div className="history-actions">
           {canUndo && (
@@ -98,7 +105,7 @@ function HistoryItemCard({ h, autoRetry, onUndo, onRename, onRetryVerification, 
             <button className="btn-sm" onClick={e => { e.stopPropagation(); onRetryVerification(h.id); }}>重试核验</button>
           )}
           {canDeleteRetry && (
-            <button type="button" className="btn-sm btn-danger" onClick={e => { e.stopPropagation(); onDeleteExhaustedRetry(h.id); }}>删除重试记录</button>
+            <button type="button" className="btn-sm btn-danger" onClick={e => { e.stopPropagation(); onDeleteExhaustedRetry(h.id); }}>关闭重试待办</button>
           )}
           {h.duplicates?.length > 0 && h.skipped && !h.resolvedAt && (
             <button className="btn-sm" onClick={e => { e.stopPropagation(); onReview(h); }}>{`核实 ${h.duplicates.length} 组重复`}</button>
@@ -141,12 +148,22 @@ function HistoryItemCard({ h, autoRetry, onUndo, onRename, onRetryVerification, 
           <button className="btn-sm" disabled={renameBusy} onClick={() => setRenaming(false)}>取消</button>
         </div>
       )}
+      {h.pendingRecycle?.length > 0 && <p>{`已隔离 ${h.pendingRecycle.length} 个旧件，尚未确认进入系统回收站，请检查恢复中心。`}</p>}
       {h.recycledDuplicates?.length > 0 && (
         <p>{`已回收 ${h.recycledDuplicates.length} 个旧重复副本（可从系统回收站恢复）`}</p>
       )}
       {(h.replacementWarnings || []).map((warning, idx) => (
         <p key={idx}>{`旧副本保留：${warning.file} · ${warning.reason}`}</p>
       ))}
+      <div onClick={e=>e.stopPropagation()}><RuleEvidence evidence={h.ruleEvidence}/></div>
+      {h.continuationIntent&&<div className="workflow-history"><p>复制后继续：{({pending:'等待首个记录确认',running:'后续规则已开始',completed:'后续规则已处理','no-match':'无后续执行动作',blocked:'已停止后续'})[h.continuationIntent.status]||h.continuationIntent.status} · {h.continuationIntent.reason||''}</p>{(h.continuationIntent.children||[]).map((c,i)=><p key={i}>{c.ruleId||'规则'} · {c.target||c.skipped||c.error||'未执行'}</p>)}</div>}
+      {h.workflowStatus&&<div className="workflow-history"><p>{'动作链：'+({completed:'已完成',partial:'部分执行，停止后续',blocked:'已阻止重复运行','already-done':'相同修订已完成','history-pending':'历史已保存，状态待核对','steps-completed':'步骤完成，待记录',abandoned:'已人工终止'}[h.workflowStatus]||h.workflowStatus)}</p>{(h.workflowSteps||[]).map((s,i)=><p key={i}>{`${s.index+1}. ${({move:'移动',copy:'复制',rename:'重命名',zip:'ZIP压缩',unzip:'ZIP解压',script:'脚本',javascript:'JavaScript 自动化',appleScript:'macOS AppleScript',macShortcut:'macOS 系统快捷指令',automator:'macOS Automator工作流',mediaLibrary:'本地媒体库复制',tags:'标签',localMetadata:'拾年本地元数据',notify:'通知',openDefault:'默认应用打开',openWith:'指定本机应用打开',reveal:'文件管理器定位',shortcut:'Windows快捷方式',macAlias:'Mac Finder替身',linuxLink:'Linux文件链接',wait:'等待',webdav:'WebDAV上传',sftp:'SFTP加密上传',ftps:'FTPS唯一上传',nativeReadonly:'系统只读属性',hiddenExtension:'Finder扩展名显示',preflight:'预检'})[s.type]||s.type} · ${({completed:'完成',failed:'失败',running:'未确认','pending-finalize':'等待归档持久化','not-run':'未执行'}[s.status]||s.status)}${s.output?' → '+s.output:''}${s.error?' · '+s.error:''}${s.resumeAttempts?.length?' · 已人工恢复 '+s.resumeAttempts.length+' 次':''}${s.remoteEvidence?.remoteVerified?' · 远端完整字节已复核：'+s.remoteEvidence.destination:''}${s.hiddenEvidence?.contentVerified?' · Finder扩展名 '+(s.hiddenEvidence.before?'隐藏':'显示')+' → '+(s.hiddenEvidence.after?'隐藏':'显示')+'，文件字节核验通过':''}${s.nativeEvidence?.contentVerified?' · 系统只读属性 '+(s.nativeEvidence.before?'开':'关')+' → '+(s.nativeEvidence.after?'开':'关')+'，字节核验通过':''}${s.mediaLibraryEvidence?.localCopyVerified?' · '+s.mediaLibraryEvidence.format+' 完整本地副本已核验，外部索引未核验':''}${s.automatorEvidence?' · 工作流摘要 '+s.automatorEvidence.sha256.slice(0,12)+'…，原生退出 '+s.automatorEvidence.exitCode+'，不保存实际输出':''}${s.macShortcutEvidence?' · 系统返回退出 '+s.macShortcutEvidence.exitCode+'，内容版本不可核验':''}${s.appleScriptEvidence?' · 脚本摘要 '+s.appleScriptEvidence.sha256.slice(0,12)+'…，退出 '+s.appleScriptEvidence.exitCode+'，输出 '+(s.appleScriptEvidence.stdoutBytes+s.appleScriptEvidence.stderrBytes)+' Bytes，仅记录长度，外部效果不可撤销':''}${s.desktopRequest==='submitted'?' · 已向系统提交，外部窗口未核验':''}${s.localMetadata?' · 标签 '+(Array.isArray(s.localMetadata.after?.tags)?s.localMetadata.after.tags.join('、'):'未知')+' / 颜色 '+(s.localMetadata.after?.color||'未知')+' / 注释长度 '+(s.localMetadata.after?.commentLength??'未知'):''}`}</p>)}</div>}
+      {(h.workflowSteps||[]).filter(s=>s.type==='hiddenExtension'&&s.status==='completed'&&s.hiddenEvidence?.postProof&&s.hiddenEvidence.before!==s.hiddenEvidence.after).map(s=><div key={'hidden-'+s.index} className="actions" onClick={e=>e.stopPropagation()}>{s.hiddenUndoAt?<small>Finder扩展名显示已恢复</small>:<button type="button" className="btn-sm" disabled={Boolean(h.replacedAt||h.undoneAt)} onClick={async()=>{if(!window.confirm('仅恢复此文件的Finder扩展名显示属性？身份、内容或属性版本变化将拒绝，不移动或删除文件。'))return;try{await backend.undoHiddenExtension(h.id,s.index);setWorkflowError('');}catch(error){setWorkflowError(error.message);}}}>{s.hiddenUndoPending?'人工重新核对并恢复':'恢复Finder扩展名显示'}</button>}</div>)}
+      {(h.workflowSteps||[]).filter(s=>s.type==='nativeReadonly'&&s.status==='completed'&&s.nativeEvidence?.postProof&&s.nativeEvidence.before!==s.nativeEvidence.after).map(s=><div key={'native-'+s.index} className="actions" onClick={e=>e.stopPropagation()}>{s.nativeUndoAt?<small>系统只读属性已恢复</small>:<button type="button" className="btn-sm" disabled={Boolean(h.replacedAt||h.undoneAt)} onClick={async()=>{if(!window.confirm('仅恢复此步修改前的文件只读属性？身份、内容或属性版本变化将拒绝，不移动或删除文件。'))return;try{await backend.undoNativeReadonly(h.id,s.index);setWorkflowError('');}catch(error){setWorkflowError(error.message);}}}>{s.nativeUndoPending?'人工重新核对并恢复':'恢复系统只读属性'}</button>}</div>)}
+      {(h.workflowSteps||[]).filter(s=>s.localMetadata?.eventId&&s.status==='completed').slice().reverse().map(s=><div key={s.localMetadata.eventId} className="actions" onClick={e=>e.stopPropagation()}>{s.metadataUndoAt?<small>步骤 {s.index+1} 本地元数据已恢复</small>:<button type="button" className="btn-sm" disabled={Boolean(h.replacedAt||h.undoneAt)} onClick={async()=>{if(!window.confirm('仅恢复此步操作前的拾年本地标签、颜色和注释？不会移动、删除或覆盖文件；如后来有更新，将拒绝。'))return;try{await backend.undoLocalMetadata(h.id,s.localMetadata.eventId);setWorkflowError('');}catch(error){setWorkflowError(error.message);}}}>恢复步骤 {s.index+1} 本地元数据</button>}</div>)}
+      {h.workflowStatus==='partial'&&!h.replacedAt&&!h.undoneAt&&!h.resolvedAt&&(h.workflowSteps||[]).some(s=>s.type==='wait'&&s.status==='failed'&&s.resumeEligible)&&<div className="actions" onClick={e=>e.stopPropagation()}><button type="button" className="btn-sm" onClick={async()=>{if(!window.confirm('继续未完成等待及后续动作？已完成动作不重放；原规则或文件证据不符即停止。'))return;try{await backend.resumeWorkflowWait(h.id,true);setWorkflowError('');}catch(error){setWorkflowError(error.message);}}}>继续已取消的等待</button></div>}
+      {workflowError&&<small role="alert" onClick={e=>e.stopPropagation()}>{workflowError}</small>}
+      {h.workflowRunId&&['partial','blocked','history-pending','steps-completed'].includes(h.workflowStatus)&&<div className="actions"><button type="button" className="btn-sm" onClick={async e=>{e.stopPropagation();if(!window.confirm('确认停止剩余动作并保留所有实际文件及恢复登记？相同文件修订以后也不会自动重跑，自动整理将暂停。'))return;try{await backend.acknowledgeWorkflow(h.id);setWorkflowError('');}catch(error){setWorkflowError(error.message);}}}>人工确认终止后续动作</button></div>}
       {h.undoUnavailable && <p>{'无法生成撤销核验信息：' + h.undoUnavailable}</p>}
       {h.scriptError && <p>{'归档后脚本失败：' + h.scriptError}</p>}
       {h.scriptResult && <p>{'脚本执行完成：' + (h.scriptResult.stdout || h.scriptResult.stderr || '无输出')}</p>}
@@ -159,6 +176,10 @@ function HistoryItemCard({ h, autoRetry, onUndo, onRename, onRetryVerification, 
 
 function TaskHistoryGroup({ task, query, expandAll, autoRetry, onUndo, onUndoTask, onRename, onBatchRename, onRetryVerification, onDeleteExhaustedRetry, onReview }) {
   const [expanded, setExpanded] = useState(Boolean(query || expandAll));
+  const [detailPage,setDetailPage]=useState(0);
+  const detailPages=Math.max(1,Math.ceil(task.visible.length/50));
+  const safeDetail=Math.min(detailPage,detailPages-1);
+  useEffect(()=>setDetailPage(0),[query,task.id]);
 
   useEffect(() => {
     if (query) setExpanded(true);
@@ -203,7 +224,7 @@ function TaskHistoryGroup({ task, query, expandAll, autoRetry, onUndo, onUndoTas
       )}
       <details open={expanded} onToggle={e => setExpanded(e.currentTarget.open)}>
         <summary>{`查看文件明细（${task.visible.length} 项）`}</summary>
-        {expanded && task.visible.map((h, index) => (
+        {expanded && task.visible.slice(safeDetail*50,(safeDetail+1)*50).map((h, index) => (
           <HistoryItemCard
             key={h.id || `${h.source}-${index}`}
             h={h}
@@ -215,6 +236,7 @@ function TaskHistoryGroup({ task, query, expandAll, autoRetry, onUndo, onUndoTas
             onReview={onReview}
           />
         ))}
+        {expanded && detailPages>1 && <div className="preview-pager"><button disabled={safeDetail===0} onClick={()=>setDetailPage(safeDetail-1)}>上一批</button><span>{safeDetail+1} / {detailPages}</span><button disabled={safeDetail+1>=detailPages} onClick={()=>setDetailPage(safeDetail+1)}>下一批</button></div>}
       </details>
     </article>
   );
@@ -226,6 +248,7 @@ export function HistoryTab({
   taskState,
   recognition,
   activityDay,
+  historyView,
   onClearActivityDay,
   retryPendingBusy,
   onCancelPrefetch,
@@ -237,9 +260,11 @@ export function HistoryTab({
   onDeleteExhaustedRetry,
   onReview,
   onCancelTask,
+  onCancelWorkflowWait,
   onUndoTask,
 }) {
   const [filter, setFilter] = useState('all');
+  useEffect(()=>{if(historyView)setFilter(historyView.filter);},[historyView]);
   const [query, setQuery] = useState('');
   const [expandAll, setExpandAll] = useState(null);
   const [, setTick] = useState(0);
@@ -250,11 +275,16 @@ export function HistoryTab({
     return () => clearInterval(timer);
   }, [taskState?.busy]);
 
-  const historyLimit = state.historyLimit ?? 300;
+  const [historyPage,setHistoryPage]=useState(0);
+  const historyLimit = Math.max(50,Math.min(2000,Number(state.historyLimit)||300));
+  useEffect(()=>setHistoryPage(0),[filter,query,activityDay,historyLimit]);
   const pendingCount = HistoryModel.pending(state.history).length;
   const retryActive = retryPendingBusy || Boolean(taskState?.tasks?.some(t => t.label === '重新处理待办'));
   const trimmedQuery = query.trim();
   const tasks = HistoryModel.group(state.history, filter, trimmedQuery, activityDay);
+  const pageSize=Math.min(100,historyLimit);
+  const pageCount=Math.max(1,Math.ceil(tasks.length/pageSize));
+  const safePage=Math.min(historyPage,pageCount-1);
 
   const filterCounts = {
     all: state.history.filter(i => !i.taskOnly).length,
@@ -297,6 +327,7 @@ export function HistoryTab({
                   {task.state === 'queued' && (
                     <button type="button" className="btn-sm" onClick={() => onCancelTask(task.id)}>取消排队</button>
                   )}
+                  {task.state==='running'&&progress.phase==='workflow-wait'&&progress.workflowWaitId&&<button type='button' className='btn-sm' onClick={()=>onCancelWorkflowWait(progress.workflowWaitId)}>取消等待，保留已完成操作</button>}
                   {task.scope && <p>{task.scope}</p>}
                   {progress.message && <p>{progress.message}</p>}
                   {(progress.source || task.source) && <p>{progress.source || task.source}</p>}
@@ -317,7 +348,7 @@ export function HistoryTab({
       <div className="section-head">
         <div>
           <h2>整理结果与待办</h2>
-          <p>{`按任务汇总，展开查看文件明细；保留最近 ${historyLimit} 项明细。`}</p>
+          <p>{`按任务汇总，展开查看文件明细；长期保留全部已保存历史；按任务与文件分页展示。`}</p>
         </div>
         <button id="retryPending" className="primary" disabled={retryActive || !pendingCount} onClick={onRetryPending}>
           {retryActive ? '正在重新处理待办…' : `一键重新处理待办（${pendingCount}）`}
@@ -374,14 +405,14 @@ export function HistoryTab({
         )}
       </div>
       <p id="historySearchStatus" role="status">
-        {trimmedQuery ? `找到 ${tasks.reduce((n, task) => n + task.visible.length, 0)} 条记录，分属 ${tasks.length} 个任务（最近 ${historyLimit} 项明细内）` : ''}
+        {trimmedQuery ? `找到 ${tasks.reduce((n, task) => n + task.visible.length, 0)} 条记录，分属 ${tasks.length} 个任务（全部历史）` : ''}
       </p>
 
       <div id="historyList">
         {!tasks.length ? (
           <div className="empty">暂无符合条件的记录</div>
         ) : (
-          tasks.map(task => (
+          tasks.slice(safePage*pageSize,(safePage+1)*pageSize).map(task => (
             <TaskHistoryGroup
               key={task.id}
               task={task}
@@ -399,6 +430,7 @@ export function HistoryTab({
           ))
         )}
       </div>
+      {pageCount>1 && <div className="preview-pager"><button disabled={safePage===0} onClick={()=>setHistoryPage(safePage-1)}>上一页</button><span>{safePage+1} / {pageCount} · {tasks.length} 个任务</span><button disabled={safePage+1>=pageCount} onClick={()=>setHistoryPage(safePage+1)}>下一页</button></div>}
     </section>
   );
 }

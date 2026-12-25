@@ -1,0 +1,130 @@
+'use strict';
+// Explicit local one-way incremental copy. Never deletes an extra target,
+// and overwrites only a previously managed, content-identical destination
+// when user chose that policy. All file writes reuse verified transactions.
+const path=require('node:path'),{randomUUID,createHash}=require('node:crypto'),fs=require('./filesystem');
+const {pathKey,samePath}=require('../shared/path-key'),{contains,intersectsProtected}=require('./sync-protection');
+const {hasRecoveryPath,isTemporaryName}=require('./temporary-files'),{sameIdentity,sameRevision,sameContentRevision,optionalStat,changedError}=require('./safe-install');
+const {checkedParent,finalizeVerifiedCopy}=require('./verified-copy'),{finalizeOverwrite}=require('./verified-overwrite'),{execute}=require('./organizer');
+const {proofOf}=require('./recovery-format'),taskHistory=require('../shared/task-history');
+const LIMIT=10000;
+const fail=message=>Object.assign(Error('增量同步：'+message),{code:'INCREMENTAL_SYNC_INVALID'});
+const key=relative=>relative.normalize('NFC').toLowerCase();
+const pairId=(source,target)=>createHash('sha256').update(JSON.stringify([pathKey(source),pathKey(target)])).digest('hex');
+function eligibleRoots(source,target,protectedRoots,watchRoots){
+ if(!path.isAbsolute(source)||!path.isAbsolute(target)||contains(source,target)||contains(target,source)||hasRecoveryPath(source)||hasRecoveryPath(target))throw fail('来源与目标须为不重叠的独立本地目录');
+ if(source===path.parse(source).root||target===path.parse(target).root)throw fail('不支持整个磁盘根目录');
+ if(intersectsProtected(source,protectedRoots)||intersectsProtected(target,protectedRoots))throw fail('同步保护目录不参与增量覆盖；使用安全归档功能');
+ if(watchRoots.some(root=>contains(target,root)||contains(root,target)))throw fail('增量目标不能位于自动整理来源内或包含来源，避免重复触发');
+}
+async function rootProof(root){const st=await fs.lstat(root);if(!st.isDirectory()||st.isSymbolicLink())throw fail('选择目录不是实际普通目录');await checkedParent(path.join(root,'_'));return st;}
+async function checkedRoots(source,target,expected){
+ if(!sameIdentity(expected.source,await rootProof(source))||!sameIdentity(expected.target,await rootProof(target)))throw fail('来源或目标目录已替换，请重新预览');
+}
+async function inventory(root){
+ const rows=await fs.treeSnapshot(root);if(rows.length>LIMIT+1)throw fail('单个目录超过1万项，请拆分同步');
+ const map=new Map();
+ for(const row of rows){if(!row.relative)continue;const k=key(row.relative);if(map.has(k))throw fail('目录存在大小写或Unicode名称冲突：'+row.relative);map.set(k,row);}
+ return map;
+}
+async function inspectFile(file,expected){
+ const stat=await fs.lstat(file);
+ if(!stat.isFile()||stat.isSymbolicLink()||expected&&!sameRevision(stat,expected))throw changedError(file);
+ const fingerprint=await fs.fingerprint(file);
+ if(!sameRevision(stat,await fs.lstat(file)))throw changedError(file);
+ return{stat,fingerprint};
+}
+function targetRelativeSafe(rel){return rel.split(path.sep).every(n=>n&&n!=='.'&&n!=='..'&&!/[<>:"/\\|?*\x00-\x1f]/.test(n)&&!/[. ]$/.test(n)&&! /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(n));}
+function managed(history,pair){
+ const found=new Map();for(const h of history){if(h.localSync?.pair!==pair||h.error||h.skipped||h.undoneAt||h.replacedAt||!h.localSync.targetProof)continue;const k=key(h.localSync.relative);if(!found.has(k))found.set(k,h);}return found;
+}
+async function buildSyncPlan(source,target,{history=[],overwriteManaged=false,includeEmptyFolders=false,protectedRoots=[],watchRoots=[],cloudCheck=async()=>new Set(),progress=()=>{},guard=null}={}){
+ if(typeof source!=='string'||typeof target!=='string'||!path.isAbsolute(source)||!path.isAbsolute(target))throw fail('必须明确选择两个绝对目录');
+ source=path.resolve(source);target=path.resolve(target);
+ if(guard)await guard();eligibleRoots(source,target,protectedRoots,watchRoots);const roots={source:await rootProof(source),target:await rootProof(target)};
+ if((await cloudCheck([source,target],{strictRoots:protectedRoots})).size)throw fail('目录包含仅在线内容或同步状态未知，保留原件');
+ const [from,to]=await Promise.all([inventory(source),inventory(target)]),pair=pairId(source,target),previous=managed(history,pair),rows=[];const nonemptyParents=new Set([...from.values()].map(row=>key(path.dirname(row.relative))));
+ for(const [k,entry] of from){
+  const directory=entry.kind==='directory';if(entry.kind!=='file'&&!(includeEmptyFolders&&directory&&!nonemptyParents.has(k)))continue;
+  if(guard&&rows.length%25===0)await guard();
+  const relative=entry.relative,a=path.join(source,relative),b=path.join(target,relative),other=to.get(k);
+  let status='add',reason='',actual=null,destination=null,ancestorConflict=false;
+  for(let prefix=path.dirname(relative);prefix!=='.';prefix=path.dirname(prefix)){const dest=to.get(key(prefix));if(dest&&(dest.kind!=='directory'||dest.relative!==prefix)){ancestorConflict=true;break;}if(path.dirname(prefix)===prefix)break;}
+  if(!targetRelativeSafe(relative)||!contains(source,a)||!contains(target,b))status='conflict',reason='路径不适合作为可移植归档';
+  else if(relative.split(path.sep).some(isTemporaryName))status='ignored',reason='临时或未完成下载文件，保留不复制';
+  else if(ancestorConflict)status='conflict',reason='目标上级路径存在名称或类型冲突';
+  else if(other&&other.relative!==relative)status='conflict',reason='目标存在不同大小写或Unicode形式的同名项';
+  else if(other&&other.kind!==entry.kind)status='conflict',reason='目标已有不同类型同名项';
+  else if(directory&&other)status='same',reason='目标已有目录及可能的内容，全部保留';
+  else{
+   try{
+    if(directory){const st=await fs.lstat(a);if(!st.isDirectory()||st.isSymbolicLink()||!sameRevision(st,entry)|| (await fs.readdir(a)).length)throw changedError(a);const fingerprint=await fs.fingerprint(a);if(!sameRevision(st,await fs.lstat(a)))throw changedError(a);actual={stat:st,fingerprint};}else actual=await inspectFile(a,entry);
+    if(other){destination=await inspectFile(b,other);const managedRecord=previous.get(k);
+     if(actual.fingerprint===destination.fingerprint)status='same';
+     else if(overwriteManaged&&managedRecord&&sameContentRevision(destination.stat,managedRecord.localSync.targetProof)&&destination.fingerprint===managedRecord.localSync.targetFingerprint)status='update',reason='上次受管目标身份和内容未变，保留旧版到回收站';
+     else status='conflict',reason='目标存在不同内容或无可靠历史；不会覆盖';
+    }
+   }catch(e){status='conflict';reason=e.message;}
+  }
+  rows.push({relative,source:a,target:b,status,reason,actual,destination,directory});
+  if(rows.length%25===0)progress('正在核验增量同步…',{phase:'verification',source:a,processed:rows.length,total:from.size});
+ }
+ // Never propagate deletions. Only show extra target files in summary.
+ const extras=[...to].filter(([k,e])=>e.kind==='file'&&!from.has(k)).length;
+ await checkedRoots(source,target,roots);
+ return{source,target,roots,pair,overwriteManaged,includeEmptyFolders,rows,extras};
+}
+function summarize(plan){
+ const counts={add:0,update:0,same:0,conflict:0,extra:plan.extras};if(plan.includeEmptyFolders)counts.emptyFolders=0;
+ for(const row of plan.rows){counts[row.status]=(counts[row.status]||0)+1;if(row.directory&&row.status==='add')counts.emptyFolders=(counts.emptyFolders||0)+1;}
+ return counts;
+}
+class IncrementalSync{
+ constructor({settings,history,save,broadcast=()=>{},trash,cloudCheck,progress=()=>{},guard=null}){
+  this.settings=settings;this.history=history;this.save=save;this.broadcast=broadcast;this.trash=trash;this.cloudCheck=cloudCheck;this.progress=progress;this.guard=guard;this.plan=null;
+ }
+ options(overwriteManaged,includeEmptyFolders=false){const cfg=this.settings();return{history:this.history(),overwriteManaged,includeEmptyFolders,protectedRoots:cfg.syncProtectedRoots||[],watchRoots:cfg.watches||[],cloudCheck:this.cloudCheck,progress:this.progress,guard:this.guard};}
+ async preview(source,target,overwriteManaged=false,includeEmptyFolders=false){
+  const plan=await buildSyncPlan(source,target,this.options(overwriteManaged===true,includeEmptyFolders===true));this.plan={...plan,token:randomUUID(),expires:Date.now()+600000};return this.page(this.plan.token,0);
+ }
+ page(token,offset=0){
+  const plan=this.plan;if(!plan||plan.token!==token||Date.now()>plan.expires)throw fail('预览已失效');
+  offset=Math.max(0,Math.min(plan.rows.length,Math.floor(Number(offset)||0)));return{token,source:plan.source,target:plan.target,counts:summarize(plan),total:plan.rows.length,offset,rows:plan.rows.slice(offset,offset+25).map(({relative,status,reason,directory})=>({relative,status,reason,directory})),nextOffset:offset+25<plan.rows.length?offset+25:null};
+ }
+ async confirm(token,task){
+  const plan=this.plan;this.plan=null;if(!plan||plan.token!==token||Date.now()>plan.expires)throw fail('预览已失效');
+  if(this.guard)await this.guard();const options=this.options(plan.overwriteManaged);eligibleRoots(plan.source,plan.target,options.protectedRoots,options.watchRoots);await checkedRoots(plan.source,plan.target,plan.roots);
+  const result={counts:summarize(plan),copied:0,copiedFolders:0,updated:0,blocked:0,failures:[]};let completed=[];
+  const saveBatch=async()=>{
+   if(!completed.length)return;
+   const batch=completed;completed=[];const history=this.history();
+   history.unshift(...taskHistory.stamp(batch,task));await this.save();
+   for(const item of batch)if(!item.error){
+    if(item.overwriteRecovery){const outcome=await finalizeOverwrite(item,this.trash);if(outcome.complete){item.pendingRecycle=[];item.recycledDuplicates=[item.target];}else item.replacementWarnings=[{file:item.target,reason:outcome.reason}];}
+    if(item.copyRecovery?.id){const retired=await finalizeVerifiedCopy(item);if(retired?.complete===false){item.replacementWarnings=[...(item.replacementWarnings||[]),{file:item.target,reason:retired.reason}];result.blocked++;}}
+   }
+   if(batch.some(item=>item.overwriteRecovery||item.replacementWarnings?.length))await this.save();this.broadcast();
+  };
+  for(const row of plan.rows){
+   if(!['add','update'].includes(row.status))continue;
+   if(this.guard)try{await this.guard();}catch(e){if(e.code==='AUTO_SYNC_PAUSED')result.paused=true;else{result.blocked++;result.failures.push({relative:row.relative,reason:e.message});}break;}
+   this.progress('正在增量同步 '+row.relative,{phase:'copying',source:row.source,processed:result.copied+result.updated+result.blocked,total:result.counts.add+result.counts.update});
+   try{
+    await checkedRoots(plan.source,plan.target,plan.roots);const cfg=this.options(plan.overwriteManaged);eligibleRoots(plan.source,plan.target,cfg.protectedRoots,cfg.watchRoots);
+    if(this.cloudCheck&&(await this.cloudCheck([row.source],{strictRoots:cfg.protectedRoots})).size)throw fail('来源已仅在线或同步状态未知');
+    const validateSource=async()=>{if(this.guard)await this.guard();if(!sameRevision(row.actual.stat,await fs.lstat(row.source))||row.directory&&(await fs.readdir(row.source)).length||await fs.fingerprint(row.source)!==row.actual.fingerprint)throw changedError(row.source);};
+    await validateSource();
+    const current=await optionalStat(fs,row.target);
+    if(row.status==='add'&&current||row.status==='update'&&!sameRevision(row.destination.stat,current))throw changedError(row.target);
+    const item=await execute({source:row.source,target:row.target,action:'copy',directory:row.directory===true,conflictPolicy:row.status==='update'?'overwrite':'skip',...(row.status==='update'?{expectedTarget:{stat:row.destination.stat,fingerprint:row.destination.fingerprint}}:{})},validateSource,null,()=>{},null,this.trash);
+    if(item.undoFingerprint!==row.actual.fingerprint)throw changedError(row.target);
+    delete item.expectedTarget;item.id=randomUUID();item.time=new Date().toISOString();item.rule='本地增量同步';item.localSync={pair:plan.pair,relative:row.relative,sourceFingerprint:row.actual.fingerprint,targetFingerprint:item.undoFingerprint,targetProof:proofOf(await fs.lstat(item.target))};
+    if(row.status==='update'){for(const prior of [...this.history(),...completed])if(prior.target&&samePath(prior.target,item.target)&&!prior.undoneAt&&!prior.replacedAt){prior.replacedAt=item.time;prior.replacement=item.target;}result.updated++;}else {result.copied++;if(row.directory)result.copiedFolders++;}
+    completed.push(item);
+   }catch(e){result.blocked++;if(result.failures.length<100)result.failures.push({relative:row.relative,reason:e.message});completed.push({id:randomUUID(),source:row.source,target:row.target,action:'copy',rule:'本地增量同步',error:e.message,retainedTarget:e.retainedTarget,time:new Date().toISOString()});if(e.code==='AUTO_SYNC_PAUSED')result.paused=true;if(this.guard)break;}
+   if(completed.length>=100){await saveBatch();if(this.guard&&result.blocked)break;}
+  }
+  await saveBatch();return result;
+ }
+}
+module.exports={buildSyncPlan,summarize,IncrementalSync,eligibleRoots,rootProof,checkedRoots};

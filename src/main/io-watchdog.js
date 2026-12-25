@@ -39,11 +39,11 @@ class CopyService{
     child.once('close',()=>{if(this.child!==child)return;this.child=null;this.finish(this.active?.error||new Error(stderr||'复制进程已结束'));});
   }
   finish(error,result){const request=this.active;if(!request)return;this.active=null;clearTimeout(request.timer);this.references(false);error?request.reject(error):request.resolve(result);}
-  copy(source,target,{idleMs=30000,progress=()=>{}}={}){
+  copy(source,target,{idleMs=30000,progress=()=>{},exclusive=false}={}){
     const operation=this.tail.then(()=>new Promise((resolve,reject)=>{
       this.start();this.references(true);const request={id:++this.serial,resolve,reject,progress,stopping:false};
       request.reset=()=>{clearTimeout(request.timer);request.timer=setTimeout(()=>{request.stopping=true;request.error=timeoutError(source);this.child?.kill();},idleMs);};
-      this.active=request;request.reset();this.child.stdin.write(JSON.stringify({id:request.id,source,target})+'\n');
+      this.active=request;request.reset();this.child.stdin.write(JSON.stringify({id:request.id,source,target,exclusive:exclusive===true})+'\n');
     }));this.tail=operation.catch(()=>{});return operation;
   }
   close(){this.child?.kill();}

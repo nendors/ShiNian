@@ -25,7 +25,7 @@ test('小容量内存缓存仍准确查重，SQL 仅筛选同目录同大小，�
 });
 test('全量读取完成前文件发生变化会使哈希失效',async t=>{
   const {input,index}=await setup(t),source=path.join(input,'file');await fs.writeFile(source,'before');const original=fs.lstat;let reads=0;
-  t.mock.method(fs,'lstat',async file=>{if(file===source&&++reads===2)await fs.appendFile(source,' changed');return original(file);});
+  t.mock.method(fs,'lstat',async(file,...args)=>{if(file===source&&++reads===2)await fs.appendFile(source,' changed');return original(file,...args);});
   await assert.rejects(index.hash(source,false),{code:'FILE_CHANGED'});assert.equal(index.records.has(source),false);
 });
 test('源文件核验时变化，只暂缓所属项目，其他项目继续且后续核验可恢复',async t=>{

@@ -73,13 +73,10 @@ test('overwrite: success retires old target only after the new one is verified',
   await assertNoStages(root);
 });
 
-test('overwrite: source deletion blocked returns to old target and leaves original source', async t => {
+test('overwrite: source isolation blocked returns to old target and leaves original source', async t => {
   const { root, source, target, item } = await overwriteFixture(t, 'move');
-  const remove = filesystem.rm;
-  t.mock.method(filesystem, 'rm', async (file, options) => {
-    if (file === source) throw Object.assign(new Error('locked'), { code: 'EBUSY' });
-    return remove(file, options);
-  });
+  const quarantine=require('../../src/main/private-quarantine'),move=quarantine.moveExclusive;
+  t.mock.method(quarantine,'moveExclusive',async(from,to)=>{if(from===source)throw Object.assign(new Error('locked'),{code:'EBUSY'});return move(from,to);});
   await assert.rejects(execute(item), { code: 'EBUSY' });
   assert.equal(await fs.readFile(source, 'utf8'), 'new');
   assert.equal(await fs.readFile(target, 'utf8'), 'old');
@@ -204,13 +201,13 @@ test('renaming independently edited archive never refreshes undo proof to author
   assert.equal(await fs.readFile(path.join(dir, 'a2.txt'), 'utf8'), 'user edited');
 });
 
-test('fast move: response times out after actual rename; the sole resulting file is never deleted', async t => {
+test('fast move: response times out after actual source isolation; sole resulting file is never deleted', async t => {
   const root = await fixture(t), source = path.join(root, 'source.txt'), target = path.join(root, 'target.txt');
   await fs.writeFile(source, 'sole copy');
-  const rename = filesystem.rename;
-  t.mock.method(filesystem, 'rename', async (from, to) => {
-    await rename(from, to);
-    if (from === source) throw Object.assign(new Error('late response'), { code: 'FILE_TIMEOUT' });
+  const quarantine=require('../../src/main/private-quarantine'),move=quarantine.moveExclusive;
+  t.mock.method(quarantine,'moveExclusive',async(from,to)=>{
+    await move(from,to);
+    throw Object.assign(new Error('late response'),{code:'FILE_TIMEOUT'});
   });
   const result = await execute({ source, target, action: 'move' });
   assert.equal(result.fastMove, true);
@@ -244,4 +241,31 @@ test('rename recovery journal remains until the caller confirms history has save
   assert.equal(await fs.readFile(history[0].target, 'utf8'), 'archive');
   await finalizeRenameRecovery(updated);
   await assert.rejects(fs.lstat(updated.recoveryJournal), { code: 'ENOENT' });
+});
+
+test('no-clobber: existing same-inode hardlink appearing during link is conflict, not success',async t=>{
+  const root=await fixture(t),source=path.join(root,'source.txt'),target=path.join(root,'target.txt');
+  await fs.writeFile(source,'original');const link=fs.link;
+  const {lstatExact}=require('../../src/main/exact-stat');
+  const raced={...fs,lstat:lstatExact,link:async(from,to)=>{await link(from,to);return link(from,to);}};
+  const {installNoClobber}=require('../../src/main/safe-install');
+  await assert.rejects(installNoClobber(raced,source,target,await lstatExact(source)),{code:'EEXIST'});
+  assert.equal(await fs.readFile(source,'utf8'),'original');assert.equal(await fs.readFile(target,'utf8'),'original');
+});
+test('no-clobber: source path replaced immediately before link, never delete replacement',async t=>{
+  const root=await fixture(t),source=path.join(root,'source.txt'),target=path.join(root,'target.txt'),old=path.join(root,'preserved.txt');
+  await fs.writeFile(source,'original');const link=fs.link;
+  const {lstatExact}=require('../../src/main/exact-stat');
+  const raced={...fs,lstat:lstatExact,link:async(from,to)=>{await fs.rename(source,old);await fs.writeFile(source,'new replacement');return link(from,to);}};
+  const {installNoClobber}=require('../../src/main/safe-install');
+  await assert.rejects(installNoClobber(raced,source,target,await lstatExact(source)),{code:'FILE_CHANGED'});
+  assert.equal(await fs.readFile(old,'utf8'),'original');assert.equal(await fs.readFile(source,'utf8'),'new replacement');assert.equal(await fs.readFile(target,'utf8'),'new replacement');
+});
+
+test('ordinary fast move: target created immediately before exclusive link, preserve both originals',async t=>{
+ const root=await fixture(t),source=path.join(root,'source.txt'),target=path.join(root,'target.txt');
+ await fs.writeFile(source,'incoming');const link=filesystem.link;
+ t.mock.method(filesystem,'link',async(from,to)=>{if(to===target)await fs.writeFile(to,'competitor',{flag:'wx'});return link(from,to);});
+ await assert.rejects(execute({source,target,action:'move'}),{code:'EEXIST'});
+ assert.equal(await fs.readFile(source,'utf8'),'incoming');assert.equal(await fs.readFile(target,'utf8'),'competitor');
 });

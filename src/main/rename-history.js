@@ -1,7 +1,10 @@
-const fs = require('node:fs/promises');
+const fs = require('./exact-stat').fs;
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { registerRecovery, markRecovery } = require('./recovery-registry');
+const { proofOf } = require('./recovery-format');
 const { pathKey } = require('../shared/path-key');
+const {signature}=require('../shared/file-signature');
 const { optionalStat, sameRevision, sameIdentity, installNoClobber } = require('./safe-install');
 
 function validateFileName(newName) {
@@ -19,20 +22,14 @@ function validateFileName(newName) {
   return clean;
 }
 
-async function exists(file) {
-  try {
-    await fs.lstat(file);
-    return true;
-  } catch (error) {
-    if (error.code === 'ENOENT') return false;
-    throw error;
-  }
-}
-
 async function renameHistoryEntries(history, entries, _legacyFingerprint, { retainJournal = false } = {}) {
   const plan = [];
   const sourceKeys = new Set();
   const targetKeys = new Set();
+  // APFS/HFS may fold case and Unicode; reserve folded names conservatively
+  // within the batch, but verify actual ownership before treating a target
+  // as an alias. Do not change global pathKey or assume all Mac volumes fold.
+  const batchKey=file=>process.platform==='darwin'?path.resolve(file).normalize('NFC').toLocaleLowerCase('en-US'):pathKey(file);
 
   for (const entry of entries) {
     const clean = validateFileName(entry.newName);
@@ -46,16 +43,17 @@ async function renameHistoryEntries(history, entries, _legacyFingerprint, { reta
     const nextPath = path.join(path.dirname(currentPath), clean);
     if (path.resolve(currentPath) === path.resolve(nextPath)) continue;
 
-    const nextKey = pathKey(nextPath);
-    const sourceKey = pathKey(currentPath);
+    const nextKey = batchKey(nextPath);
+    const sourceKey = batchKey(currentPath);
     if (sourceKeys.has(sourceKey)) throw new Error('多条记录指向同一个归档项目，已停止批量重命名');
     if (targetKeys.has(nextKey)) throw new Error(`目标文件名重复：${clean}`);
     targetKeys.add(nextKey);
     sourceKeys.add(sourceKey);
     const stat = await fs.lstat(currentPath);
+    if(entry.expectedRevision && signature(stat)!==entry.expectedRevision)throw new Error('文件内容已变化，请重新预览');
     if (stat.isSymbolicLink() || (!stat.isFile() && !stat.isDirectory())) throw new Error('暂不支持重命名符号链接或特殊文件');
     plan.push({
-      index, item, currentPath, nextPath, nextKey, originalStat: stat,
+      index, item, currentPath, nextPath, nextKey, sourceKey, originalStat: stat,
       stagedPath: path.join(path.dirname(currentPath), '.shinian-rename-' + randomUUID()),
       state: 'original',
     });
@@ -69,29 +67,58 @@ async function renameHistoryEntries(history, entries, _legacyFingerprint, { reta
     if (plan.some(other => step !== other && inside(step.currentPath, other.currentPath))) {
       throw new Error('批量重命名不能同时选中父文件夹与其内部项目');
     }
-    if (!sourceKeys.has(step.nextKey) && await exists(step.nextPath)) {
-      throw new Error(`同目录下已存在同名文件或文件夹：${path.basename(step.nextPath)}`);
+    const occupied=await optionalStat(fs,step.nextPath);
+    if(occupied){
+      const owner=plan.find(candidate=>candidate.sourceKey===step.nextKey);
+      // A distinct hardlink is not the same directory entry, even if file
+      // identity matches. An existing exact target name must belong to the
+      // staged source; only a filesystem-resolved case/normalization alias
+      // without a separate exact spelling may be used for case-only rename.
+      let sameEntry=!!owner&&sameIdentity(owner.originalStat,occupied);
+      if(sameEntry&&path.resolve(owner.currentPath)!==path.resolve(step.nextPath)){
+        const entries=await fs.readdir(path.dirname(step.nextPath));
+        if(entries.includes(path.basename(step.nextPath))&&path.basename(owner.currentPath)!==path.basename(step.nextPath))sameEntry=false;
+      }
+      if(!sameEntry)throw new Error(`同目录下已存在同名文件或文件夹：${path.basename(step.nextPath)}`);
     }
   }
 
   // Stage every source before installing any target. This handles swaps and
   // case-only changes consistently, and makes rollback independent of order.
-  const journal = path.join(path.dirname(plan[0].currentPath), '.shinian-rename-recovery-' + randomUUID() + '.json');
+  const transactionId = randomUUID();
+  const journal = path.join(path.dirname(plan[0].currentPath), '.shinian-rename-recovery-' + transactionId + '.json');
   const recovery = () => plan.map(step => ({
     original: step.currentPath, staging: step.stagedPath, destination: step.nextPath, state: step.state,
   }));
-  await fs.writeFile(journal, JSON.stringify({ operation: 'batch-rename', entries: recovery() }, null, 2), { mode: 0o600, flag: 'wx' });
+  const recoveryId = await registerRecovery({
+    id: transactionId, operation: 'batch-rename', journal,
+    entries: plan.map(step => ({
+      original: step.currentPath, staging: step.stagedPath, destination: step.nextPath,
+      originalProof: proofOf(step.originalStat),
+    })),
+  });
+  const manifest = extra => ({ version: 2, transactionId, operation: 'batch-rename', entries: recovery(), ...extra });
   try {
+    await fs.writeFile(journal, JSON.stringify(manifest(), null, 2), { mode: 0o600, flag: 'wx' });
+  } catch (error) {
+    await markRecovery(recoveryId, 'rolled-back', { note: '尚未暂存任何项目：' + error.message });
+    throw error;
+  }
+  try {
+    await markRecovery(recoveryId, 'staging-started');
     for (const step of plan) {
       await installNoClobber(fs, step.currentPath, step.stagedPath, step.originalStat);
       step.state = 'staged';
       step.stagedStat = await fs.lstat(step.stagedPath);
     }
+    await markRecovery(recoveryId, 'staging-finished');
+    await markRecovery(recoveryId, 'installation-started');
     for (const step of plan) {
       await installNoClobber(fs, step.stagedPath, step.nextPath, step.stagedStat);
       step.state = 'installed';
       step.targetStat = await fs.lstat(step.nextPath);
     }
+    await markRecovery(recoveryId, 'installation-finished');
   } catch (error) {
     const rollbackFailures = [];
     // Clear all successfully installed target names by moving them back to
@@ -127,10 +154,12 @@ async function renameHistoryEntries(history, entries, _legacyFingerprint, { reta
       }
     }
     if (rollbackFailures.length) {
-      await fs.writeFile(journal, JSON.stringify({ operation: 'batch-rename', error: error.message, failures: rollbackFailures, entries: recovery() }, null, 2)).catch(() => {});
+      await fs.writeFile(journal, JSON.stringify(manifest({ error: error.message, failures: rollbackFailures }), null, 2)).catch(() => {});
+      await markRecovery(recoveryId, 'recovery-required', { note: error.message });
       error.message += '；部分项目需手工恢复，未覆盖其他文件，恢复清单：' + journal;
     } else {
-      await fs.unlink(journal).catch(() => {});
+      try { await fs.unlink(journal); await markRecovery(recoveryId, 'rolled-back'); }
+      catch (cleanup) { await markRecovery(recoveryId, 'cleanup-pending', { note: cleanup.message }); }
       error.message += '；批量重命名已恢复原文件名';
     }
     throw error;
@@ -157,15 +186,20 @@ async function renameHistoryEntries(history, entries, _legacyFingerprint, { reta
   // A direct legacy caller can still use the previous immediate cleanup.
   if (retainJournal) {
     Object.defineProperty(updatedItems, 'recoveryJournal', { value: journal });
+    Object.defineProperty(updatedItems, 'recoveryTransactionId', { value: recoveryId });
   } else {
-    await fs.unlink(journal).catch(() => {});
+    try { await fs.unlink(journal); await markRecovery(recoveryId, 'completed'); }
+    catch (cleanup) { await markRecovery(recoveryId, 'cleanup-pending', { note: cleanup.message }); }
   }
   return updatedItems;
 }
 
 async function finalizeRenameRecovery(updatedItems) {
   if (!updatedItems?.recoveryJournal) return;
-  await fs.unlink(updatedItems.recoveryJournal).catch(() => {});
+  const id = updatedItems.recoveryTransactionId;
+  await markRecovery(id, 'history-saved');
+  try { await fs.unlink(updatedItems.recoveryJournal); await markRecovery(id, 'completed'); }
+  catch (cleanup) { await markRecovery(id, 'cleanup-pending', { note: cleanup.message }); }
 }
 
 module.exports = { validateFileName, renameHistoryEntries, finalizeRenameRecovery };

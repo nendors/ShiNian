@@ -8,7 +8,7 @@ function schedule(history,results,automatic=false,now=Date.now(),maxAttempts=MAX
     const previous=result.source?history.find(item=>item.source&&samePath(item.source,result.source)&&isPending(item)):null;
     if(result.verificationPending){
       result.retryAttempts=automatic?(previous?.retryAttempts||0)+1:0;
-      result.retryExhausted=Boolean(result.retainedTarget)||result.retryAttempts>=limit;
+      result.retryExhausted=Boolean(result.retainedTarget||result.continuationFrom)||result.retryAttempts>=limit;
       result.retryAfter=result.retryExhausted?null:now+Math.min(300000,30000*2**result.retryAttempts);
     }else if(result.source&&(result.error||result.skipped&&result.skipped!=='已位于目标目录')){
       // A permanent error or changed rule needs manual attention; don't keep
@@ -17,13 +17,13 @@ function schedule(history,results,automatic=false,now=Date.now(),maxAttempts=MAX
     }
   }
 }
-function due(history,now=Date.now(),limit=10){
+function due(history,now=Date.now(),limit=10,eligible=()=>true){
   const seen=new Set(),items=[];
   for(const item of history)if(isPending(item)&&item.source){
     const key=pathKey(item.source);
     if(seen.has(key))continue;
     seen.add(key);
-    if(!item.retryExhausted&&Number.isFinite(item.retryAfter)&&item.retryAfter<=now){items.push({source:item.source,rules:item.rules??!item.verificationPending});if(items.length>=limit)break;}
+    if(eligible(item)&&!item.retryExhausted&&Number.isFinite(item.retryAfter)&&item.retryAfter<=now){items.push({source:item.source,rules:item.rules??!item.verificationPending});if(items.length>=limit)break;}
   }
   return items;
 }
@@ -33,6 +33,7 @@ function deleteExhausted(history,id){
   const selected=history[index];
   if(!canDeleteRetry(selected))throw new Error('仅可删除已停止自动重试的待办记录');
   // Older pending records would become eligible for retry again after deletion.
-  return history.filter((item,position)=>position<index||!isPending(item)||!item.source||!samePath(item.source,selected.source));
+  return history.map((item,position)=>position<index||!isPending(item)||!item.source||!samePath(item.source,selected.source)?item:
+    {...item,resolvedAt:new Date().toISOString(),resolution:'用户关闭待办；保留历史记录',retryExhausted:true,retryAfter:null});
 }
 module.exports={retryable,schedule,due,initialize,deleteExhausted,MAX_ATTEMPTS};

@@ -1,5 +1,5 @@
 // Desktop smoke check. Run via Electron with ELECTRON_RUN_AS_NODE removed.
-const { app, BrowserWindow, shell }=require('electron');
+const { app, BrowserWindow, shell, dialog }=require('electron');
 const fs=require('node:fs/promises');
 const os=require('node:os');
 const path=require('node:path');
@@ -7,7 +7,9 @@ const appRoot=process.env.SHI_NIAN_TEST_APP||path.resolve(__dirname,'../..');
 const fromApp=file=>require(path.join(appRoot,'src/main',file));
 const folder=process.env.SHI_NIAN_SMOKE_DIR||path.join(os.tmpdir(),`shinian-smoke-${process.pid}`);
 require('node:fs').mkdirSync(folder,{recursive:true});
-app.setPath('userData',folder);
+// Keep app-private profile separate from synthetic user files, as on desktop.
+const profile=path.join(folder,'profile');require('node:fs').mkdirSync(profile,{recursive:true});
+app.setPath('userData',profile);
 const retired=[];
 shell.trashItem=async file=>{const relative=path.relative(folder,file);if(relative.startsWith('..')||path.isAbsolute(relative))throw new Error('Smoke test cannot recycle files outside its fixture');const destination=path.join(folder,'test-trash',`${retired.length}-${path.basename(file)}`);await fs.mkdir(path.dirname(destination),{recursive:true});await fs.rename(file,destination);retired.push(file);};
 const errors=[];
@@ -79,7 +81,7 @@ app.whenReady().then(async()=>{
       if((await api.state()).keywords.length!==2)throw new Error('取消不应保存分类');
       if(document.getElementById('watchList')||document.getElementById('addWatch'))throw new Error('不应在工作台保留独立监控目录管理');
       if(!document.querySelector('#overview .activity-heatmap')||document.querySelector('#history .activity-heatmap'))throw new Error('任务活跃度应只显示在工作台');
-      if(document.querySelectorAll('#overview .stats article').length!==3)throw new Error('工作台应恢复三项统计');
+      if(document.querySelectorAll('#overview .workspace-metrics .metric').length!==4)throw new Error('工作台需显示四项真实统计（含待办）');
       if(document.getElementById('ruleForm').elements.destination.closest('details'))throw new Error('规则目录设置应直接显示');
       document.querySelector('[data-tab="rules"]').click();await tick();
       document.getElementById('newRule').click();await tick();
@@ -96,6 +98,8 @@ app.whenReady().then(async()=>{
     // Exercise real IPC with disk-backed Files, including two concurrent drops.
     const legacySource=path.join(folder,'invoice-2018年.doc'),textSource=path.join(folder,'plain.txt');
     await fs.writeFile(legacySource,'legacy fixture bytes');await fs.writeFile(textSource,'different plain file contents');
+    const exactNative=await fs.lstat(textSource,{bigint:true}),exactService=await fromApp('filesystem').lstat(textSource);
+    if(exactService.inoExact!==String(exactNative.ino)||exactService.devExact!==String(exactNative.dev)||exactService.mtimeNsExact!==String(exactNative.mtimeNs))throw new Error('Actual Electron filesystem worker lost precise NTFS identity');
     await main.webContents.executeJavaScript(`(async()=>{for(const id of ['smokeLegacy','smokeText']){const input=document.createElement('input');input.type='file';input.id=id;input.hidden=true;document.body.append(input);}window.smokeQueued=false;api.onTasks(value=>{if(value.waiting>0)window.smokeQueued=true;});})()`);
     main.webContents.debugger.attach('1.3');
     try{
@@ -106,9 +110,18 @@ app.whenReady().then(async()=>{
       if(previewDate[0].filenameYear!==2018||(await fs.stat(legacySource)).birthtimeMs!==beforeDate)throw new Error('Date preview must use name year without writing metadata');
       const dropped=await main.webContents.executeJavaScript(`(async()=>{const results=await Promise.all([api.process(Array.from(document.getElementById('smokeLegacy').files),false,false),api.process(Array.from(document.getElementById('smokeText').files),false,false)]);return {results,queued:window.smokeQueued};})()`);
       const legacy=dropped.results[0][0],text=dropped.results[1][0];
-      if(!dropped.queued||legacy.error||text.error||legacy.skipped||text.skipped)throw new Error('连续拖放未正确排队归档');
+      if(!dropped.queued||legacy.error||text.error||legacy.skipped||text.skipped)throw new Error('连续拖放未正确排队归档：'+JSON.stringify({queued:dropped.queued,legacyError:legacy.error,legacySkipped:legacy.skipped,textError:text.error,textSkipped:text.skipped}));
+      const review=await main.webContents.executeJavaScript(`(async()=>({preview:await api.nameReviewPrepare(${JSON.stringify(text.id)}),list:await api.nameReviewList({mode:'all'})}))()`);
+      if(!review.preview.offline||!review.preview.excerpt.includes('different plain file contents')||!review.list.items.some(i=>i.id===text.id))throw new Error('Real local name preview or candidate list failed');
+      const scanUI=await main.webContents.executeJavaScript("typeof api.nameReviewChooseFolder==='function'&&typeof api.nameReviewRescan==='function'&&!!document.querySelector('#names select[aria-label=\"候选来源\"]')");
+      if(!scanUI)throw new Error('Explicit name scan picker/scope not available');
+      const versionUI=await main.webContents.executeJavaScript(`(async()=>({comparison:await api.versionReviewCompare(${JSON.stringify(legacy.id)},${JSON.stringify(text.id)}),archive:typeof api.versionReviewArchivePrepare==='function'&&typeof api.versionReviewArchiveConfirm==='function'}))()`);
+      if(!versionUI.archive||!versionUI.comparison.comparisonId||versionUI.comparison.identical)throw new Error('Real version comparison or archive review interface unavailable');
+      if(await fs.readFile(text.target,'utf8')!=='different plain file contents')throw new Error('Local preview must not rename or modify files');
       if(await fs.readFile(legacy.target,'utf8')!=='legacy fixture bytes'||await fs.readFile(text.target,'utf8')!=='different plain file contents')throw new Error('归档内容不正确');
-      if((await fs.stat(legacy.target)).birthtime.getFullYear()!==2018||!legacy.target.includes(path.join('2018','发票')))throw new Error('Name year and normalized creation date must survive migration');
+      if(!legacy.target.includes(path.join('2018','发票')))throw new Error('Name year must survive migration');
+      if(process.platform==='linux'){if(!legacy.dateNormalization?.creationUnsupported||legacy.dateNormalization.changed!==0||previewDate[0].dateNormalization?.creationUnsupported!==1)throw Error('Linux filename-year classification must clearly report unsupported creation-time write');}
+      else if((await fs.stat(legacy.target)).birthtime.getFullYear()!==2018)throw new Error('Native creation date must survive migration');
       const taskGroups=await main.webContents.executeJavaScript("(async()=>HistoryModel.group((await api.state()).history))()");
       if(taskGroups.length!==2||taskGroups.some(task=>!task.id||task.summary.success!==1))throw new Error('History must aggregate completed tasks and omit previews');
       await main.webContents.executeJavaScript(`(async()=>{
@@ -173,7 +186,11 @@ app.whenReady().then(async()=>{
       releaseRetry();await main.webContents.executeJavaScript('window.repeatedRetries');
       if(retryChecks!==1)throw new Error('Concurrent bulk retries must share one task');
     }finally{releaseRetry();DuplicateIndex.prototype.check=checkBeforeRetry;}
-    if(!retired.includes(oldDuplicate))throw new Error('Verified new file should replace the old archive duplicate');
+    const recycledIndex=retired.findIndex(file=>path.basename(file)===path.basename(oldDuplicate)&&file.includes('.shinian-retire-copy-'));
+    const recycleHistory=await main.webContents.executeJavaScript('(async()=> (await api.state()).history)()');
+    if(recycledIndex<0||retired.includes(oldDuplicate)||!recycleHistory.some(h=>h.recycledDuplicates?.includes(oldDuplicate)&&!h.pendingRecycle?.length))throw new Error('Verified old duplicate must be quarantined, recycled and durably recorded');
+    if(await fs.readFile(path.join(folder,'test-trash',recycledIndex+'-'+path.basename(oldDuplicate)),'utf8')!=='shared')throw new Error('Recycled private archive bytes differ');
+    try{await fs.lstat(oldDuplicate);throw new Error('Old public duplicate still exists');}catch(error){if(error.code!=='ENOENT')throw error;}
     const pendingVisible=await main.webContents.executeJavaScript(`(async()=>{document.querySelector('.filter-pill[data-filter="todo"]').click();await new Promise(r=>setTimeout(r,20));return document.getElementById('historyList').textContent;})()`);
     if(!pendingVisible.includes('暂无'))throw new Error('Resolved verification must leave the to-do view');
     if((await main.webContents.executeJavaScript('api.tasks()')).busy)throw new Error('File task queue did not return to idle');
@@ -204,13 +221,307 @@ app.whenReady().then(async()=>{
     await main.webContents.executeJavaScript(`(async()=>api.save({...await api.state(),rules:(await api.state()).rules.map(r=>({...r,sources:[${JSON.stringify(watchDirectory)}]})),paused:true}))()`);
     const beforeAutoCheck=DuplicateIndex.prototype.check;DuplicateIndex.prototype.check=async function(...args){const result=await beforeAutoCheck.apply(this,args);result.issues.push({source:autoSource,file:autoSource,code:'FILE_TIMEOUT',reason:'simulated idle timeout'});return result;};
     try{const deferred=await main.webContents.executeJavaScript('api.scan(false)');if(!deferred.some(item=>item.source===autoSource&&item.verificationPending))throw new Error('Timeout must enter retry queue');}finally{DuplicateIndex.prototype.check=beforeAutoCheck;}
-    const retryPolicy=fromApp('retry-policy'),originalDue=retryPolicy.due;retryPolicy.due=(history)=>originalDue(history,Date.now()+60000).filter(item=>item.source===autoSource);
-    try{await main.webContents.executeJavaScript(`(async()=>{for(let n=0;n<500;n++){if((await api.state()).history.some(item=>item.source===${JSON.stringify(autoSource)}&&item.target&&!item.skipped&&!item.error))return;await new Promise(r=>setTimeout(r,20));}throw new Error('Idle retry did not recover the deferred file');})()`);}finally{retryPolicy.due=originalDue;}
+    const retryPolicy=fromApp('retry-policy'),originalDue=retryPolicy.due;retryPolicy.due=(history,_now,_limit,eligible)=>originalDue(history,Date.now()+60000,10,eligible).filter(item=>item.source===autoSource);
+    // Global and scoped pauses must suppress the real background retry tick.
+    const autoSucceeded=()=>main.webContents.executeJavaScript('(async()=>(await api.state()).history.some(item=>item.source==='+JSON.stringify(autoSource)+'&&item.target&&!item.skipped&&!item.error))()');
+    await new Promise(r=>setTimeout(r,5500));if(await autoSucceeded())throw new Error('Globally paused app ran automatic retry');
+    await main.webContents.executeJavaScript('api.pauseWatchRoot('+JSON.stringify(watchDirectory)+',true)');
+    await main.webContents.executeJavaScript('api.save({paused:false})');
+    await new Promise(r=>setTimeout(r,5500));if(await autoSucceeded())throw new Error('Paused source ran automatic retry');
+    await main.webContents.executeJavaScript('api.pauseWatchRoot('+JSON.stringify(watchDirectory)+',false)');
+    try{await main.webContents.executeJavaScript(`(async()=>{for(let n=0;n<500;n++){if((await api.state()).history.some(item=>item.source===${JSON.stringify(autoSource)}&&item.target&&!item.skipped&&!item.error))return;await new Promise(r=>setTimeout(r,20));}throw new Error('Idle retry did not recover the deferred file');})()`);}finally{retryPolicy.due=originalDue;await main.webContents.executeJavaScript('api.save({paused:true})');}
+    // Explicit action chain: actual renderer IPC, durable journal, UI editor,
+    // output path follow-through and repeat prevention.
+    const workflowSourceDir=path.join(folder,'workflow-source'),workflowDest=path.join(folder,'workflow-archive'),workflowBackup=path.join(folder,'workflow-backup');
+    await fs.mkdir(workflowSourceDir,{recursive:true});await fs.mkdir(workflowBackup,{recursive:true});
+    const workflowSource=path.join(workflowSourceDir,'chain.txt');await fs.writeFile(workflowSource,'real desktop workflow fixture');
+    const workflowRule={id:'desktop-workflow',name:'桌面动作链验收',enabled:true,kind:'any',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'nameStarts',value:'chain'},{type:'condition',key:'extensionNot',value:'exe'}]},sources:[workflowSourceDir],destination:workflowDest,grouping:'year',action:'copy',conflictPolicy:'rename',workflowVersion:1,workflow:[{id:'backup',type:'copy',directory:workflowBackup,conflictPolicy:'rename'},{id:'name',type:'rename',name:'done_{name}{ext}'}]};
+    await main.webContents.executeJavaScript(`api.save({rules:[${JSON.stringify(workflowRule)}],paused:true})`);
+    const workflowPreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-workflow')");
+    if(!workflowPreview.some(x=>x.workflowPlan?.preview?.length===2)||await fs.readFile(workflowSource,'utf8')!=='real desktop workflow fixture'||(await fs.readdir(workflowBackup)).length)throw new Error('Desktop workflow preview must list all steps and be read-only');
+    await main.webContents.executeJavaScript(`(async()=>{document.querySelector('[data-tab=rules]').click();for(let n=0;n<50&&!document.querySelector('#ruleList .rule-card');n++)await new Promise(r=>setTimeout(r,20));if(!document.getElementById('ruleList').textContent.includes('有序动作链'))throw new Error('Workflow card missing');document.querySelector('#ruleList .rule-card .rule-card-footer .rule-btn-group:last-child button:nth-last-child(2)').click();for(let n=0;n<50&&!document.querySelector('.workflow-step-list');n++)await new Promise(r=>setTimeout(r,20));if(document.querySelectorAll('.workflow-step').length!==2)throw new Error('Workflow editor does not display ordered actions');if(!Array.from(document.querySelectorAll('.condition-leaf select')).some(el=>el.value==='nameStarts')||!Array.from(document.querySelectorAll('.condition-leaf select')).some(el=>el.value==='extensionNot'))throw new Error('Advanced condition editor did not render saved rules');document.getElementById('cancelEdit').click();})()`);
+    const chain=await main.webContents.executeJavaScript("api.scan(false,'desktop-workflow')"),chainDone=chain.find(x=>x.source===workflowSource);
+    if(chainDone?.workflowStatus!=='completed'||chainDone.workflowSteps.length!==3||chainDone.workflowSteps.some(s=>s.status!=='completed'))throw new Error('Desktop workflow did not complete: '+JSON.stringify(chainDone));
+    if(await fs.readFile(path.join(workflowBackup,'done_chain.txt'),'utf8')!=='real desktop workflow fixture'||await fs.readFile(workflowSource,'utf8')!=='real desktop workflow fixture')throw new Error('Desktop workflow output or source mismatch');
+    const repeat=await main.webContents.executeJavaScript("api.scan(false,'desktop-workflow')");
+    if(!repeat.some(x=>x.workflowStatus==='already-done')||(await fs.readdir(workflowBackup)).length!==1)throw new Error('Desktop workflow repeated unchanged source');
+    const waitSourceDir=path.join(folder,'wait-source'),waitOutput=path.join(folder,'wait-output'),waitBackup=path.join(folder,'wait-backup');
+    await fs.mkdir(waitSourceDir);await fs.mkdir(waitBackup);const waitFile=path.join(waitSourceDir,'wait.txt');await fs.writeFile(waitFile,'cancellable wait');
+    const waitRule={id:'desktop-wait',name:'等待取消验收',enabled:true,kind:'file',sources:[waitSourceDir],destination:waitOutput,grouping:'year',action:'copy',workflowVersion:1,workflow:[{id:'wait',type:'wait',seconds:4},{id:'after',type:'copy',directory:waitBackup,conflictPolicy:'rename'}]};
+    await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(waitRule)+'],paused:true})');
+    const waitTask=main.webContents.executeJavaScript("api.scan(false,'desktop-wait')");let waitId=null;
+    for(let n=0;n<200;n++){const tasks=await main.webContents.executeJavaScript('api.tasks()');waitId=tasks.tasks.find(x=>x.progress?.phase==='workflow-wait')?.progress?.workflowWaitId;if(waitId)break;await new Promise(r=>setTimeout(r,20));}
+    if(!waitId)throw new Error('Desktop waiting task not shown');
+    if(!await main.webContents.executeJavaScript('api.cancelWorkflowWait('+JSON.stringify(waitId)+')'))throw new Error('Active wait cancellation not accepted');
+    const waitResult=(await waitTask).find(r=>r.source===waitFile);
+    if(waitResult?.workflowStatus!=='partial'||waitResult.workflowSteps[2].status!=='not-run'||(await fs.readdir(waitBackup)).length||await fs.readFile(waitResult.workflowSteps[0].output,'utf8')!=='cancellable wait')throw new Error('Cancelling wait did not preserve completed steps or stop subsequent effects');
+    if(!waitResult.workflowSteps[1].resumeEligible)throw new Error('Cancelled wait missing explicit resume evidence');
+    const resumedWait=await main.webContents.executeJavaScript('api.resumeWorkflowWait('+JSON.stringify(waitResult.id)+',true)');
+    if(resumedWait?.workflowStatus!=='completed'||resumedWait.workflowSteps[0].output!==waitResult.workflowSteps[0].output||resumedWait.workflowSteps[1].waitingUntil!==waitResult.workflowSteps[1].waitingUntil||await fs.readFile(resumedWait.target,'utf8')!=='cancellable wait'||(await fs.readdir(waitBackup)).length!==1)throw new Error('Desktop explicit wait resume failed '+JSON.stringify(resumedWait));
+    const jsSourceDir=path.join(folder,'js-source'),jsDest=path.join(folder,'js-archive'),jsScript=path.join(folder,'local-test.mjs'),jsMarker=path.join(folder,'js-result.json');
+    await fs.mkdir(jsSourceDir);const jsInput=path.join(jsSourceDir,'javascript.txt');await fs.writeFile(jsInput,'javascript desktop fixture');
+    await fs.writeFile(jsScript,'import {writeFileSync} from "node:fs"; writeFileSync('+JSON.stringify(jsMarker)+',JSON.stringify(process.argv.slice(2))); console.log("synthetic-only output");');
+    const jsRule={id:'desktop-js',name:'JavaScript真实桌面验收',enabled:true,kind:'file',sources:[jsSourceDir],destination:jsDest,grouping:'year',action:'copy',workflowVersion:1,workflow:[{id:'js',type:'javascript',script:jsScript,confirmExternal:true}]};
+    await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(jsRule)+'],paused:true})');
+    const jsPreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-js')");
+    if(!jsPreview.some(r=>r.workflowPlan?.preview?.[0]?.scriptPreview?.sha256)||await fs.stat(jsMarker).then(()=>true,()=>false))throw new Error('JavaScript preview ran code or lacked checksum');
+    const jsResult=(await main.webContents.executeJavaScript("api.scan(false,'desktop-js')")).find(r=>r.source===jsInput);
+    if(jsResult?.workflowStatus!=='completed'||!jsResult.workflowSteps[1].javascriptEvidence?.sha256||JSON.stringify(jsResult.workflowSteps).includes('synthetic-only output'))throw new Error('Real desktop JavaScript execution failed '+JSON.stringify(jsResult));
+    const jsArguments=JSON.parse(await fs.readFile(jsMarker,'utf8'));if(jsArguments[0]!==jsInput||jsArguments[1]!==jsResult.target||await fs.readFile(jsResult.target,'utf8')!=='javascript desktop fixture')throw new Error('JavaScript actual arguments or file mismatch');
+    const predicateSourceDir=path.join(folder,'predicate-source'),predicateDest=path.join(folder,'predicate-archive');await fs.mkdir(predicateSourceDir);const predicateInput=path.join(predicateSourceDir,'Report.txt');await fs.writeFile(predicateInput,'actual predicate fixture');
+    const predicateRule={id:'desktop-predicate',name:'自定义只读条件',enabled:true,kind:'any',sources:[predicateSourceDir],destination:predicateDest,grouping:'year',action:'copy',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'customPredicate',value:'kind == "file" && startsWith(lower(name), "report") && sizeBytes > 0'}]}};
+    await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(predicateRule)+'],paused:true})');
+    const predicatePreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-predicate')");
+    if(!predicatePreview.some(r=>r.ruleId==='desktop-predicate'&&r.ruleEvidence?.rules?.[0]?.checks?.some(c=>c.key==='customPredicate'&&c.passed===true)))throw Error('Actual custom predicate preview did not match');
+    const predicateResult=(await main.webContents.executeJavaScript("api.scan(false,'desktop-predicate')")).find(r=>r.source===predicateInput);
+    if(predicateResult?.error||predicateResult?.skipped||!predicateResult?.target||await fs.readFile(predicateResult.target,'utf8')!=='actual predicate fixture'||await fs.readFile(predicateInput,'utf8')!=='actual predicate fixture')throw Error('Actual custom predicate rule did not copy safely');
+    const descSource=path.join(folder,'recursive-count-source'),descInput=path.join(descSource,'packet'),descDest=path.join(folder,'recursive-count-archive');
+    await fs.mkdir(path.join(descInput,'nested'),{recursive:true});await fs.writeFile(path.join(descInput,'a.txt'),'recursive one');await fs.writeFile(path.join(descInput,'nested','b.txt'),'recursive two');
+    const descRule={id:'desktop-descendants',name:'递归目录计数真实验收',enabled:true,kind:'any',sources:[descSource],destination:descDest,grouping:'year',action:'copy',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'kind',value:'folder'},{type:'condition',key:'childCount',value:{scope:'recursive',op:'eq',kind:'file',value:2,includeHidden:true}}]}};
+    await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(descRule)+'],paused:true})');
+    const descPreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-descendants')");
+    if(!descPreview.some(r=>r.source===descInput&&r.ruleEvidence?.rules?.[0]?.checks?.some(c=>c.key==='childCount'&&c.passed===true)))throw Error('Actual recursive count preview did not match');
+    const descResult=(await main.webContents.executeJavaScript("api.scan(false,'desktop-descendants')")).find(r=>r.source===descInput);
+    if(!descResult?.target||descResult.error||descResult.skipped||await fs.readFile(path.join(descResult.target,'nested','b.txt'),'utf8')!=='recursive two'||await fs.readFile(path.join(descInput,'a.txt'),'utf8')!=='recursive one')throw Error('Actual recursive count rule did not safely copy folder');
+    if(process.platform==='win32'){
+      const originSource=path.join(folder,'origin-path-source'),originDest=path.join(folder,'origin-path-archive');await fs.mkdir(originSource);const input=path.join(originSource,'fixture.txt');await fs.writeFile(input,'source path actual fixture');await fs.writeFile(input+':Zone.Identifier','[ZoneTransfer]\r\nHostUrl=https://example.com/reports/private-fixture?key=private-token#private-fragment\r\n');
+      const originRule={id:'desktop-origin-path',name:'来源路径真实验收',enabled:true,kind:'any',sources:[originSource],destination:originDest,grouping:'year',action:'copy',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'kind',value:'file'},{type:'condition',key:'downloadPath',value:{field:'hosturl',host:'example.com',includeSubdomains:false,scheme:'https',pathname:'/reports',match:'segmentPrefix'}}]}};
+      await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(originRule)+'],paused:true})');const preview=await main.webContents.executeJavaScript("api.scan(true,'desktop-origin-path')");
+      if(!preview.some(r=>r.source===input&&r.ruleEvidence?.rules?.[0]?.checks?.some(c=>c.key==='downloadPath'&&c.passed===true))||/private-fixture|private-token|private-fragment/.test(JSON.stringify(preview)))throw Error('Actual Windows source path preview did not match without leaking data');
+      const originalStream=await fs.readFile(input+':Zone.Identifier');const actual=(await main.webContents.executeJavaScript("api.scan(false,'desktop-origin-path')")).find(r=>r.source===input);
+      if(!actual?.target||actual.error||actual.skipped||!(await fs.readFile(actual.target+':Zone.Identifier')).equals(originalStream)||!(await fs.readFile(input+':Zone.Identifier')).equals(originalStream))throw Error('Actual Windows origin file copy did not preserve and verify Mark-of-the-Web');
+    }
+    if(['darwin','linux'].includes(process.platform)){
+      const linkSource=path.join(folder,'native-link-source'),linkDest=path.join(folder,'native-link-archive'),linkOutput=path.join(folder,'native-link-output');
+      await fs.mkdir(linkSource);await fs.mkdir(linkOutput);const linkInput=path.join(linkSource,'文件 with space.txt');await fs.writeFile(linkInput,'original local link fixture');
+      const type=process.platform==='darwin'?'macAlias':'linuxLink',linkRule={id:'desktop-platform-link',name:'本机真实文件链接',enabled:true,kind:'file',sources:[linkSource],destination:linkDest,grouping:'year',action:'copy',workflowVersion:1,workflow:[{id:'link',type,directory:linkOutput,conflictPolicy:'rename'}]};
+      await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(linkRule)+'],paused:true})');
+      const preview=await main.webContents.executeJavaScript("api.scan(true,'desktop-platform-link')");if(!preview.some(r=>r.workflowPlan?.preview?.[0]?.type===type)||(await fs.readdir(linkOutput)).length)throw Error('Native link preview must not generate data');
+      const linked=(await main.webContents.executeJavaScript("api.scan(false,'desktop-platform-link')")).find(r=>r.source===linkInput);
+      if(linked?.workflowStatus!=='completed'||!linked.workflowSteps[1].shortcutEvidence||await fs.readFile(linkInput,'utf8')!=='original local link fixture')throw Error('Actual platform file link did not preserve input '+JSON.stringify(linked));
+      const prev=linked.workflowSteps[0].output;await fromApp('platform-link').verify(type,prev,linked.target);
+    }
+    const mediaSourceDir=path.join(folder,'media-source'),mediaDest=path.join(folder,'media-archive'),mediaLibrary=path.join(folder,'media-library');
+    await fs.mkdir(mediaSourceDir);await fs.mkdir(mediaLibrary);const mediaInput=path.join(mediaSourceDir,'photo.png'),mediaBytes=require('../fixtures/synthetic-media.cjs')['solid.png'];await fs.writeFile(mediaInput,mediaBytes);
+    if(await main.webContents.executeJavaScript("api.mediaLibraryDirectory('photo')")!==app.getPath('pictures'))throw Error('Actual OS-known pictures folder differs');
+    const mediaRule={id:'desktop-media',name:'本地媒体库真实桌面验收',enabled:true,kind:'file',sources:[mediaSourceDir],destination:mediaDest,grouping:'year',action:'copy',workflowVersion:1,workflow:[{id:'library',type:'mediaLibrary',libraryType:'photo',directory:mediaLibrary,conflictPolicy:'rename',confirmLibrary:true}]};
+    await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(mediaRule)+'],paused:true})');
+    const mediaPreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-media')");
+    if(!mediaPreview.some(r=>r.workflowPlan?.preview?.[0]?.mediaPreview?.format==='png')||(await fs.readdir(mediaLibrary)).length)throw Error('Media preview must be read-only');
+    const mediaResult=(await main.webContents.executeJavaScript("api.scan(false,'desktop-media')")).find(r=>r.source===mediaInput);
+    if(mediaResult?.workflowStatus!=='completed'||mediaResult.workflowSteps[1].mediaLibraryEvidence?.applicationIndex!=='unverified'||!mediaResult.workflowSteps[1].mediaLibraryEvidence.localCopyVerified)throw Error('Desktop media local library copy failed '+JSON.stringify(mediaResult));
+    for(const file of [mediaInput,mediaResult.workflowSteps[0].output,mediaResult.target])if(!(await fs.readFile(file)).equals(mediaBytes))throw Error('Local library import changed original or output bytes');
+    const continueSourceDir=path.join(folder,'continue-source'),continueCopy=path.join(folder,'continue-copy'),continueMove=path.join(folder,'continue-move');await fs.mkdir(continueSourceDir);
+    const continueInput=path.join(continueSourceDir,'continue.txt');await fs.writeFile(continueInput,'actual ordered rule continuation');
+    const copyRule={id:'desktop-continue-a',name:'复制后继续',enabled:true,kind:'file',sources:[continueSourceDir],destination:continueCopy,grouping:'year',action:'copy',continueAfterCopy:true,conflictPolicy:'rename'},moveRule={...copyRule,id:'desktop-continue-b',name:'第二条规则',destination:continueMove,action:'move',continueAfterCopy:false};
+    await main.webContents.executeJavaScript('api.save({rules:'+JSON.stringify([copyRule,moveRule])+',paused:true})');
+    const continuePreview=await main.webContents.executeJavaScript('api.scan(true)');if(continuePreview.filter(r=>r.source===continueInput).map(r=>r.ruleId).join(',')!=='desktop-continue-a,desktop-continue-b'||await fs.stat(continueCopy).then(()=>true,()=>false))throw Error('Ordered continuation preview must be read-only and show both rules');
+    const continueResults=(await main.webContents.executeJavaScript('api.scan(false)')).filter(r=>r.source===continueInput);
+    if(continueResults.length!==2||continueResults[0].continuationIntent?.status!=='completed'||continueResults[1].ruleId!=='desktop-continue-b'||await fs.stat(continueInput).then(()=>true,()=>false))throw Error('Actual desktop ordered rule continuation failed '+JSON.stringify(continueResults));
+    for(const r of continueResults)if(await fs.readFile(r.target,'utf8')!=='actual ordered rule continuation')throw Error('Continuation lost an independently archived copy');
+    if(process.platform==='win32'){
+      const shortcutSourceDir=path.join(folder,'shortcut-source'),shortcutDest=path.join(folder,'shortcut-archive'),shortcutOutput=path.join(folder,'shortcut-output');
+      await fs.mkdir(shortcutSourceDir,{recursive:true});await fs.mkdir(shortcutOutput,{recursive:true});
+      const shortcutSource=path.join(shortcutSourceDir,'示例文件.txt');await fs.writeFile(shortcutSource,'native shell link fixture');
+      const shortcutRule={id:'desktop-shortcut',name:'真实Windows快捷方式',enabled:true,kind:'file',sources:[shortcutSourceDir],destination:shortcutDest,grouping:'year',action:'copy',conflictPolicy:'rename',workflowVersion:1,workflow:[{id:'shortcut',type:'shortcut',directory:shortcutOutput,conflictPolicy:'rename'}]};
+      await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(shortcutRule)+'],paused:true})');
+      const shortcutPreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-shortcut')");
+      if(!shortcutPreview.some(x=>x.workflowPlan?.preview?.[0]?.type==='shortcut')||(await fs.readdir(shortcutOutput)).length)throw new Error('Shortcut preview must be read-only');
+      const records=await main.webContents.executeJavaScript("api.scan(false,'desktop-shortcut')"),record=records.find(r=>r.source===shortcutSource);
+      if(record?.workflowStatus!=='completed'||!record.target.endsWith('.lnk')||!record.workflowSteps[1].shortcutEvidence)throw new Error('Native Windows shortcut failed '+JSON.stringify(record));
+      const target=shell.readShortcutLink(record.target).target;
+      if((await fs.realpath(target)).toLowerCase()!==(await fs.realpath(record.workflowSteps[0].output)).toLowerCase()||await fs.readFile(target,'utf8')!=='native shell link fixture'||await fs.readFile(shortcutSource,'utf8')!=='native shell link fixture')throw Error('Actual Windows link destination or retained original incorrect');
+    }
+    // Actual no-effect rule in the desktop process: ignored filename year
+    // must never trigger the normal metadata correction or later trash.
+    const ignoreDir=path.join(folder,'ignore-source');await fs.mkdir(ignoreDir,{recursive:true});const ignoreFile=path.join(ignoreDir,'保留2012年.txt');await fs.writeFile(ignoreFile,'must keep');
+    const beforeIgnore=await fs.stat(ignoreFile,{bigint:true});
+    const ignoreBase={enabled:true,kind:'file',sources:[ignoreDir],grouping:'year'},ignoreRules=[{...ignoreBase,id:'desktop-pass',name:'继续匹配',action:'continue'},{...ignoreBase,id:'desktop-ignore',name:'忽略保留',action:'ignore',contains:'保留'},{...ignoreBase,id:'desktop-danger',name:'后续危险动作',action:'trash'}];
+    await main.webContents.executeJavaScript('api.save({rules:'+JSON.stringify(ignoreRules)+',paused:true,datePolicy:{enabled:true,fixModified:true}})');
+    const ignored=await main.webContents.executeJavaScript('api.scan(false)'),ignoredRecord=ignored.find(r=>r.source===ignoreFile),afterIgnore=await fs.stat(ignoreFile,{bigint:true});
+    if(!ignoredRecord?.ignoredByRule||ignoredRecord.ruleEvidence?.rules[0]?.status!=='matched-continue'||beforeIgnore.mtimeNs!==afterIgnore.mtimeNs||beforeIgnore.birthtimeNs!==afterIgnore.birthtimeNs||await fs.readFile(ignoreFile,'utf8')!=='must keep')throw Error('Desktop ignore changed source or did not stop later action');
+    const zipSourceDir=path.join(folder,'zip-source'),zipOutput=path.join(folder,'zip-output'),zipExtract=path.join(folder,'zip-extract');
+    await Promise.all([zipSourceDir,zipOutput,zipExtract].map(p=>fs.mkdir(p,{recursive:true})));
+    const zipSource=path.join(zipSourceDir,'zip-fixture.txt');await fs.writeFile(zipSource,'desktop zip fixture bytes');
+    const zipRule={id:'desktop-zip',name:'ZIP动作链',enabled:true,kind:'file',sources:[zipSourceDir],destination:workflowDest,grouping:'year',action:'copy',conflictPolicy:'rename',captureVersion:1,capturePattern:'^(?<label>zip-fixture)\\.txt$',captureDefinitions:[{name:'label',type:'text'}],renameTemplate:'{capture.label}{ext}',workflowVersion:1,workflow:[{id:'zip',type:'zip',directory:zipOutput,conflictPolicy:'skip'},{id:'extract',type:'unzip',directory:zipExtract,conflictPolicy:'skip'},{id:'local-tag',type:'localMetadata',mode:'addTags',template:true,tags:['desktop-tag','{capture.label:upper}']}]};
+    await main.webContents.executeJavaScript(`api.save({rules:[${JSON.stringify(zipRule)}],paused:true})`);
+    const zipPreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-zip')");
+    if(!zipPreview.some(x=>x.ruleEvidence?.capture?.status==='matched'&&x.workflowPlan?.preview?.map(s=>s.type).join(',')==='zip,unzip,localMetadata')||(await fs.readdir(zipOutput)).length)throw new Error('ZIP preview must be read-only');
+    const zipRun=await main.webContents.executeJavaScript("api.scan(false,'desktop-zip')"),zipDone=zipRun.find(x=>x.source===zipSource);
+    if(zipDone?.workflowStatus!=='completed'||zipDone.workflowSteps.length!==4||!zipDone.workflowSteps[3].localMetadata?.after.tags.includes('desktop-tag')||!zipDone.workflowSteps[3].localMetadata?.after.tags.includes('ZIP-FIXTURE')||await fs.readFile(path.join(zipDone.target,'zip-fixture.txt'),'utf8')!=='desktop zip fixture bytes'||await fs.readFile(zipSource,'utf8')!=='desktop zip fixture bytes')throw new Error('Packaged ZIP workflow failed '+JSON.stringify(zipDone));
+    const metaHistory=(await main.webContents.executeJavaScript('api.state()')).history.find(h=>h.workflowRunId===zipDone.workflowRunId),metaEvent=zipDone.workflowSteps[3].localMetadata.eventId;
+    if(!metaHistory?.id||!metaEvent)throw Error('Missing durable metadata-only undo identity');
+    const restoredMeta=await main.webContents.executeJavaScript('api.undoLocalMetadata('+JSON.stringify(metaHistory.id)+','+JSON.stringify(metaEvent)+')');
+    const readRestored=await fromApp('local-metadata').readLocalMetadata(zipDone.target);
+    if(!restoredMeta.revertedAt||readRestored.tags.length||await fs.readFile(path.join(zipDone.target,'zip-fixture.txt'),'utf8')!=='desktop zip fixture bytes')throw Error('Actual metadata-only undo failed or changed payload');
+    if(!zipDone.ruleStateEvidence||fromApp('rule-state').stats().successes<1)throw new Error('Durable actual successful rule state was not persisted');
+    // Real IPC persistence and merge: only the native file picker is replaced by a synthetic selection.
+    const syncFile=path.join(folder,'rule-sync.json'),incomingFile=path.join(folder,'incoming-sync.json'),oldSaveDialog=dialog.showSaveDialog,oldOpenDialog=dialog.showOpenDialog;
+    try{
+      dialog.showSaveDialog=async()=>({canceled:false,filePath:syncFile});
+      const exported=await main.webContents.executeJavaScript('api.ruleSyncExport()');
+      if(exported.file!==syncFile||!exported.state.ruleSync?.channel)throw new Error('Desktop rule synchronization export failed');
+      const syncModule=fromApp('rule-sync'),first=await syncModule.readSnapshot(syncFile);
+      await main.webContents.executeJavaScript('(async()=>api.save({rules:(await api.state()).rules.map(r=>({...r,name:"本机修改"}))}))()');
+      const revised=syncModule.makeSnapshot(first.snapshot.rules.map(r=>({...r,name:'远端修改'})),first.snapshot.channel,first.snapshot.revision);
+      await fs.writeFile(incomingFile,JSON.stringify(revised));dialog.showOpenDialog=async()=>({canceled:false,filePaths:[incomingFile]});
+      const syncPlan=await main.webContents.executeJavaScript('api.ruleSyncPreview()');
+      if(syncPlan.rows[0]?.status!=='conflict')throw new Error('Desktop rule synchronization lost conflicting local edit');
+      const merged=await main.webContents.executeJavaScript('api.ruleSyncConfirm('+JSON.stringify(syncPlan.token)+','+JSON.stringify({[syncPlan.rows[0].id]:'incoming'})+')');
+      if(merged.rules[0].enabled||merged.rules[0].name!=='远端修改'||!merged.ruleSync.revision)throw new Error('Desktop rule synchronization did not retain safe stopped incoming state');
+      const disk=JSON.parse(await fs.readFile(path.join(profile,'settings.json'),'utf8'));
+      if(disk.rules[0].enabled||disk.ruleSync.revision!==revised.revision)throw new Error('Desktop sync state was not persisted');
+    }finally{dialog.showSaveDialog=oldSaveDialog;dialog.showOpenDialog=oldOpenDialog;}
+    await main.webContents.executeJavaScript("document.querySelector('[data-tab=overview]').click()");
     const {ContentRecognizer}=fromApp('content');const recognizer=new ContentRecognizer(path.join(folder,'smoke-content.sqlite'));
     try{
       const {createCanvas}=require('@napi-rs/canvas');const canvas=createCanvas(700,160),context=canvas.getContext('2d');context.fillStyle='white';context.fillRect(0,0,700,160);context.fillStyle='black';context.font='bold 55px Arial';context.fillText('INVOICE 2026',25,100);const image=path.join(folder,'invoice.png');await fs.writeFile(image,canvas.toBuffer('image/png'));
       if(!/invoice/i.test(await recognizer.text(image)))throw new Error('桌面运行时 OCR 失败');
     }finally{await recognizer.close();}
+    // Native OS encryption and offline WebDAV workflow preview.
+    if(process.platform==='win32'){
+      const remoteProfiles=await main.webContents.executeJavaScript("api.webdavProfileAdd({name:'test WebDAV',url:'https://example.invalid/dav/',username:'fixture-user',password:'synthetic-remote-secret'})");
+      if(!remoteProfiles.available||remoteProfiles.profiles.length!==1||JSON.stringify(remoteProfiles).includes('synthetic-remote-secret'))throw Error('Native WebDAV credential profile missing or leaked');
+      const remoteId=remoteProfiles.profiles[0].id,remoteSource=path.join(folder,'webdav-preview-source'),remoteArchive=path.join(folder,'webdav-preview-archive');await fs.mkdir(remoteSource);await fs.writeFile(path.join(remoteSource,'preview.txt'),'only preview');
+      const remoteRule={id:'desktop-webdav-preview',name:'离线预览远端',enabled:true,kind:'file',sources:[remoteSource],destination:remoteArchive,action:'copy',grouping:'year',workflowVersion:1,workflow:[{id:'upload',type:'webdav',profileId:remoteId,confirmExternal:true}]};
+      await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(remoteRule)+'],paused:true})');
+      const remotePreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-webdav-preview')");
+      if(!remotePreview.some(x=>x.workflowPlan?.preview?.[0]?.remoteDestination==='https://example.invalid/dav/preview.txt'))throw Error('Offline remote destination preview mismatch');
+      await fs.access(remoteArchive).then(()=>{throw Error('WebDAV preview created an archive');},()=>{});
+      for(const name of ['.shinian-webdav-profiles.sqlite','.shinian-webdav-profiles.sqlite-wal']){const data=await fs.readFile(path.join(profile,name)).catch(()=>null);if(data&&data.includes(Buffer.from('synthetic-remote-secret')))throw Error('Remote password was stored plaintext');}
+      await main.webContents.executeJavaScript('api.webdavProfileDelete('+JSON.stringify(remoteId)+')');
+      const fakePin='SHA256:'+Buffer.alloc(32,9).toString('base64').replace(/=+$/,'');
+      const sftpProfiles=await main.webContents.executeJavaScript('api.webdavProfileAdd('+JSON.stringify({name:'SFTP fixture',url:'sftp://example.invalid/archive/',username:'fixture',password:'synthetic-sftp-secret',hostFingerprint:fakePin})+')');
+      const sftpId=sftpProfiles.profiles[0]?.id;if(!sftpId||JSON.stringify(sftpProfiles).includes('synthetic-sftp-secret')||JSON.stringify(sftpProfiles).includes(fakePin))throw Error('SFTP native credential profile missing or leaked');
+      const sftpRule={...remoteRule,id:'desktop-sftp-preview',workflow:[{id:'upload',type:'sftp',profileId:sftpId,confirmExternal:true}]};
+      await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(sftpRule)+'],paused:true})');
+      const sftpPreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-sftp-preview')");if(!sftpPreview.some(x=>x.workflowPlan?.preview?.[0]?.remoteDestination==='sftp://example.invalid/archive/preview.txt'))throw Error('SFTP offline preview failed');
+      await fs.access(remoteArchive).then(()=>{throw Error('SFTP preview created local archive');},()=>{});
+      const encrypted=await fs.readFile(path.join(profile,'.shinian-webdav-profiles.sqlite'));if(encrypted.includes(Buffer.from('synthetic-sftp-secret'))||encrypted.includes(Buffer.from(fakePin)))throw Error('SFTP profile plaintext leak');
+      await main.webContents.executeJavaScript('api.webdavProfileDelete('+JSON.stringify(sftpId)+')');
+      const ftpsProfiles=await main.webContents.executeJavaScript('api.webdavProfileAdd('+JSON.stringify({name:'FTPS fixture',url:'ftps://example.invalid/archive/',username:'fixture',password:'synthetic-ftps-secret'})+')');
+      const ftpsId=ftpsProfiles.profiles[0]?.id;if(!ftpsId||JSON.stringify(ftpsProfiles).includes('synthetic-ftps-secret'))throw Error('FTPS profile missing or leaked');
+      const ftpsRule={...remoteRule,id:'desktop-ftps-preview',workflow:[{id:'upload',type:'ftps',profileId:ftpsId,confirmExternal:true}]};
+      await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(ftpsRule)+'],paused:true})');
+      const ftpsPreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-ftps-preview')");if(!ftpsPreview.some(x=>x.workflowPlan?.preview?.[0]?.remoteDestination==='ftps://example.invalid/archive/（服务器生成唯一文件名）'))throw Error('FTPS offline preview failed');
+      await fs.access(remoteArchive).then(()=>{throw Error('FTPS preview created archive');},()=>{});
+      await main.webContents.executeJavaScript('api.webdavProfileDelete('+JSON.stringify(ftpsId)+')');
+    }
+    // Actual native read-only workflow, committed archive and explicit exact
+    // history restoration through desktop IPC. Only synthetic fixture bytes.
+    const attributeSource=path.join(folder,'readonly-source'),attributeArchive=path.join(folder,'readonly-archive');await fs.mkdir(attributeSource);const attributeFile=path.join(attributeSource,'fixture.txt');await fs.writeFile(attributeFile,'readonly test');
+    const attributeRule={id:'desktop-native-readonly',name:'系统只读',enabled:true,kind:'file',sources:[attributeSource],destination:attributeArchive,action:'copy',grouping:'year',workflowVersion:1,workflow:[{id:'readonly',type:'nativeReadonly',readonly:true,confirmNative:true}]};
+    await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(attributeRule)+'],paused:true})');
+    const attributePreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-native-readonly')");if(!attributePreview.some(x=>x.workflowPlan?.preview?.[0]?.type==='nativeReadonly'))throw Error('Native readonly offline preview failed');
+    await fs.access(attributeArchive).then(()=>{throw Error('Readonly preview wrote archive');},()=>{});
+    const attributeRun=await main.webContents.executeJavaScript("api.scan(false,'desktop-native-readonly')"),attributeDone=attributeRun.find(r=>r.source===attributeFile);
+    if(attributeDone?.workflowStatus!=='completed'||!attributeDone.workflowSteps.at(-1).nativeEvidence?.after||((await fs.stat(attributeDone.target)).mode&0o222)!==0||((await fs.stat(attributeFile)).mode&0o222)===0)throw Error('Actual native readonly workflow failed '+JSON.stringify(attributeDone));
+    const attributeHistory=(await main.webContents.executeJavaScript('api.state()')).history.find(h=>h.workflowRunId===attributeDone.workflowRunId);
+    const attributeRestored=await main.webContents.executeJavaScript('api.undoNativeReadonly('+JSON.stringify(attributeHistory.id)+','+JSON.stringify(attributeDone.workflowSteps.at(-1).index)+')');
+    if(attributeRestored.after||((await fs.stat(attributeDone.target)).mode&0o222)===0||await fs.readFile(attributeDone.target,'utf8')!=='readonly test')throw Error('Actual readonly history restoration failed');
+    if(process.platform==='darwin'){
+      const hiddenSource=path.join(folder,'hidden-extension-source'),hiddenArchive=path.join(folder,'hidden-extension-archive');await fs.mkdir(hiddenSource);const hiddenFile=path.join(hiddenSource,'fixture.txt');await fs.writeFile(hiddenFile,'Finder extension test');
+      const hiddenRule={id:'desktop-hidden-extension',name:'Finder扩展名显示',enabled:true,kind:'file',sources:[hiddenSource],destination:hiddenArchive,action:'copy',grouping:'year',workflowVersion:1,workflow:[{id:'hidden',type:'hiddenExtension',hidden:true,confirmNative:true}]};
+      await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(hiddenRule)+'],paused:true})');
+      const hiddenPreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-hidden-extension')");if(!hiddenPreview.some(x=>x.workflowPlan?.preview?.[0]?.hiddenPreview?.hidden))throw Error('Finder extension preview missing actual intent');
+      await fs.access(hiddenArchive).then(()=>{throw Error('Finder extension preview wrote archive');},()=>{});
+      const hiddenRun=await main.webContents.executeJavaScript("api.scan(false,'desktop-hidden-extension')"),hiddenDone=hiddenRun.find(r=>r.source===hiddenFile);
+      if(hiddenDone?.workflowStatus!=='completed'||!hiddenDone.workflowSteps.at(-1).hiddenEvidence?.after||await fs.readFile(hiddenDone.target,'utf8')!=='Finder extension test')throw Error('Actual Finder extension workflow failed '+JSON.stringify(hiddenDone));
+      const hiddenHistory=(await main.webContents.executeJavaScript('api.state()')).history.find(h=>h.workflowRunId===hiddenDone.workflowRunId);
+      const restored=await main.webContents.executeJavaScript('api.undoHiddenExtension('+JSON.stringify(hiddenHistory.id)+','+JSON.stringify(hiddenDone.workflowSteps.at(-1).index)+')');
+      if(restored.after||await fs.readFile(hiddenDone.target,'utf8')!=='Finder extension test'||!restored.contentVerified)throw Error('Actual Finder extension history restoration failed');
+      console.log('NATIVE FINDER EXTENSION AND HISTORY UNDO PASS');
+    }
+    // Numbering preview allocates no durable numbers; actual rule archive
+    // reserves distinct values, avoids replay after source remains.
+    const countSource=path.join(folder,'counter-source'),countArchive=path.join(folder,'counter-archive');await fs.mkdir(countSource);await fs.writeFile(path.join(countSource,'a.txt'),'counter A');await fs.writeFile(path.join(countSource,'b.txt'),'counter B');
+    const countRule={id:'desktop-counter',name:'编号',enabled:true,kind:'file',sources:[countSource],destination:countArchive,action:'copy',grouping:'year',conflictPolicy:'skip',counterVersion:1,counterScope:'lifetime',counterStart:10,counterWidth:3,renameTemplate:'{counter}_{name}{ext}'};
+    await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(countRule)+'],paused:true})');
+    const countPreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-counter')");if(countPreview.filter(x=>x.counterEvidence).map(x=>x.counterEvidence.number).sort().join(',')!=='10,11')throw Error('Counter preview missing distinct values');
+    await fs.access(path.join(profile,'.shinian-counter.sqlite')).then(()=>{throw Error('Counter preview consumed durable value');},()=>{});
+    const countRun=await main.webContents.executeJavaScript("api.scan(false,'desktop-counter')");if(countRun.filter(x=>x.counterEvidence&&!x.error&&!x.skipped).map(x=>x.counterEvidence.number).sort().join(',')!=='10,11')throw Error('Actual counter allocation failed');
+    for(const result of countRun.filter(x=>x.counterEvidence)){if(!path.basename(result.target).startsWith(result.counterEvidence.text+'_')||await fs.readFile(result.target,'utf8')!==await fs.readFile(result.source,'utf8'))throw Error('Actual counter output mismatch');}
+    const countRepeat=await main.webContents.executeJavaScript("api.scan(true,'desktop-counter')");if(countRepeat.filter(x=>x.counterCompleted).length!==2)throw Error('Counter replay not blocked');
+    if(process.platform==='win32'){
+      // Real Windows .lnk binary from the native Shell, parsed without
+      // resolving/launching. Synthetic known path only, never user's Recent.
+      const recentFixture=path.join(folder,'recent-link-fixture'),recentFile=path.join(folder,'recent-file.txt');await fs.mkdir(recentFixture);await fs.writeFile(recentFile,'recent fixture');
+      const nativeShell=require('electron').shell;if(!nativeShell.writeShortcutLink(path.join(recentFixture,'recent.lnk'),'create',{target:recentFile}))throw Error('Native recent fixture shortcut failed');
+      const recentProvider=new(fromApp('recent-usage').RecentUsage)({platform:'win32',recentRoot:recentFixture});
+      const recentEvidence=await recentProvider.lookup(recentFile,'windows');if(!recentEvidence.time||!recentEvidence.provenance.includes('不是实际打开时刻'))throw Error('Real Windows shortcut evidence not verified');
+      const recycle=await main.webContents.executeJavaScript('api.reviewRecycle({days:30,limitGB:5})');
+      if(!recycle.supported||!Number.isSafeInteger(recycle.totalCount)||!Number.isSafeInteger(recycle.totalBytes))throw Error('Actual Windows read-only recycle review failed');
+      const appReview=await main.webContents.executeJavaScript('api.appSweepReview()');if(!appReview.supported||!Number.isInteger(appReview.currentCount)||appReview.knownCount!==0||appReview.candidates.length)throw Error('Native app registry read-only preview failed');
+      if(appReview.complete){const captured=await main.webContents.executeJavaScript('api.appSweepCapture()');if(!captured.supported||captured.knownCount<captured.currentCount)throw Error('Native app baseline capture failed');}
+
+    }
+    // Explicit incremental sync uses real desktop IPC, only folder picker
+    // selection is mocked. Old target is recycled via the safe fixture sink.
+    const incrementalSource=path.join(folder,'incremental-source'),incrementalTarget=path.join(folder,'incremental-target');await fs.mkdir(incrementalSource);await fs.mkdir(incrementalTarget);
+    const incrementalFile=path.join(incrementalSource,'nested.txt'),incrementalDest=path.join(incrementalTarget,'nested.txt');await fs.writeFile(incrementalFile,'version one');await fs.writeFile(path.join(incrementalTarget,'extra.txt'),'untouched');
+    const previousDialog=dialog.showOpenDialog;try{
+      dialog.showOpenDialog=async()=>({canceled:false,filePaths:[incrementalSource]});await main.webContents.executeJavaScript("api.incrementalSyncChoose('source')");
+      dialog.showOpenDialog=async()=>({canceled:false,filePaths:[incrementalTarget]});await main.webContents.executeJavaScript("api.incrementalSyncChoose('target')");
+      let plan=await main.webContents.executeJavaScript('api.incrementalSyncPreview(false)');
+      if(plan.counts.add!==1||plan.counts.extra!==1)throw Error('Desktop incremental preview mismatch');
+      let result=await main.webContents.executeJavaScript('api.incrementalSyncConfirm('+JSON.stringify(plan.token)+')');
+      if(result.copied!==1||await fs.readFile(incrementalDest,'utf8')!=='version one')throw Error('Desktop incremental copy failed');
+      await fs.writeFile(incrementalFile,'version two');plan=await main.webContents.executeJavaScript('api.incrementalSyncPreview(true)');
+      if(plan.counts.update!==1)throw Error('Desktop managed update not identified');
+      result=await main.webContents.executeJavaScript('api.incrementalSyncConfirm('+JSON.stringify(plan.token)+')');
+      if(result.updated!==1||await fs.readFile(incrementalDest,'utf8')!=='version two'||await fs.readFile(incrementalFile,'utf8')!=='version two'||await fs.readFile(path.join(incrementalTarget,'extra.txt'),'utf8')!=='untouched')throw Error('Desktop incremental update did not protect source or extras');
+      const actualHistory=(await main.webContents.executeJavaScript('api.state()')).history;
+      if(!actualHistory.some(h=>h.localSync?.relative==='nested.txt'&&h.recycledDuplicates?.length===1))throw Error('Desktop incremental update is missing durable recovery history');
+    }finally{dialog.showOpenDialog=previousDialog;}
+    // Explicitly authorized automatic additive sync stays paused globally;
+    // actual background IPC copies only new bytes and keeps conflicts/extras.
+    const scheduledSyncSource=path.join(folder,'auto-source'),scheduledSyncTarget=path.join(folder,'auto-target');await fs.mkdir(scheduledSyncSource);await fs.mkdir(scheduledSyncTarget);
+    await fs.mkdir(path.join(scheduledSyncSource,'nested','empty'),{recursive:true});await fs.writeFile(path.join(scheduledSyncSource,'unfinished.part'),'partial');await fs.writeFile(path.join(scheduledSyncSource,'new.txt'),'auto new');await fs.writeFile(path.join(scheduledSyncSource,'conflict.txt'),'source version');await fs.writeFile(path.join(scheduledSyncTarget,'conflict.txt'),'target version');await fs.writeFile(path.join(scheduledSyncTarget,'extra.txt'),'untouched');
+    const scheduledSyncPicker=dialog.showOpenDialog;try{
+      dialog.showOpenDialog=async()=>({canceled:false,filePaths:[scheduledSyncSource]});await main.webContents.executeJavaScript("api.incrementalSyncChoose('source')");
+      dialog.showOpenDialog=async()=>({canceled:false,filePaths:[scheduledSyncTarget]});await main.webContents.executeJavaScript("api.incrementalSyncChoose('target')");
+      await main.webContents.executeJavaScript('api.save({rules:[],paused:true})');
+      const [scheduledSyncJob]=await main.webContents.executeJavaScript('api.autoSyncAdd(15,true,true)');if(!scheduledSyncJob?.enabled)throw Error('Auto-sync native authorization missing');
+      await main.webContents.executeJavaScript('api.autoSyncRunSoon('+JSON.stringify(scheduledSyncJob.id)+')');await new Promise(r=>setTimeout(r,150));
+      await fs.access(path.join(scheduledSyncTarget,'new.txt')).then(()=>{throw Error('Auto-sync ignored global pause');},()=>{});
+      await main.webContents.executeJavaScript('api.save({paused:false})');await main.webContents.executeJavaScript('api.autoSyncRunSoon('+JSON.stringify(scheduledSyncJob.id)+')');
+      let checked;for(let n=0;n<160;n++){[checked]=await main.webContents.executeJavaScript('api.autoSyncList()');if(checked?.lastResult)break;await new Promise(r=>setTimeout(r,100));}
+      if(checked?.lastResult?.copied!==2||checked.lastResult.copiedFolders!==1||checked.lastResult.counts.ignored!==1||checked.lastResult.counts.conflict!==1||await fs.readFile(path.join(scheduledSyncTarget,'new.txt'),'utf8')!=='auto new'||await fs.readFile(path.join(scheduledSyncTarget,'conflict.txt'),'utf8')!=='target version'||await fs.readFile(path.join(scheduledSyncTarget,'extra.txt'),'utf8')!=='untouched')throw Error('Actual auto-sync safety check failed '+JSON.stringify(checked));
+      if((await fs.readdir(path.join(scheduledSyncTarget,'nested','empty'))).length)throw Error('Auto-sync empty folder not preserved');await fs.access(path.join(scheduledSyncTarget,'unfinished.part')).then(()=>{throw Error('Auto-sync copied incomplete download');},()=>{});
+      await main.webContents.executeJavaScript('api.autoSyncToggle('+JSON.stringify(scheduledSyncJob.id)+',false)');await main.webContents.executeJavaScript('api.autoSyncRemove('+JSON.stringify(scheduledSyncJob.id)+')');await main.webContents.executeJavaScript('api.save({paused:true})');
+    }finally{dialog.showOpenDialog=scheduledSyncPicker;}
+    // Native Windows OS-encrypted PDF password vault, real encrypted file,
+    // only the user-selected native file dialog is replaced for the fixture.
+    if(process.platform==='win32'){
+      const encrypted=require('../fixtures/encrypted-pdf.cjs'),pdfDir=path.join(folder,'encrypted-source'),pdf=path.join(pdfDir,'protected.pdf');await fs.mkdir(pdfDir);await fs.writeFile(pdf,encrypted.bytes);
+      const oldPick=dialog.showOpenDialog;try{
+        dialog.showOpenDialog=async()=>({canceled:false,filePaths:[pdf]});
+        const pick=await main.webContents.executeJavaScript('api.pdfPasswordPick()');
+        if(!pick.rememberAvailable)throw Error('Windows OS password encryption unavailable');
+        const stored=await main.webContents.executeJavaScript('api.pdfPasswordAuthorize('+JSON.stringify(pick.token)+','+JSON.stringify(encrypted.password)+',true)');
+        if(stored.rememberedCount!==1)throw Error('PDF password was not stored in OS-encrypted vault');
+        const vaultPath=path.join(profile,'.shinian-pdf-passwords.sqlite'),{PdfPasswordVault}=fromApp('pdf-passwords'),second=new PdfPasswordVault(vaultPath,require('electron').safeStorage);
+        try{const credential=await second.get(pdf);if(credential?.password!==encrypted.password)throw Error('Native Windows vault did not reopen');}finally{second.close();}
+        const pdfRule={id:'pdf-password-rule',name:'受保护PDF',enabled:true,kind:'file',sources:[pdfDir],destination:path.join(folder,'pdf-archive'),contentContains:'PRIVATE SYNTHETIC PDF 2026',action:'copy',grouping:'year'};
+        await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(pdfRule)+'],paused:true})');
+        const previews=await main.webContents.executeJavaScript("api.scan(true,'pdf-password-rule')");
+        if(!previews.some(r=>r.ruleId==='pdf-password-rule'&&r.target&&!r.skipped))throw Error('Actual encrypted PDF rule did not match after authorization');
+        for(const name of ['.shinian-pdf-passwords.sqlite','.shinian-pdf-passwords.sqlite-wal','content.sqlite','content.sqlite-wal']){const data=await fs.readFile(path.join(profile,name)).catch(()=>null);if(data&&(data.includes(Buffer.from(encrypted.password))||data.includes(Buffer.from('PRIVATE SYNTHETIC PDF 2026'))))throw Error('Sensitive PDF password or decrypted text persisted in plaintext');}
+        const status=await main.webContents.executeJavaScript('api.pdfPasswordClearAll()');if(status.rememberedCount||status.sessionCount)throw Error('Native vault not cleared');
+      }finally{dialog.showOpenDialog=oldPick;}
+    }
+    // Actual application history is independently protected and browsable.
+    const historyState=await main.webContents.executeJavaScript('api.state()'),archiveStatus=await main.webContents.executeJavaScript('api.historyArchiveStatus()');
+    if(!archiveStatus.committed||archiveStatus.committed.count!==historyState.history.length)throw Error('Independent actual history count differs from live history');
+    const archivePage=await main.webContents.executeJavaScript('api.historyArchivePage('+archiveStatus.committed.id+',0)');
+    if(archivePage.rows.length!==Math.min(20,historyState.history.length)||archivePage.rows[0]?.id!==historyState.history[0]?.id)throw Error('Actual history archive pagination differs');
+    await main.webContents.executeJavaScript(`(async()=>{document.querySelector('[data-tab=recovery]').click();for(let n=0;n<50;n++){const btn=[...document.querySelectorAll('#recovery button')].find(b=>b.textContent==='核验历史备份');if(btn){btn.click();break;}await new Promise(r=>setTimeout(r,20));}for(let n=0;n<100;n++){if(document.getElementById('recovery').textContent.includes('独立记录版本'))return;await new Promise(r=>setTimeout(r,20));}throw Error('Actual independent history UI missing');})()`);
+    const archiveExport=path.join(folder,'history-export.json'),previousSaveDialog=dialog.showSaveDialog;
+    try{dialog.showSaveDialog=async()=>({canceled:false,filePath:archiveExport});
+      const exported=await main.webContents.executeJavaScript('api.historyArchiveExport('+archiveStatus.committed.id+')');
+      const snapshot=JSON.parse(await fs.readFile(archiveExport,'utf8'));if(exported.count!==historyState.history.length||snapshot.digest!==archiveStatus.committed.digest||JSON.stringify(snapshot.history.map(h=>h.id))!==JSON.stringify(historyState.history.map(h=>h.id)))throw Error('Independent archive full export differs from current actual history');
+    }finally{dialog.showSaveDialog=previousSaveDialog;}
+    await require('./ui-real-perf.cjs').runRealUiPerf(main,folder,path.join(__dirname,'../../artifacts'));
     await fs.mkdir(path.join(__dirname,'../../artifacts'),{recursive:true});
     await fs.writeFile(path.join(__dirname,'../../artifacts','workbench.png'),(await main.webContents.capturePage()).toPNG());
     await main.webContents.executeJavaScript("api.preferences({theme:'dark',startup:false})");await new Promise(r=>setTimeout(r,120));
@@ -225,7 +536,7 @@ app.whenReady().then(async()=>{
     if (!(await main.webContents.executeJavaScript("!!document.getElementById('drop')"))) {
       throw new Error('工作台在渲染进程退出后未恢复');
     }
-    const log = (await fs.readFile(path.join(folder, 'logs', 'runtime.log'), 'utf8')).trim().split('\n').map(JSON.parse);
+    const log = (await fs.readFile(path.join(profile, 'logs', 'runtime.log'), 'utf8')).trim().split('\n').map(JSON.parse);
     for (const event of ['app.start', 'app.ready', 'renderer.exit', 'renderer.reload']) {
       if (!log.some(entry => entry.event === event)) throw new Error(`Runtime log did not record ${event}`);
     }

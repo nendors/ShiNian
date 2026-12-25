@@ -1,13 +1,16 @@
-const { matchesSource, evaluateRuleConditions } = require('./rule-sources');
+const { evaluateOrderedRules } = require('./rule-sources');
 const { pathKey, samePath } = require('../shared/path-key');
 const fs = require('./filesystem');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
-const { optionalStat, sameIdentity, sameRevision, existsError, changedError, installNoClobber, removeIfOwned } = require('./safe-install');
-const { analyze } = require('./dates');
+const { optionalStat, sameRevision } = require('./safe-install');
+const { analyze, ruleMetadata } = require('./dates');
 const { readExifDate, EXIF_EXTENSIONS } = require('./exif-date');
-const { copy } = require('./io-watchdog');
-const { isTemporaryName } = require('./temporary-files');
+const { isTemporaryName,hasRecoveryPath } = require('./temporary-files');
+const {executeSyncArchive}=require('./sync-archive');
+const {executeVerifiedCopy}=require('./verified-copy');
+const {buildWorkflow,validateWorkflow}=require('./workflow-schema');
+const {captureConfig,extractCaptures,expandCaptures,checkExpandedTarget}=require('./capture-variables');
+const counters=require('./sequence-counter');
 
 const inside = (parent, child) => {
   const r = path.relative(parent, child);
@@ -103,12 +106,11 @@ async function availableTarget(preferred, modifiedMs) {
 }
 
 const FAST_MOVE_FALLBACK = new Set(['EXDEV', 'ENOTSUP']);
-const SOURCE_LOCK_ERRORS = new Set(['EBUSY', 'EACCES', 'EPERM']);
 
 async function sameVolume(source, target) {
   try {
     const [from, to] = await Promise.all([fs.lstat(source), fs.lstat(path.dirname(target))]);
-    return Number.isFinite(from.dev) && from.dev !== 0 && from.dev === to.dev;
+    return from.devExact&&to.devExact ? from.devExact!=='0'&&from.devExact===to.devExact : Number.isSafeInteger(from.dev)&&Number.isSafeInteger(to.dev)&&from.dev!==0&&from.dev===to.dev;
   } catch {
     return false;
   }
@@ -119,7 +121,7 @@ function sanitizeSegment(segment) {
 }
 
 function applyTemplate(template, tokens, isPath = false) {
-  const replaced = String(template || '').replace(/\{(year|month|day|name|ext|keyword|rule)\}/g, (_, key) => tokens[key] ?? '');
+  const replaced = String(template || '').replace(/\{(year|month|day|name|ext|keyword|rule|counter)\}/g, (_, key) => tokens[key] ?? '');
   if (!isPath) {
     const clean = sanitizeSegment(replaced);
     if (!clean || /^\.+$/.test(clean)) throw new Error(`无效的重命名模板结果：${template}`);
@@ -157,7 +159,7 @@ function resolveArchiveRoot(source, rule, config) {
   return path.resolve(path.dirname(source));
 }
 
-function buildPlanTarget(source, stat, date, rule, config) {
+function buildPlanTarget(source, stat, date, rule, config, captures=null, counter=null) {
   const root = resolveArchiveRoot(source, rule, config);
   const grouping = rule?.grouping || 'year';
   const matched = (grouping === 'year' || grouping === 'custom')
@@ -178,12 +180,12 @@ function buildPlanTarget(source, stat, date, rule, config) {
     name: parsed.name,
     ext: parsed.ext,
     keyword: keyword || '',
-    rule: sanitizeSegment(rule?.name || '按文件日期归档'),
+    rule: sanitizeSegment(rule?.name || '按文件日期归档'),counter:counter?.text||'',
   };
 
   let folder;
   if (grouping === 'custom' && rule?.subfolderTemplate) {
-    const sub = applyTemplate(rule.subfolderTemplate, tokens, true);
+    const sub = applyTemplate(expandCaptures(rule.subfolderTemplate,captures), tokens, true);
     folder = sub ? path.join(root, sub) : root;
   } else {
     const group = grouping === 'extension'
@@ -194,14 +196,15 @@ function buildPlanTarget(source, stat, date, rule, config) {
     folder = keyword ? path.join(root, group, keyword) : path.join(root, group);
   }
 
-  const fileName = rule?.renameTemplate ? applyTemplate(rule.renameTemplate, tokens, false) : path.basename(source);
+  const fileName = rule?.renameTemplate ? applyTemplate(expandCaptures(rule.renameTemplate,captures), tokens, false) : path.basename(source);
+  if(captures||counter){checkExpandedTarget(root,folder,fileName);if(stat.isFile()&&path.extname(fileName).toLowerCase()!==path.extname(source).toLowerCase())throw Error('命名捕获或序号必须保留原文件扩展名');}
   return { root, keyword, folder, target: path.join(folder, fileName) };
 }
 
 function archiveRootsForConfig(config) {
   const raw = [
     config?.destination,
-    ...(config?.rules || []).filter(r => r.enabled && r.destination).map(r => r.destination),
+    ...(config?.rules || []).filter(r => r.enabled && r.destination && !['trash','ignore','continue'].includes(r.action)).map(r => r.destination),
   ].filter(Boolean);
   return [...new Map(raw.map(folder => {
     const resolved = path.resolve(folder);
@@ -209,9 +212,21 @@ function archiveRootsForConfig(config) {
   })).values()];
 }
 
-async function plan(source, config, rules = true, extractText = null, dateOverride = null, knownStat = null) {
+const {cleanNumberSuffix}=require('../shared/rename-candidates');
+async function chooseSuffixTarget(original, source, stat, rule, archiveMode=false) {
+  if (archiveMode || rule?.cleanNumberSuffix !== true || rule.renameTemplate) return {preferredTarget:original};
+  const name=path.basename(original), cleaned=cleanNumberSuffix(name,stat.isDirectory());
+  if (cleaned===name) return {preferredTarget:original};
+  const canonicalTarget=path.join(path.dirname(original),cleaned);
+  const occupied=await exists(canonicalTarget);
+  return {
+    preferredTarget:occupied ? original : canonicalTarget,
+    suffixCleanup:{originalTarget:original,canonicalTarget,status:occupied?'conflict-kept':'planned-clean',reason:occupied?'原名已存在，保留编号并核验重复':'原名当前空闲，计划清理末尾编号'},
+  };
+}
+async function plan(source, config, rules = true, extractText = null, dateOverride = null, knownStat = null, counterContext = counters.createCounterContext(true)) {
   source = path.resolve(source);
-  if (isTemporaryName(path.basename(source))) return { source, skipped: '临时文件' };
+  if (isTemporaryName(path.basename(source))||hasRecoveryPath(source)) return { source, skipped: '临时文件' };
   const stat = knownStat
     ? { ...knownStat, isDirectory: () => knownStat.type === 'directory', isFile: () => knownStat.type === 'file', isSymbolicLink: () => knownStat.type === 'link' }
     : await fs.lstat(source);
@@ -236,53 +251,45 @@ async function plan(source, config, rules = true, extractText = null, dateOverri
 
   let rule = null;
   const fallback = rules === 'fallback';
+  const mode = archiveMode ? 'archive' : fallback ? 'fallback' : rules ? 'normal' : 'manual';
+  const evaluationStat = knownStat ? stat : ruleMetadata(stat,dateInfo,true);
+  let ruleEvidence = {version:1,mode,outcome:'manual',winnerRuleId:null,winnerRuleName:null,winnerIndex:null,blocked:false,blockedByRuleId:null,blockedReason:null,rules:[]};
   if (archiveMode) {
     const matchedRoots = archiveRootsForConfig(config)
       .filter(root => inside(root, source) && !samePath(root, source))
       .sort((a, b) => b.length - a.length);
     if (!matchedRoots.length) return { source, skipped: '不在归档目录内' };
     const archiveRoot = matchedRoots[0];
-    for (const r of config.rules || []) {
-      if (!r.enabled || r.action === 'trash') continue;
-      const ruleDest = r.destination || config.destination;
-      if (!ruleDest || !samePath(path.resolve(ruleDest), archiveRoot)) continue;
-      const evaluation = await evaluateRuleConditions(r, source, stat, { extractText });
-      if (evaluation.matched) {
-        rule = {
-          ...r,
-          action: 'move',
-          renameTemplate: '',
-          destination: archiveRoot,
-          name: `${r.name || '按文件日期归档'}（归档纠偏）`,
-        };
-        break;
-      }
-    }
-    if (!rule) {
-      rule = {
-        id: null,
-        name: '归档目录纠偏',
-        action: 'move',
-        grouping: 'year',
-        destination: archiveRoot,
-        keywords: config.keywords,
-      };
+    const evaluated = await evaluateOrderedRules(config.rules || [], source, evaluationStat, {
+      mode, extractText, scope: r => {
+        const destination=r.destination||config.destination;
+        const matched=Boolean(!['trash','ignore','continue'].includes(r.action)&&destination&&samePath(path.resolve(destination),archiveRoot));
+        return{kind:'archive-destination',matched,sources:Array.isArray(r.sources)?r.sources:null,recursive:Boolean(r.recursive),maxDepth:Number(r.maxDepth||0),destination:destination||null,archiveRoot,detail:matched?'归档纠偏目标与规则归档根一致':['trash','ignore','continue'].includes(r.action)?'归档纠偏不启用回收站、忽略或继续匹配规则':'归档根与规则不一致'};
+      },
+    });
+    ruleEvidence=evaluated.evidence;
+    if(evaluated.error)throw evaluated.error;
+    if(evaluated.winner)rule={...evaluated.winner,action:'move',renameTemplate:'',destination:archiveRoot,name:`${evaluated.winner.name||'按文件日期归档'}（归档纠偏）`};
+    else{
+      ruleEvidence.outcome='fallback';
+      rule={id:null,name:'归档目录纠偏',action:'move',grouping:'year',destination:archiveRoot,keywords:config.keywords};
     }
   } else if (rules) {
     const candidateRules = typeof rules === 'string' && !fallback
-      ? config.rules.filter(r => r.id === rules)
-      : config.rules;
-    for (const r of candidateRules) {
-      if (!r.enabled || !matchesSource(r, source)) continue;
-      const evaluation = await evaluateRuleConditions(r, source, stat, { extractText });
-      if (evaluation.matched) {
-        rule = r;
-        break;
-      }
-    }
+      ? (config.rules||[]).filter(r => r.id === rules)
+      : config.rules||[];
+    const evaluated=await evaluateOrderedRules(candidateRules,source,evaluationStat,{mode,extractText});
+    ruleEvidence=evaluated.evidence;
+    if(evaluated.error)throw evaluated.error;
+    rule=evaluated.winner;
+    if(!rule&&fallback)ruleEvidence.outcome='fallback';
   }
-  if (rules && !rule && !fallback && !archiveMode) return { source, skipped: '没有匹配规则' };
+  if (rules && !rule && !fallback && !archiveMode) return { source, skipped: '没有匹配规则',ruleEvidence };
 
+  if(!archiveMode&&rule?.action==='ignore')return {source,action:'ignore',ignoredByRule:true,skipped:'命中忽略规则，原件与日期保持不变',ruleId:rule.id,rule:rule.name,ruleEvidence};
+  if(archiveMode&&(rule?.captureVersion===1||rule?.counterVersion===1))return {source,skipped:'捕获或序号模板规则的归档纠偏需人工核对，避免改名后再次错误匹配',ruleEvidence};
+  if(!archiveMode&&rule)validateWorkflow(rule);
+  let captures=null;try{if(!archiveMode&&rule){captureConfig(rule);captures=await extractCaptures(rule,source);if(captures)ruleEvidence.capture={status:'matched',variables:Object.keys(captures)};}}catch(error){ruleEvidence.capture={status:'error',reason:error.message};ruleEvidence.blocked=true;ruleEvidence.blockedByRuleId=rule?.id;ruleEvidence.blockedReason=error.message;ruleEvidence.outcome='blocked';error.ruleEvidence=ruleEvidence;throw error;}
   if (rule?.action === 'trash') {
     return {
       source,
@@ -295,6 +302,7 @@ async function plan(source, config, rules = true, extractText = null, dateOverri
       conflictPolicy: 'rename',
       ruleId: rule.id || null,
       rule: rule.name || '移入回收站',
+      ruleEvidence,
       script: rule.script || '',
       tags: rule.tags || [],
       date: date.toISOString(),
@@ -303,29 +311,38 @@ async function plan(source, config, rules = true, extractText = null, dateOverri
     };
   }
 
-  const { root, keyword, folder, target: preferredTarget } = buildPlanTarget(source, stat, date, rule, config);
+  let targetPlan,counter=null;try{if(!archiveMode&&rule)counter=await counters.reserveCounter(rule,source,date,counterContext);if(counter)ruleEvidence.counter={number:counter.value,text:counter.text,period:counter.period,preview:counter.preview,previousReservation:counter.existing,completed:counter.completed};if(counter?.completed)return {source,counterCompleted:true,skipped:'此文件身份和内容已完成序号归档，不自动重复',ruleEvidence};targetPlan=buildPlanTarget(source,stat,date,rule,config,captures,counter);}catch(error){if(captures||rule?.counterVersion===1||error.code==='RULE_COUNTER_INVALID'){if(error.code==='RULE_COUNTER_INVALID'||rule?.counterVersion===1)ruleEvidence.counter={status:'error',reason:error.message};else ruleEvidence.capture={status:'error',reason:error.message};ruleEvidence.blocked=true;ruleEvidence.blockedByRuleId=rule?.id;ruleEvidence.blockedReason=error.message;ruleEvidence.outcome='blocked';error.ruleEvidence=ruleEvidence;}throw error;}
+  const { root, keyword, folder, target: originalTarget }=targetPlan;
+  const {preferredTarget,suffixCleanup}=await chooseSuffixTarget(originalTarget,source,stat,rule,archiveMode);
   if (stat.isDirectory() && inside(source, folder)) throw new Error('目标目录不能位于待整理文件夹内部');
-  if (samePath(preferredTarget, source)) return { source, skipped: '已位于目标目录' };
+  if (samePath(preferredTarget, source)) return { source, skipped: '已位于目标目录',ruleEvidence };
 
-  const conflictPolicy = rule?.conflictPolicy || 'rename';
+  // Cleaning a name is never permission to overwrite another file.
+  const conflictPolicy = suffixCleanup ? 'rename' : rule?.conflictPolicy || 'rename';
   if (conflictPolicy === 'skip' && await exists(preferredTarget)) {
-    return { source, skipped: '目标已存在，按规则跳过' };
+    return { source, skipped: '目标已存在，按规则跳过',ruleEvidence };
   }
 
-  const modifiedMs = stat.isFile() ? stat.mtimeMs : undefined;
-  const target = conflictPolicy === 'overwrite' ? preferredTarget : await availableTarget(preferredTarget, modifiedMs);
+  const modifiedMs = stat.isFile() ? evaluationStat.mtimeMs : undefined;
+  const target = ['overwrite','skip'].includes(conflictPolicy) ? preferredTarget : await availableTarget(preferredTarget, modifiedMs);
+  const workflowPlan=!archiveMode&&rule?buildWorkflow(rule,target,stat.isDirectory(),{captures,name:stat.isDirectory()?path.basename(source):path.parse(source).name,ext:stat.isDirectory()?'':path.extname(source),year:String(date.getFullYear()),month:String(date.getMonth()+1).padStart(2,'0'),day:String(date.getDate()).padStart(2,'0'),rule:rule.name||'',keyword:keyword||''}):null;
   return {
     source,
     target,
     preferredTarget,
     modifiedMs,
+    ...(suffixCleanup?{suffixCleanup}:{}),
+    ...(workflowPlan?{workflowPlan}:{}),
+    ...(counter?{counterEvidence:{number:counter.value,text:counter.text,period:counter.period,preview:counter.preview,previousReservation:counter.existing,reservation:counter.reservation},counterProof:counter.sourceProof}:{}),
     conflictPolicy,
     directory: stat.isDirectory(),
     archiveRoot: root,
     keyword: keyword || null,
     action: rule?.action || 'move',
+    ...(!archiveMode&&rule?.continueAfterCopy===true?{continueAfterCopy:true}:{}),
     ruleId: rule?.id || null,
     rule: rule?.name || '按文件日期归档',
+    ruleEvidence,
     script: rule?.script || '',
     tags: rule?.tags || [],
     date: date.toISOString(),
@@ -336,197 +353,30 @@ async function plan(source, config, rules = true, extractText = null, dateOverri
 
 async function diagnose(source, config, extractText = null, ruleId = null) {
   source = path.resolve(source);
+  const {findOnlineOnly,syncRoots}=require('./cloud-files'),{pathPolicy}=require('./sync-protection');const strictRoots=[...new Set([...(config.syncProtectedRoots||[]),...syncRoots()])];const policy=pathPolicy(source,strictRoots);if(policy&&policy.kind!=='protected'||(await findOnlineOnly([source],{strictRoots})).has(source))throw Error('同步文件状态未知或仅在线，不读取内容或文件头');
   const stat = await fs.lstat(source);
   if (stat.isSymbolicLink()) throw new Error('暂不支持诊断符号链接');
   const exifDate = stat.isFile() && EXIF_EXTENSIONS.test(source) ? await readExifDate(source) : null;
   const dateInfo = analyze(source, stat, config.datePolicy, exifDate);
   const rulesToCheck = ruleId ? config.rules.filter(r => r.id === ruleId) : config.rules;
-  const results = [];
-
-  for (const r of rulesToCheck) {
-    const sourceMatched = matchesSource(r, source);
-    let evaluation = { matched: false, checks: [] };
-    if (sourceMatched) {
-      try {
-        evaluation = await evaluateRuleConditions(r, source, stat, { extractText });
-      } catch (error) {
-        evaluation = { matched: false, checks: [{ label: '条件检查', passed: false, detail: error.message }] };
-      }
+  const evaluated=await evaluateOrderedRules(rulesToCheck||[],source,ruleMetadata(stat,dateInfo,true),{extractText});
+  const results=await Promise.all(evaluated.evidence.rules.map(async entry=>{
+    let previewTarget=null;
+    if(entry.status==='matched-continue')previewTarget='无操作，继续匹配';
+    else if(entry.status==='matched'){
+      const r=evaluated.winner;
+      try{captureConfig(r);if(r.action==='trash')previewTarget='移入系统回收站';else if(r.action==='ignore')previewTarget='保留原件，不修改日期';else if(r.action==='continue')previewTarget='无操作，继续匹配';else{const captures=await extractCaptures(r,source);if(captures)evaluated.evidence.capture={status:'matched',variables:Object.keys(captures)};const counter=await counters.reserveCounter(r,source,new Date(dateInfo.date),counters.createCounterContext(true));if(counter)evaluated.evidence.counter={number:counter.value,text:counter.text,period:counter.period,preview:true};const original=buildPlanTarget(source,stat,new Date(dateInfo.date),r,config,captures,counter).target;previewTarget=(await chooseSuffixTarget(original,source,stat,r)).preferredTarget;}}
+      catch(error){previewTarget=`目标路径错误：${error.message}`;if(r.captureVersion===1||['RULE_CAPTURE_INVALID','RULE_COUNTER_INVALID'].includes(error.code)){if(error.code==='RULE_COUNTER_INVALID'||r.counterVersion===1)evaluated.evidence.counter={status:'error',reason:error.message};else evaluated.evidence.capture={status:'error',reason:error.message};evaluated.evidence.blocked=true;evaluated.evidence.blockedByRuleId=r.id;evaluated.evidence.blockedReason=error.message;}}
     }
-    let previewTarget = null;
-    if (r.enabled && sourceMatched && evaluation.matched) {
-      if (r.action === 'trash') previewTarget = '移入系统回收站';
-      else {
-        try {
-          previewTarget = buildPlanTarget(source, stat, new Date(dateInfo.date), r, config).target;
-        } catch (error) {
-          previewTarget = `目标路径错误：${error.message}`;
-        }
-      }
-    }
-    results.push({
-      id: r.id,
-      name: r.name,
-      enabled: !!r.enabled,
-      sourceMatched,
-      matched: Boolean(r.enabled && sourceMatched && evaluation.matched),
-      matchMode: r.matchMode || 'all',
-      checks: evaluation.checks,
-      previewTarget,
-    });
-  }
-
-  return {
-    source,
-    directory: stat.isDirectory(),
-    size: stat.size,
-    dateInfo,
-    rules: results,
-  };
-}
-
-// Overwrite is a separate transaction: an existing target stays untouched
-// until a new copy is complete, verified and accompanied by a source proof.
-// The previous target remains in a private sibling directory until installation
-// and (for a move) source cleanup have succeeded.
-async function executeOverwrite(item, validateSource, restoreDates, progress, verifyCopy, trash) {
-  const target = item.target;
-  const old = await optionalStat(fs, target);
-  if (!old) return execute(item, validateSource, restoreDates, progress, verifyCopy, trash, true);
-  if (old.isSymbolicLink() || (!old.isFile() && !old.isDirectory())) throw new Error('不支持覆盖特殊文件或符号链接');
-  const sourceStat = await fs.lstat(item.source);
-  const root = path.join(path.dirname(target), '.shinian-overwrite-' + randomUUID());
-  const staged = path.join(root, 'incoming');
-  const previousDir = path.join(root, 'previous');
-  const previous = path.join(previousDir, path.basename(target));
-  let stagedStat = null, installedStat = null, verifiedFingerprint = null, previousStat = null;
-  let installed = false, sourceCleanupStarted = false, sourceIntact = true;
-  await fs.mkdir(root, { mode: 0o700 });
-  try {
-    item.target = staged; // existing restore/fingerprint callbacks resolve the current item target
-    if (sourceStat.isDirectory()) await fs.mkdir(staged);
-    else await fs.reserve(staged);
-    const copyResult = await copy(item.source, staged, { progress });
-    if (restoreDates) await restoreDates();
-    verifiedFingerprint = await fs.fingerprint(staged);
-    if (copyResult?.fingerprint !== verifiedFingerprint) throw changedError(staged);
-    if (validateSource) await validateSource();
-    if (sourceStat.isFile() || old.isFile()) {
-      // Verify hard links are supported before changing the old target.
-      const probeSource = path.join(root, 'probe-source');
-      const probe = path.join(root, 'link-probe');
-      await fs.reserve(probeSource);
-      await fs.link(probeSource, probe);
-      await fs.unlink(probe);
-      await fs.unlink(probeSource);
-    }
-    await fs.mkdir(previousDir, { mode: 0o700 });
-    // Persist recovery mapping before touching the previous target. A crash
-    // between rename/install leaves both copies and this private manifest.
-    await fs.writeFile(path.join(root, 'RECOVERY.json'), JSON.stringify({
-      operation: 'overwrite', source: item.source, target, staged, previous,
-    }, null, 2), { flag: 'wx', mode: 0o600 });
-    stagedStat = await fs.lstat(staged);
-    if (!sameRevision(old, await optionalStat(fs, target))) throw changedError(target);
-
-    // This rename is into a new private directory, never another user's file.
-    try { await fs.rename(target, previous); }
-    catch (error) {
-      const saved = await optionalStat(fs, previous).catch(() => null);
-      if (!sameIdentity(old, saved)) throw error;
-    }
-    previousStat = await fs.lstat(previous);
-    if (!sameIdentity(old, previousStat) || old.size !== previousStat.size || old.mtimeMs !== previousStat.mtimeMs) throw changedError(previous);
-
-    await installNoClobber(fs, staged, target, stagedStat, { keepFileLink: sourceStat.isFile() });
-    installed = true;
-    installedStat = await fs.lstat(target);
-    item.target = target;
-    const targetProof = verifyCopy ? await verifyCopy() : await fs.fingerprint(target);
-    if (targetProof !== verifiedFingerprint) throw changedError(target);
-    item.undoFingerprint = targetProof;
-    if (validateSource) await validateSource();
-    if (item.action === 'move') {
-      sourceCleanupStarted = true;
-      try { await fs.rm(item.source, { recursive: true }); }
-      catch (error) {
-        const actual = await optionalStat(fs, item.source).catch(() => sourceStat);
-        if (!sourceStat.isDirectory() && ['FILE_TIMEOUT', 'ENOENT'].includes(error.code) && !actual) {
-          item.cleanupWarning = '源文件删除响应异常，复核后已确认源文件移除、归档副本完整';
-        } else {
-          sourceIntact = !!actual && sameIdentity(actual, sourceStat)
-            && await fs.fingerprint(item.source).catch(() => null) === verifiedFingerprint;
-          if (!sourceIntact) {
-            error.retainedTarget = target;
-            error.code = 'SOURCE_CLEANUP_FAILED';
-            error.message += '；源项目清理未完成，新归档及原目标备份已保留：' + root;
-          }
-          throw error;
-        }
-      }
-    }
-  } catch (error) {
-    item.target = target;
-    // Never delete the only verified copy or a concurrently edited target.
-    const canRestore = !sourceCleanupStarted || sourceIntact;
-    let rollbackOk = canRestore;
-    if (canRestore && installed) {
-      try {
-        const actual = await optionalStat(fs, target);
-        if (!sameIdentity(installedStat, actual) || await fs.fingerprint(target) !== verifiedFingerprint) throw changedError(target);
-        await removeIfOwned(fs, target, installedStat);
-      } catch (failure) {
-        rollbackOk = false;
-        error.message += '；新档未清理，保留：' + target + ' · ' + failure.message;
-      }
-    }
-    if (canRestore && previousStat) {
-      try {
-        if (await optionalStat(fs, target)) throw existsError(target);
-        // For files the successful hard-link probe guarantees no-clobber
-        // install. Directory restore never overwrites a non-empty directory.
-        await installNoClobber(fs, previous, target, previousStat);
-      } catch (failure) {
-        rollbackOk = false;
-        error.message += '；原目标已保留于：' + previous + ' · ' + failure.message;
-      }
-    } else if (await optionalStat(fs, previous).catch(() => null)) {
-      // Old-target rename succeeded but its response/stat could not be
-      // confirmed. Do not delete the private directory automatically.
-      rollbackOk = false;
-    }
-    if (rollbackOk) {
-      try { await fs.rm(root, { recursive: true, force: true }); }
-      catch (cleanup) {
-        rollbackOk = false;
-        error.message += '；暂存清理失败：' + cleanup.message;
-      }
-    }
-    if (!rollbackOk) {
-      error.retainedTarget ||= root;
-      error.code = 'SOURCE_CLEANUP_FAILED';
-      error.message += '；恢复目录已保留，请检查后再重试：' + root;
-    }
-    delete item.undoFingerprint;
-    throw error;
-  }
-
-  item.target = target;
-  item.overwroteTarget = true;
-  // Only retire the original target after the new one and source state are
-  // proven. A recycle failure preserves the backup and records its path.
-  try {
-    if (trash) await trash(previous);
-    else await fs.rm(previous, { recursive: true, force: true });
-    await fs.rm(root, { recursive: true, force: true });
-  } catch (error) {
-    item.replacementWarnings = [...(item.replacementWarnings || []), { file: previous, reason: '原目标已暂存，回收或清理失败：' + error.message }];
-  }
-  return item;
+    return{...entry,previewTarget};
+  }));
+  const {winnerRuleId,winnerRuleName,winnerIndex,blocked,blockedByRuleId,blockedReason}=evaluated.evidence;
+  return{source,directory:stat.isDirectory(),size:stat.size,dateInfo,winnerRuleId,winnerRuleName,winnerIndex,blocked,blockedByRuleId,blockedReason,capture:evaluated.evidence.capture,counter:evaluated.evidence.counter,rules:results};
 }
 
 async function execute(item, validateSource = null, restoreDates = null, progress = () => {}, verifyCopy = null, trash = null, skipOverwrite = false) {
   if (item.skipped) return item;
+  if(item.syncProtection)return executeSyncArchive(item,validateSource,restoreDates,progress,verifyCopy);
   const stat = await fs.lstat(item.source);
   if (stat.isSymbolicLink() || (!stat.isDirectory() && !stat.isFile())) throw new Error('暂不整理符号链接或特殊文件');
   if (!item.target) throw new Error('缺少目标路径');
@@ -535,111 +385,24 @@ async function execute(item, validateSource = null, restoreDates = null, progres
     throw new Error('源项目与目标路径互相包含，已阻止整理');
   }
   if (item.conflictPolicy === 'overwrite' && !skipOverwrite) {
-    return executeOverwrite(item, validateSource, restoreDates, progress, verifyCopy, trash);
+    return require('./verified-overwrite').executeOverwrite(item,validateSource,restoreDates,progress,verifyCopy,trash);
   }
+  if(stat.isDirectory())return require('./verified-directory').executeVerifiedDirectory(item,stat,validateSource,restoreDates,progress,verifyCopy);
+  if(item.action==='copy'&&stat.isFile())return executeVerifiedCopy(item,stat,validateSource,restoreDates,progress,verifyCopy);
   await fs.mkdir(path.dirname(item.target), { recursive: true });
-  // Reserve the name atomically: never merge or overwrite an existing item.
-  if (stat.isDirectory()) await fs.mkdir(item.target);
-  else await fs.reserve(item.target);
-  const reservation = await fs.lstat(item.target);
-  let moved = false;
-  try {
-    // Same-volume file moves are an atomic rename: no data is rewritten and timestamps survive.
-    // The source is re-verified first; folders and cross-volume moves keep the verified-copy path.
-    if (item.action === 'move' && item.allowFastMove !== false && !stat.isDirectory() && await sameVolume(item.source, item.target)) {
-      if (validateSource) await validateSource();
-      if (!sameRevision(reservation, await fs.lstat(item.target))) throw changedError(item.target);
-      try {
-        await fs.rename(item.source, item.target);
-        moved = true;
-      } catch (error) {
-        // A timed-out worker can have completed the atomic rename before its
-        // response was lost. Never delete the sole file because the RPC failed.
-        let sourceAfter, targetAfter;
-        try {
-          [sourceAfter, targetAfter] = await Promise.all([optionalStat(fs, item.source), optionalStat(fs, item.target)]);
-        } catch {
-          error.retainedTarget = item.target;
-          throw error;
-        }
-        if (!sourceAfter && sameIdentity(stat, targetAfter)) {
-          moved = true;
-          item.cleanupWarning = '重命名响应异常，复核后已确认原文件完整移动';
-        } else if (!sameIdentity(stat, sourceAfter) || !sameRevision(reservation, targetAfter)) {
-          error.retainedTarget = item.target;
-          throw error;
-        } else if (!FAST_MOVE_FALLBACK.has(error.code)) throw error;
-      }
-    }
-    if (!moved) {
-      const copied = await copy(item.source, item.target, { progress });
-      if (restoreDates) await restoreDates();
-      item.undoFingerprint = verifyCopy ? await verifyCopy() : await fs.fingerprint(item.target);
-      if (copied?.fingerprint !== item.undoFingerprint) {
-        throw Object.assign(new Error('归档副本与实际复制的内容不一致，已保留来源'), { code: 'FILE_CHANGED', path: item.target });
-      }
-      if (validateSource) await validateSource();
-    }
-  } catch (error) {
-    if (!error.retainedTarget) {
-      try {
-        // The cleanup owns only the reserved inode; if the source disappeared
-        // or another process replaced the name, preserve every remaining copy.
-        if (!(await optionalStat(fs, item.source))) throw changedError(item.source);
-        await removeIfOwned(fs, item.target, reservation);
-      } catch (cleanupError) {
-        error.retainedTarget = item.target;
-        error.message += `；未完成副本清理失败，已保留：${item.target} · ${cleanupError.message}`;
-      }
-    }
-    if (error.retainedTarget) error.code = 'SOURCE_CLEANUP_FAILED';
-    throw error;
-  }
-  if (moved) {
-    // The file is already at its destination, so a failed fingerprint must never remove it.
-    try {
-      item.undoFingerprint = verifyCopy ? await verifyCopy() : await fs.fingerprint(item.target);
-    } catch (error) {
-      delete item.undoFingerprint;
-      item.undoUnavailable = error.message;
-    }
-    item.fastMove = true;
-    return item;
-  }
-  if (item.action === 'move') {
-    try {
-      await fs.rm(item.source, { recursive: true });
-    } catch (error) {
-      if (!stat.isDirectory() && ['FILE_TIMEOUT', 'ENOENT'].includes(error.code)) {
-        try {
-          await fs.lstat(item.source);
-        } catch (checkError) {
-          if (checkError.code === 'ENOENT') {
-            return { ...item, cleanupWarning: '源文件删除响应异常，复核后已确认源文件移除、归档副本完整' };
-          }
-        }
-      }
-      if (!stat.isDirectory() && SOURCE_LOCK_ERRORS.has(error.code)) {
-        let rolledBack = false;
-        try {
-          const sourceFingerprint = await fs.fingerprint(item.source);
-          const targetFingerprint = await fs.fingerprint(item.target);
-          if (sourceFingerprint === item.undoFingerprint && targetFingerprint === item.undoFingerprint) {
-            await fs.rm(item.target, { force: true });
-            rolledBack = true;
-          }
-        } catch {
-          // Keep the copy when neither its contents nor rollback can be confirmed.
-        }
-        if (rolledBack) throw error;
-      }
-      error.retainedTarget = item.target;
-      error.code = 'SOURCE_CLEANUP_FAILED';
-      error.message = `源项目清理未完成，归档副本已保留，请检查后手动处理：${item.target} · ${error.message}`;
-      throw error;
+  // Same-volume fast movement shares the durable staged transaction; never
+  // unlink the original public pathname. Unsupported linking may fall back
+  // only if the source revision is unchanged and no destination exists.
+  if(item.action==='move'&&item.allowFastMove!==false&&stat.isFile()&&await sameVolume(item.source,item.target)){
+    try{return await executeVerifiedCopy(item,stat,validateSource,restoreDates,progress,verifyCopy,{fast:true});}
+    catch(error){
+      if(!FAST_MOVE_FALLBACK.has(error.code)||error.retainedTarget||
+          !sameRevision(stat,await optionalStat(fs,item.source))||
+          await optionalStat(fs,item.target))throw error;
     }
   }
-  return item;
+  if(stat.isFile()&&item.action==='move')return executeVerifiedCopy(item,stat,validateSource,restoreDates,progress,verifyCopy);
+  throw Object.assign(new Error('暂不支持该文件动作'),{code:'UNSUPPORTED_FILE'});
 }
 
-module.exports = { plan, execute, diagnose, inside, validateKeywords, availableTarget, rootSources, archiveRootsForConfig };
+module.exports = { plan, execute, diagnose, inside, validateKeywords, availableTarget, cleanNumberSuffix, rootSources, archiveRootsForConfig };

@@ -36,7 +36,6 @@ html[data-theme=dark] .btn-danger:hover:not(:disabled){background:#472826;color:
 
 html[data-theme=dark] .drop.processing{border-color:#7eb88b;background:radial-gradient(circle at 50% 25%,rgba(126,184,139,.2),#203328 78%)}
 html[data-theme=dark] .drop.processing::after{background:linear-gradient(110deg,transparent 25%,rgba(193,219,192,.14) 50%,transparent 75%)}
-html[data-theme=dark] .book-carrier{color:#bed4ab}
 html[data-theme=dark] .drop-progress{background:rgba(193,219,192,.16)}
 html[data-theme=dark] .drop-progress i{background:linear-gradient(90deg,#7eb88b,#cdebd2)}
 

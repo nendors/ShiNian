@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
+import {RuleSyncPanel} from './RuleSyncPanel.jsx';
+import {IncrementalSyncPanel} from './IncrementalSyncPanel.jsx';
+import {RemoteProfilePanel} from './RemoteProfilePanel.jsx';
 
 const GROUPING_LABELS = { year: '归档年份', month: '归档年月', extension: '扩展名', custom: '自定义模板' };
-const ACTION_LABELS = { move: '移动', copy: '复制', trash: '移入回收站' };
+const ACTION_LABELS = { move: '移动', copy: '复制', trash: '移入回收站',ignore:'忽略',continue:'继续匹配' };
 
 export function RulesTab({
   hidden,
@@ -20,10 +23,21 @@ export function RulesTab({
   onImportRules,
   onSaveSchedule,
   onTogglePause,
+  onPauseWatchRoot,
+  onRuleSyncState,
+  onRuleSyncMessage,
   onPreview,
   onPreviewRule,
   onRunNow,
 }) {
+  const [query,setQuery]=useState('');
+  const [filter,setFilter]=useState('all');
+  const [page,setPage]=useState(0);
+  const pageSize=12;
+  const visibleRules=state.rules.map((rule,index)=>({rule,index})).filter(({rule})=>(filter==='all'||(filter==='enabled'&&rule.enabled)||(filter==='disabled'&&!rule.enabled)||(filter==='missing'&&!rule.sources?.length))&&[rule.name,rule.destination,...(rule.sources||[])].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const pages=Math.max(1,Math.ceil(visibleRules.length/pageSize));
+  const safePage=Math.min(page,pages-1);
+  useEffect(()=>setPage(0),[query,filter]);
   const [scheduleMode, setScheduleMode] = useState(state.schedule?.mode || 'realtime');
   const [scheduleMinutes, setScheduleMinutes] = useState(state.schedule?.minutes || 30);
   const [scheduleTime, setScheduleTime] = useState(state.schedule?.time || '09:00');
@@ -44,8 +58,8 @@ export function RulesTab({
     <section id="rules" className={`tab${hidden ? ' hidden' : ''}`}>
       <div className="section-head">
         <div>
-          <h2>为每一类文件，找到归处</h2>
-          <p>每条规则配置自己的来源文件夹、匹配条件与去向；同一来源按从上到下第一条匹配规则处理。</p>
+          <h2>规则列表</h2>
+          <p>每条规则配置自己的来源文件夹、匹配条件与去向；同一来源默认按从上到下第一条匹配规则处理，可明确允许复制成功后继续匹配。可单独暂停来源，涵盖子目录、计划与重试，正在完成的事务不强行中断。</p>
         </div>
         <div className="actions">
           <button id="newRule" className="primary" onClick={onNewRule}>＋ 新建规则</button>
@@ -66,17 +80,27 @@ export function RulesTab({
               {previewPending ? '查看预览进度' : '预览规则'}
             </button>
             <button id="run" onClick={onRunNow}>立即运行</button>
+            <button id="diagnoseRules" onClick={onOpenDiagnose}>规则状态诊断</button>
           </div>
         </div>
       </article>
 
+      <RemoteProfilePanel onMessage={onRuleSyncMessage}/>
+      <IncrementalSyncPanel onMessage={onRuleSyncMessage}/>
+      <RuleSyncPanel onState={onRuleSyncState} onMessage={onRuleSyncMessage}/>
+      <div className="rule-search-bar">
+        <input type="search" aria-label="搜索规则" placeholder="搜索规则名称、来源或去向" value={query} onChange={e=>setQuery(e.target.value)}/>
+        <select aria-label="筛选规则状态" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">全部状态</option><option value="enabled">启用</option><option value="disabled">停用</option><option value="missing">未设置来源</option></select>
+        <span role="status">{visibleRules.length} / {state.rules.length} 条</span>
+      </div>
       <div id="ruleList">
-        {state.rules.map((r, i) => {
+        {visibleRules.length===0&&<div className="panel empty">没有符合条件的规则</div>}
+        {visibleRules.slice(safePage*pageSize,(safePage+1)*pageSize).map(({rule:r,index:i}) => {
           const keywordPreview = (r.keywords || []).slice(0, 8).map(k => (typeof k === 'string' ? k : k.name)).join('、')
             + (r.keywords?.length > 8 ? ' 等 ' + r.keywords.length + ' 类' : '');
           const kindLabel = r.kind === 'any' ? '所有项目' : r.kind === 'file' ? '文件' : '文件夹';
           const actionLabel = ACTION_LABELS[r.action] || '移动';
-          const destSummary = r.action === 'trash' ? '系统回收站' : (r.destination || state.destination || '来源目录内');
+          const destSummary = r.action === 'ignore' ? '保留原件' : r.action === 'continue' ? '不执行，继续匹配' : r.action === 'trash' ? '系统回收站' : (r.destination || state.destination || '来源目录内');
 
           return (
             <article key={r.id || i} className="rule-card">
@@ -93,20 +117,22 @@ export function RulesTab({
               </div>
               <div className="rule-source-list">
                 {(r.sources || []).map(folder => {
+                  const paused=(state.pausedWatchRoots||[]).includes(folder);
                   const excl = state.watchExclusions?.[folder];
                   const exclCount = (excl?.names?.length || 0) + (excl?.patterns?.length || 0);
                   return (
                     <div key={folder} className="watch-item">
-                      <span>{`来源：${folder}${exclCount ? ` · ${exclCount} 条排除规则` : ''}`}</span>
+                      <span>{`来源：${folder}${exclCount ? ` · ${exclCount} 条排除规则` : ''}${paused?' · 已暂停':''}`}</span><button type="button" className="btn-sm" onClick={()=>onPauseWatchRoot(folder,!paused)}>{paused?'恢复来源':'暂停来源'}</button>
                     </div>
                   );
                 })}
                 {!r.sources?.length && <p>尚未设置来源文件夹，不会自动运行</p>}
               </div>
               <p>{'去向：' + destSummary}</p>
-              {r.action !== 'trash' && <p>{'年份关键词：' + (keywordPreview || '未设置')}</p>}
+              {r.workflowVersion===1&&<p>{'有序动作链：主动作 + '+(r.workflow?.length||0)+' 个后续动作'}</p>}{r.continueAfterCopy&&<p>普通复制完成后继续匹配余下规则</p>}
+              {!['trash','ignore','continue'].includes(r.action) && <p>{'年份关键词：' + (keywordPreview || '未设置')}</p>}
               <p>
-                {`${r.matchMode === 'any' ? '任一条件 · ' : ''}${kindLabel}${r.contains ? ' · 名称包含 ' + r.contains : ''}${r.notContains ? ' · 不包含 ' + r.notContains : ''}${r.nameRegex ? ' · 正则 /' + r.nameRegex + '/' : ''}${r.extension ? ' · ' + r.extension : ''}${r.contentContains ? ' · 内容包含 ' + r.contentContains : ''}${Number(r.age) ? ` · ${r.ageType === 'created' ? '创建' : '修改'}超过 ${r.age} 天` : ''}${Number(r.minSizeMB) ? ` · ≥${r.minSizeMB}MB` : ''}${Number(r.maxSizeMB) ? ` · ≤${r.maxSizeMB}MB` : ''} → ${actionLabel}${r.action === 'trash' ? '' : ' / ' + (GROUPING_LABELS[r.grouping] || '归档年份')}${r.renameTemplate ? ' · 重命名' : ''}${r.recursive ? (Number(r.maxDepth) > 0 ? ` · 递归 ${r.maxDepth} 层` : ' · 递归全部文件') : ''}${r.recursive && r.pruneEmptyDirs ? ' · 清理空目录' : ''}${r.script ? ' · 执行脚本' : ''}${state.tagsAvailable && r.tags?.length ? ' · Finder 标签 ' + r.tags.join('、') : ''}`}
+                {`${r.conditionVersion === 2 ? '复合条件树 ('+({all:'AND',any:'OR',none:'NONE'}[r.conditionTree?.op] || '未知')+') · ' : r.matchMode === 'any' ? '任一条件 · ' : ''}${r.conditionVersion === 2 ? '已配置嵌套条件' : kindLabel}${r.contains ? ' · 名称包含 ' + r.contains : ''}${r.notContains ? ' · 不包含 ' + r.notContains : ''}${r.nameRegex ? ' · 正则 /' + r.nameRegex + '/' : ''}${r.extension ? ' · ' + r.extension : ''}${r.contentContains ? ' · 内容包含 ' + r.contentContains : ''}${Number(r.age) ? ` · ${r.ageType === 'created' ? '创建' : '修改'}超过 ${r.age} 天` : ''}${Number(r.minSizeMB) ? ` · ≥${r.minSizeMB}MB` : ''}${Number(r.maxSizeMB) ? ` · ≤${r.maxSizeMB}MB` : ''} → ${actionLabel}${['trash','ignore','continue'].includes(r.action) ? '' : ' / ' + (GROUPING_LABELS[r.grouping] || '归档年份')}${r.renameTemplate ? ' · 重命名' : ''}${r.cleanNumberSuffix&&!r.renameTemplate ? ' · 清理末尾编号' : ''}${r.recursive ? (Number(r.maxDepth) > 0 ? ` · 递归 ${r.maxDepth} 层` : ' · 递归全部文件') : ''}${r.recursive && r.pruneEmptyDirs ? ' · 清理空目录' : ''}${r.script ? ' · 执行脚本' : ''}${state.tagsAvailable && r.tags?.length ? ' · Finder 标签 ' + r.tags.join('、') : ''}`}
               </p>
               <div className="row rule-card-footer">
                 <div className="rule-btn-group">
@@ -126,6 +152,7 @@ export function RulesTab({
         })}
       </div>
 
+      {pages>1&&<div className="preview-pager"><button disabled={safePage===0} onClick={()=>setPage(safePage-1)}>上一页</button><span>{safePage+1} / {pages}</span><button disabled={safePage+1>=pages} onClick={()=>setPage(safePage+1)}>下一页</button></div>}
       <div id="automationControls">
         <article className="panel schedule-panel">
           <h3>运行计划</h3>

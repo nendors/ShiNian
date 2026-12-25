@@ -72,6 +72,10 @@ export function BatchRenameDialog({ open, task, onRenamed, onClose }) {
     setError('');
   };
 
+  const cleanSelectedSuffixes = () => {
+    setRows(prev=>prev.map(row=>row.checked?{...row,newName:RenameCandidates.cleanNumberSuffix(row.originalName,row.directory)}:row));
+    setError('');
+  };
   const suggestedCount = rows.filter(r => r.needsRename).length;
   const visibleRows = onlySuggested && suggestedCount > 0 ? rows.filter(r => r.needsRename) : rows;
   const changedRows = rows.filter(r => r.checked && r.newName.trim() && r.newName.trim() !== r.originalName);
@@ -135,6 +139,7 @@ export function BatchRenameDialog({ open, task, onRenamed, onClose }) {
         <button type="button" disabled={busy || !rows.some(r => r.checked)} onClick={applyTemplate}>
           套用模板
         </button>
+        <button type="button" disabled={busy||!rows.some(r=>r.checked&&RenameCandidates.cleanNumberSuffix(r.originalName,r.directory)!==r.originalName)} onClick={cleanSelectedSuffixes}>清理勾选编号（仅预览）</button>
       </div>
 
       <div className="batch-rename-list">

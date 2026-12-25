@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, shell, Menu, Tray, nativeImage, nativeTheme } = require('electron');
+const { app, BrowserWindow, dialog, shell, Menu, Tray, nativeImage, nativeTheme, Notification, safeStorage } = require('electron');
 const path = require('node:path');
 
 // Preserve the existing data location when the installer supplies a product name.
@@ -12,6 +12,10 @@ process.on('uncaughtExceptionMonitor', (error, origin) => runtimeLog.write('fata
 
 const { ConfigStore } = require('./config-store');
 const { registerIpc } = require('./ipc');
+const { configureRecoveryRegistry } = require('./recovery-registry');
+const { configureWorkflowJournal,closeWorkflowJournal }=require('./workflow-journal');
+const {configureLocalMetadata,closeLocalMetadata}=require('./local-metadata');
+const ruleState=require('./rule-state');
 const { shouldIgnoreWatchEntry, monitoredPaths, deferResult, recordResults, processPathsNow, filterMisplacedArchiveFiles } = require('./pipeline');
 const { archiveRootsForConfig } = require('./organizer');
 const { DuplicateIndex } = require('./duplicate-index-service');
@@ -25,7 +29,10 @@ const { ContentRecognizer, needsContent } = require('./content');
 const { due } = require('./automation');
 const { FileTasks } = require('./file-tasks');
 const { findOnlineOnly } = require('./cloud-files');
+const {intersectsProtected}=require('./sync-protection');
+const {isPaused}=require('./watch-pause');
 const { pathKey } = require('../shared/path-key');
+const {stableSignature}=require('../shared/file-signature');
 
 const sourceMonitor = new SourceMonitor();
 const archiveMonitor = new SourceMonitor();
@@ -36,7 +43,7 @@ const archiveCandidates = new Set();
 
 let main, configStore, dateNormalizer, duplicateIndex, contentRecognizer;
 let busy = false;
-let tray, quitting = false, exitWait;
+let tray, quitting = false, exitWait, pdfVault, webdavProfiles;
 let checkingWatches = false;
 
 const fileTasks = new FileTasks(status => {
@@ -120,6 +127,29 @@ function reportProgress(text, details = {}) {
 
 filesystem.setProgress(reportProgress);
 
+function workflowServices(){return {
+    webdavWorkflow:async(type,id,file,prepare,progress,protocol='webdav')=>{
+      const transfer=protocol==='sftp'?require('./sftp-transfer'):protocol==='ftps'?require('./ftps-transfer'):require('./webdav-transfer');
+      const checkProfile=profile=>{if((profile.url.startsWith('sftp:')?'sftp':profile.url.startsWith('ftps:')?'ftps':'webdav')!==protocol)throw Error('规则动作和本机远端目标协议不匹配');return profile;};
+      if(type==='preview'){if(!await webdavProfiles.available())throw Error('本机远端凭据加密服务不可用');const profile=checkProfile(webdavProfiles.info(id));return {destination:transfer.targetUrls(profile.url,path.basename(file)).final.href+(protocol==='ftps'?'（服务器生成唯一文件名）':'')};}
+      if(type!=='upload')throw Error('远端操作类型无效');
+      if(intersectsProtected(file,[...(configStore.config.syncProtectedRoots||[]),...require('./cloud-files').syncRoots()])||(await findOnlineOnly([file])).has(file))throw Error('同步保护或仅在线来源不得传输');
+      const profile=checkProfile(await webdavProfiles.credentials(id));if(protocol==='sftp')return transfer.uploadSftp(file,profile,{prepare,progress});if(protocol==='ftps')return transfer.uploadFtps(file,profile,{prepare,progress});return transfer.uploadWebDav(file,profile,{stageDirectory:path.join(app.getPath('userData'),'.shinian-webdav-staging'),prepare,progress});
+    },
+    desktopWorkflow:async(type,file,artifact)=>{
+      if(['createShortcut','verifyShortcut'].includes(type)){
+        if(process.platform!=='win32')throw Error('当前平台不支持Windows快捷方式');
+        if(type==='createShortcut'){if(!shell.writeShortcutLink(artifact,'create',{target:file}))throw Error('系统快捷方式创建失败');return;}
+        const info=shell.readShortcutLink(artifact);if(!info.target||info.args)throw Error('系统快捷方式目标或参数核验失败');const native=require('node:fs/promises');if(pathKey(await native.realpath(info.target))!==pathKey(await native.realpath(file)))throw Error('系统快捷方式的目标不一致');return;
+      }
+      if(type==='reveal'){shell.showItemInFolder(file);return;}
+      if(type!=='openDefault')throw Error('未知桌面操作');
+      const error=await shell.openPath(file);if(error)throw Error('系统拒绝打开：'+error);
+    },
+    notifyWorkflow: Notification.isSupported()?async(message,file)=>{const note=new Notification({title:'拾年动作链',body:message+' · '+path.basename(file)});note.show();}:undefined,
+    reportProgress,
+};}
+
 function runPipeline(paths, preview = false, rules = true, automaticRetry = false) {
   return processPathsNow({
     paths,
@@ -133,12 +163,14 @@ function runPipeline(paths, preview = false, rules = true, automaticRetry = fals
     stable,
     reportProgress,
     trash: file => shell.trashItem(file),
+    ...workflowServices(),
     currentTask: fileTasks.current,
     broadcast,
   });
 }
 
 function processPaths(paths, preview = false, rules = true) {
+  if (!preview && configStore.recoveryBlocked) return Promise.reject(new Error('历史配置等待恢复，已暂停整理'));
   if (quitting) return Promise.reject(new Error('应用正在退出，未接收新任务'));
   const label = preview ? '预览规则' : rules === 'archive' ? '归档目录纠偏' : '整理文件';
   return fileTasks.run(
@@ -150,6 +182,7 @@ function processPaths(paths, preview = false, rules = true) {
 
 function scanPaths(preview, ruleId = null) {
   if (quitting) return Promise.reject(new Error('应用正在退出，未接收新任务'));
+  if (!preview && configStore.recoveryBlocked) return Promise.reject(new Error('历史配置等待恢复，已暂停整理'));
   const rule = ruleId ? configStore.config.rules.find(r => r.id === ruleId) : null;
   const label = preview ? '预览规则' : rule ? `运行规则 · ${rule.name}` : '运行整理规则';
   return fileTasks.run(
@@ -173,21 +206,32 @@ if (!app.requestSingleInstanceLock()) {
     if (details.reason !== 'clean-exit') runtimeLog.write('error', 'child.exit', `${details.type}: ${details.reason}, exit code ${details.exitCode}`);
   });
   app.whenReady().then(async () => {
+    configureRecoveryRegistry(path.join(app.getPath('userData'), 'recovery-registry'));
+    configureWorkflowJournal(path.join(app.getPath('userData'),'.shinian-workflow-state.sqlite'));
+    configureLocalMetadata(path.join(app.getPath('userData'),'.shinian-local-metadata.sqlite'));
+    require('./sequence-counter').configureCounter(path.join(app.getPath('userData'),'.shinian-counter.sqlite'));
+    ruleState.configureRuleState(path.join(app.getPath('userData'),'.shinian-rule-state.sqlite'));
+    require('./recent-usage').configureRecentUsage({platform:process.platform,recentRoot:process.platform==='win32'?path.join(app.getPath('appData'),'Microsoft','Windows','Recent'):null});
     configStore = new ConfigStore(path.join(app.getPath('userData'), 'settings.json'), {
       onPaused: () => contentRecognizer?.cancelPrefetch(),
     });
-    const startupAvailable = app.isPackaged && process.platform === 'win32';
+    const startupAvailable = app.isPackaged && ['win32','darwin','linux'].includes(process.platform);
+    const startupInfo=startupAvailable?startup.read(app):{enabled:false};
     const config = await configStore.load({
       startupAvailable,
-      startupEnabled: startupAvailable ? startup.read(app).enabled : false,
+      appVersion: app.getVersion(),
+      startupEnabled: startupInfo.enabled,
     });
 
+    try{await ruleState.reconcileHistory(config.history);}catch(error){config.ruleStateWarning='历史规则状态恢复失败：'+error.message;runtimeLog.write('warn','rule-state.history',error.message);}
     dateNormalizer = new DateNormalizer(reportProgress, path.join(app.getPath('userData'), 'scan-cache'));
     duplicateIndex = new DuplicateIndex(path.join(app.getPath('userData'), 'duplicate-index.json'), reportProgress);
     duplicateIndex.load().then(() => { delete config.indexError; broadcast(); }).catch(error => { config.indexError = error.message; broadcast(); });
+    webdavProfiles=new(require('./webdav-profiles').WebDavProfiles)(path.join(app.getPath('userData'),'.shinian-webdav-profiles.sqlite'),safeStorage);
+    pdfVault=new(require('./pdf-passwords').PdfPasswordVault)(path.join(app.getPath('userData'),'.shinian-pdf-passwords.sqlite'),safeStorage);
     contentRecognizer = new ContentRecognizer(path.join(app.getPath('userData'), 'content.sqlite'), status => {
       if (main && !main.isDestroyed()) main.webContents.send('recognition', status);
-    });
+    },file=>pdfVault.get(file));
 
     nativeTheme.themeSource = ['system', 'dark', 'light'].includes(config.theme) ? config.theme : 'system';
     nativeTheme.on('updated', () => {
@@ -195,7 +239,8 @@ if (!app.requestSingleInstanceLock()) {
     });
 
     Menu.setApplicationMenu(null);
-    const launchedAtStartup = process.argv.includes('--startup');
+    const launchedAtStartup = process.argv.includes('--startup')||startupInfo.wasOpenedAtLogin===true;
+    config.startupPlatform=process.platform;config.startupStatus=startupInfo.status||null;
     main = windowFor('index.html', {
       width: 1140,
       height: 780,
@@ -218,6 +263,8 @@ if (!app.requestSingleInstanceLock()) {
       configStore,
       fileTasks,
       contentRecognizer,
+      pdfVault,
+      webdavProfiles,
       sourceMonitor,
       archiveMonitor,
       stable,
@@ -226,6 +273,7 @@ if (!app.requestSingleInstanceLock()) {
       archiveCandidates,
       processPaths,
       processPathsNow: runPipeline,
+      workflowServices,
       scanPaths,
       reportProgress,
       broadcast,
@@ -235,11 +283,12 @@ if (!app.requestSingleInstanceLock()) {
     });
 
     setInterval(async () => {
-      if (quitting || busy || checkingWatches || configStore.config.autoRetry === false) return;
-      const pending = retryPolicy.due(configStore.config.history);
+      if (quitting || busy || checkingWatches || configStore.config.paused || configStore.config.autoRetry === false) return;
+      const pending = retryPolicy.due(configStore.config.history,Date.now(),10,item=>!isPaused(item.source,configStore.config.pausedWatchRoots||[]));
       if (!pending.length) return;
       fileTasks.run(async () => {
-        const currentPending = retryPolicy.due(configStore.config.history);
+        if(configStore.config.paused)return [];
+        const currentPending = retryPolicy.due(configStore.config.history,Date.now(),10,item=>!isPaused(item.source,configStore.config.pausedWatchRoots||[]));
         if (!currentPending.length) return [];
         const rules = new Map(currentPending.map(item => [item.source, item.rules]));
         try {
@@ -302,11 +351,11 @@ if (!app.requestSingleInstanceLock()) {
             else if (prev.maxDepth !== 0 && (depth === 0 || depth > prev.maxDepth)) prev.maxDepth = depth;
           }
         }
-        const update = await sourceMonitor.poll(cfg.watches, cfg.watchExclusions, [...stableCandidates], recursiveOptions);
+        const update = await sourceMonitor.poll(cfg.watches.filter(folder=>!intersectsProtected(folder,cfg.syncProtectedRoots||[])), cfg.watchExclusions, [...stableCandidates].filter(file=>!intersectsProtected(file,cfg.syncProtectedRoots||[])), recursiveOptions);
         for (const error of update.errors) runtimeLog.write('warn', 'watch.folder', `${error.folder}: ${error.message}`);
         for (const source of update.removed) { stable.delete(source); stableCandidates.delete(source); }
 
-        const prefetch = [];
+        const prefetch = [],observed=[];
         const excluded = source => configStore.excluded(source);
         const watchRoots = cfg.watches.map(folder => path.resolve(folder));
         const depthOf = source => {
@@ -319,8 +368,10 @@ if (!app.requestSingleInstanceLock()) {
           return 0;
         };
         for (const { file: source, name, stat } of update.updates) {
-          if (shouldIgnoreWatchEntry(source, name, { excluded, pendingSources, stat, depth: depthOf(source) })) continue;
-          const stamp = `${stat.size}:${stat.mtimeMs}`;
+          if (intersectsProtected(source,cfg.syncProtectedRoots||[])||shouldIgnoreWatchEntry(source, name, { excluded, pendingSources, stat, depth: depthOf(source) })) continue;
+          observed.push({file:source,stat});
+          if(isPaused(source,cfg.pausedWatchRoots||[]))continue;
+          const stamp = stableSignature(stat);
           const previous = stable.get(source);
           if (previous?.signature !== stamp) {
             stable.set(source, { signature: stamp, since: Date.now(), done: false });
@@ -328,8 +379,9 @@ if (!app.requestSingleInstanceLock()) {
             if (stat.type === 'file' && needsContent(source, stat, cfg.rules)) prefetch.push(source);
           }
         }
+        try{await ruleState.observeBatch(observed,update.removed);}catch(error){cfg.ruleStateWarning='监控状态登记异常：'+error.message;runtimeLog.write('warn','rule-state.observe',error.message);}
         if (cfg.prefetchContent !== false && !busy && prefetch.length) {
-          const online = await findOnlineOnly(prefetch).catch(() => new Set());
+          const online = await findOnlineOnly(prefetch,{strictRoots:cfg.syncProtectedRoots||[]}).catch(() => new Set(prefetch));
           contentRecognizer.prefetch(prefetch.filter(file => !online.has(file)));
         }
 
@@ -340,6 +392,7 @@ if (!app.requestSingleInstanceLock()) {
           return !rel || (!rel.startsWith('..') && !path.isAbsolute(rel));
         });
         for (const source of stableCandidates) {
+          if(intersectsProtected(source,cfg.syncProtectedRoots||[])||isPaused(source,cfg.pausedWatchRoots||[])){stableCandidates.delete(source);stable.delete(source);continue;}
           if (inUnavailable(source)) continue;
           const previous = stable.get(source);
           if (!previous || pendingSources.has(pathKey(source))) { stableCandidates.delete(source); continue; }
@@ -354,7 +407,7 @@ if (!app.requestSingleInstanceLock()) {
         // 归档目录自动监测与位置纠偏
         const watchKeySet = new Set(cfg.watches.map(pathKey));
         const archiveFolders = cfg.watchArchive !== false
-          ? archiveRootsForConfig(cfg).filter(folder => !watchKeySet.has(pathKey(folder)))
+          ? archiveRootsForConfig(cfg).filter(folder => !watchKeySet.has(pathKey(folder))&&!intersectsProtected(folder,cfg.syncProtectedRoots||[]))
           : [];
         const archiveRecOpts = Object.fromEntries(
           archiveFolders.map(folder => [pathKey(folder), { recursive: true, maxDepth: 0, includeYearDirs: true }]),
@@ -365,9 +418,9 @@ if (!app.requestSingleInstanceLock()) {
 
         if (archiveFolders.length) {
           for (const { file: source, name, stat } of archiveUpdate.updates) {
-            if (stat.type !== 'file') continue;
+            if (stat.type !== 'file'||isPaused(source,cfg.pausedWatchRoots||[])) continue;
             if (shouldIgnoreWatchEntry(source, name, { pendingSources, stat, depth: 1 })) continue;
-            const stamp = `${stat.size}:${stat.mtimeMs}`;
+            const stamp = stableSignature(stat);
             const previous = archiveStable.get(source);
             if (previous?.signature !== stamp) {
               archiveStable.set(source, { signature: stamp, since: Date.now(), done: false });
@@ -381,6 +434,7 @@ if (!app.requestSingleInstanceLock()) {
           });
           const archiveReady = [];
           for (const source of archiveCandidates) {
+            if(intersectsProtected(source,cfg.syncProtectedRoots||[])||isPaused(source,cfg.pausedWatchRoots||[])){archiveCandidates.delete(source);archiveStable.delete(source);continue;}
             if (inArchiveUnavailable(source)) continue;
             const previous = archiveStable.get(source);
             if (!previous || pendingSources.has(pathKey(source))) { archiveCandidates.delete(source); continue; }
@@ -418,6 +472,7 @@ app.on('window-all-closed', () => {});
 
 app.on('before-quit', event => {
   quitting = true;
+  require('./workflow-wait').cancelAll(true);
   if (busy) {
     event.preventDefault();
     tray?.setToolTip('拾年 · 等待当前任务完成后退出');
@@ -426,11 +481,15 @@ app.on('before-quit', event => {
   }
   duplicateIndex?.close();
   contentRecognizer?.close();
+  pdfVault?.close();
+  webdavProfiles?.close();
   dateNormalizer?.close();
+  configStore?.closeArchive();
   sourceMonitor.close();
   archiveMonitor.close();
   filesystem.close();
   require('./io-watchdog').close();
+  closeWorkflowJournal();closeLocalMetadata();ruleState.closeRuleState();require('./sequence-counter').closeCounter();
 });
 
 app.on('will-quit', () => {

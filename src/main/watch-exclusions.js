@@ -19,10 +19,17 @@ async function matchedNames(names,value,timeout=2000){
   // User expressions run outside Electron's main thread; excessive backtracking
   // fails the whole check instead of letting unverified files pass through.
   return new Promise((resolve,reject)=>{
-    const worker=new Worker(path.join(__dirname,'watch-exclusions-worker.js'),{workerData:{names,rule}});let settled=false;
-    const finish=(error,result)=>{if(settled)return;settled=true;clearTimeout(timer);worker.terminate();error?reject(error):resolve(new Set(result));};
-    const timer=setTimeout(()=>finish(new Error('排除正则匹配超时，请简化表达式；本次未整理该监控目录')),timeout);
-    worker.once('message',result=>finish(null,result));worker.once('error',error=>finish(error));worker.once('exit',code=>{if(!settled)finish(new Error(`排除匹配进程提前结束：${code}`));});
+    const worker=new Worker(path.join(__dirname,'watch-exclusions-worker.js'),{workerData:{names,rule}});let settled=false,started=false,executionTimer;
+    const finish=(error,result)=>{if(settled)return;settled=true;clearTimeout(startTimer);clearTimeout(executionTimer);worker.terminate();error?reject(error):resolve(new Set(result));};
+    // Give a cold worker a defined readiness window; the strict regex
+    // computation budget begins only when the worker confirms it is ready.
+    const startTimer=setTimeout(()=>finish(new Error('排除正则匹配进程启动超时；本次未整理该监控目录')),10000);
+    worker.on('message',message=>{
+      if(!started&&message?.ready===true){started=true;clearTimeout(startTimer);executionTimer=setTimeout(()=>finish(new Error('排除正则匹配超时，请简化表达式；本次未整理该监控目录')),timeout);worker.postMessage('start');return;}
+      if(started&&Array.isArray(message)){finish(null,message);return;}
+      finish(new Error('排除正则进程返回未知结果，停止整理'));
+    });
+    worker.once('error',error=>finish(error));worker.once('exit',code=>{if(!settled)finish(new Error(`排除匹配进程提前结束：${code}`));});
   });
 }
 async function preview(folder,value,progress=()=>{}){

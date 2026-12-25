@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useBackend } from './backend.jsx';
+import HistoryModel from '../shared/task-history.js';
 import { OverviewTab } from './components/OverviewTab.jsx';
 import { RulesTab } from './components/RulesTab.jsx';
 import { HistoryTab } from './components/HistoryTab.jsx';
 import { SettingsTab } from './components/SettingsTab.jsx';
 import { DeveloperTab } from './components/DeveloperTab.jsx';
+import {VersionReviewTab} from './components/VersionReviewTab.jsx';
+import {NameReviewTab} from './components/NameReviewTab.jsx';
+import { RecoveryTab } from './components/RecoveryTab.jsx';
 import { RuleEditorDialog } from './components/RuleEditorDialog.jsx';
 import { WatchExclusionsDialog } from './components/WatchExclusionsDialog.jsx';
 import { PreviewDialog } from './components/PreviewDialog.jsx';
@@ -13,13 +17,20 @@ import { DiagnoseDialog } from './components/DiagnoseDialog.jsx';
 import { BatchRenameDialog } from './components/BatchRenameDialog.jsx';
 
 const PAGES = {
-  overview: ['整理工作台', '把整理交给拾年，把时间留给自己。'],
-  rules: ['自动化规则', '为每一类文件，找到归处。'],
+  overview: ['整理工作台', '查看监控、待办和整理状态；从文件或规则开始。'],
+  rules: ['自动化规则', '管理匹配条件、动作、运行顺序及来源范围。'],
   history: ['活动记录', '核实重复、查看失败原因、撤销已完成的整理。'],
+  versions: ['版本整理','区分真正重复与疑似文档不同版本。'],
+  names: ['命名整理', '本地预览、智能命名建议与手动确认。'],
+  recovery: ['恢复中心', '核验事务登记和保留数据，安全定位恢复资料。'],
   settings: ['应用设置', '外观与系统启动偏好。'],
   developer: ['开发者模式', '底层日期策略、后台调度、单文件诊断与运行态信息。'],
 };
 
+function NavIcon({id}) {
+  const shapes={overview:<><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M10 10v11"/></>,rules:<><path d="M5 6h14M5 12h14M5 18h14"/><circle cx="9" cy="6" r="2" fill="var(--ui-surface)"/><circle cx="15" cy="12" r="2" fill="var(--ui-surface)"/><circle cx="10" cy="18" r="2" fill="var(--ui-surface)"/></>,history:<><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></>,versions:<><rect x="7" y="7" width="13" height="13" rx="2"/><path d="M4 16V4h12M10 12h7M10 16h7"/></>,names:<><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h4"/></>,recovery:<><path d="M4 12a8 8 0 1 1 3 6M4 12V5m0 7h7"/></>,settings:<><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2.2 2.2m9.6 9.6L19 19M19 5l-2.2 2.2m-9.6 9.6L5 19"/></>,developer:<><path d="m9 6-6 6 6 6m6-12 6 6-6 6m-2-14-2 16"/></>};
+  return <svg className="nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{shapes[id]}</svg>;
+}
 const EMPTY_STATE = {
   theme: 'system',
   schedule: { mode: 'realtime', minutes: 30, time: '09:00' },
@@ -41,6 +52,7 @@ export function App() {
   const [taskState, setTaskState] = useState(null);
   const [recognition, setRecognition] = useState({ active: null, waiting: 0, stopping: false });
   const [activityDay, setActivityDay] = useState('');
+  const [historyView,setHistoryView]=useState({filter:'all',request:0});
   const [retryPendingBusy, setRetryPendingBusy] = useState(false);
 
   const [editingRule, setEditingRule] = useState(null);
@@ -77,8 +89,8 @@ export function App() {
     const cleaned = items.filter(x => x.missingSource).length;
     const activeItems = items.filter(x => !x.missingSource);
     const failed = activeItems.filter(x => x.error).length;
-    const summary = `处理 ${items.length} 项，成功 ${activeItems.filter(x => (x.target || x.trashed) && !x.error && !x.skipped).length} 项，待重试 ${activeItems.filter(x => x.verificationPending).length} 项，待核实 ${activeItems.filter(x => x.duplicates && x.skipped).length} 项，失败 ${failed} 项`;
-    setMessage(cleaned ? `${summary}（已自动清理 ${cleaned} 项失效记录）` : summary);
+    const summary = `处理 ${items.length} 项，成功 ${activeItems.filter(x => (x.target || x.trashed) && !x.error && !x.skipped).length} 项，待重试 ${activeItems.filter(x => x.verificationPending).length} 项，待核实 ${activeItems.filter(x => x.duplicates && x.skipped).length} 项，待回收 ${activeItems.reduce((n,x)=>n+(x.pendingTrash?1:0)+(x.pendingRecycle?.length||0),0)} 项，失败 ${failed} 项`;
+    setMessage(cleaned ? `${summary}（已关闭 ${cleaned} 项失效待办，历史保留）` : summary);
     const duplicate = activeItems.find(x => x.duplicates?.length && x.skipped);
     if (duplicate) setDuplicateItem(duplicate);
   }, []);
@@ -224,6 +236,7 @@ export function App() {
   };
 
   const [pageTitle, pageDescription] = PAGES[tab] || PAGES.overview;
+  const pendingCount=HistoryModel.pending(state.history).length;
   const taskStatusText = taskState?.busy
     ? `${taskState.active || '准备处理'}${taskState.waiting ? ` · 等待 ${taskState.waiting} 项任务` : ''}`
     : '';
@@ -243,32 +256,37 @@ export function App() {
             <p className="caption">让文件各归其位</p>
           </div>
         </div>
-        <nav>
+        <nav aria-label="主导航">
+          <span className="nav-label">工作区</span>
           {[
-            ['overview', '▦　整理工作台'],
-            ['rules', '☷　自动化规则'],
-            ['history', '◷　活动记录'],
-            ['settings', '⚙　应用设置'],
-            ...(state.developerMode ? [['developer', '⌘　开发者']] : []),
+            ['overview', '整理工作台'],
+            ['rules', '自动化规则'],
+            ['history', '活动记录'],
+            ['names', '命名整理'],
+            ['versions','版本整理'],
+            ['recovery', '恢复中心'],
+            ['settings', '应用设置'],
+            ...(state.developerMode ? [['developer', '开发者']] : []),
           ].map(([id, label]) => (
-            <button key={id} className={`nav${tab === id ? ' active' : ''}`} data-tab={id} onClick={() => setTab(id)}>
-              {label}
+            <button key={id} className={`nav${tab === id ? ' active' : ''}`} data-tab={id} aria-current={tab===id?'page':undefined} aria-label={label} title={label} onClick={() => setTab(id)}>
+              <NavIcon id={id}/><span className="nav-text">{label}</span>{id==='history'&&pendingCount>0&&<span className="nav-count">{pendingCount>99?'99+':pendingCount}</span>}
             </button>
           ))}
         </nav>
         <div className="side-bottom" onClick={handleSideBottomClick} title="连续点击 5 次进入开发者模式">
           <span className="dot"></span> 本地处理 · 隐私优先
-          <p>Node.js + Electron</p>
+          <p>2.0 开发版 · 本机数据</p>
         </div>
       </aside>
 
       <main>
-        <header>
+        <header className="workspace-header">
           <div>
-            <span className="eyebrow">YOUR FILES, IN ORDER</span>
+            <span className="eyebrow">拾年 / 工作区</span>
             <h1 id="title">{pageTitle}</h1>
             <p id="pageDescription">{pageDescription}</p>
           </div>
+          <div className="workspace-status"><span className={`system-chip ${state.paused?'chip-paused':'chip-active'}`}><span className="chip-dot"/>自动化{state.paused?'暂停':'运行'}</span><span className="system-chip">{taskState?.busy?'任务处理中':'任务空闲'}{taskState?.waiting?' · '+taskState.waiting+' 排队':''}</span></div>
         </header>
 
         <OverviewTab
@@ -290,6 +308,12 @@ export function App() {
             if (p) await saveState({ destination: p });
           })}
           onResetDestination={() => act(() => saveState({ destination: '' }))}
+          onOpenRules={()=>setTab('rules')}
+          onOpenHistory={(filter)=>{setActivityDay('');setHistoryView(v=>({filter:typeof filter==='string'?filter:'all',request:v.request+1}));setTab('history');}}
+          onOpenRecovery={()=>setTab('recovery')}
+          onPreview={()=>handlePreview()}
+          previewPending={previewPending}
+          onTogglePause={()=>act(()=>saveState({paused:!state.paused}))}
         />
 
         <RulesTab
@@ -333,6 +357,7 @@ export function App() {
             return saveState({ rules });
           })}
           onDeleteRule={index => act(() => {
+            if (!window.confirm('删除规则「'+state.rules[index].name+'」？已整理的文件和历史不受影响。')) return;
             const rules = state.rules.filter((_, i) => i !== index);
             return saveState({ rules });
           })}
@@ -346,9 +371,7 @@ export function App() {
             if (res) {
               setState(res.state);
               setMessage(
-                res.strippedScripts
-                  ? `已导入 ${res.count} 条规则（出于安全考虑已清除 ${res.strippedScripts} 条外部脚本绑定）`
-                  : `已导入 ${res.count} 条规则`,
+                `已导入 ${res.count} 条规则${res.strippedScripts?`；移除 ${res.strippedScripts} 条外部脚本绑定并停用有关规则`:''}${res.disabledDesktopRules?`；停用 ${res.disabledDesktopRules} 条外部动作规则，核对后再启用`:''}`,
               );
             }
           })}
@@ -358,6 +381,9 @@ export function App() {
             setMessage('运行计划已保存');
           })}
           onTogglePause={() => act(() => saveState({ paused: !state.paused }))}
+          onRuleSyncState={setState}
+          onRuleSyncMessage={setMessage}
+          onPauseWatchRoot={(folder,paused)=>act(async()=>{setState(await backend.pauseWatchRoot(folder,paused));setMessage(paused?'来源已暂停（保留文件）':'来源已恢复，将重新核验');})}
           onPreview={() => handlePreview()}
           onPreviewRule={ruleId => handlePreview(ruleId)}
           onRunNow={() => act(async () => handleResults(await backend.scan(false)))}
@@ -369,6 +395,7 @@ export function App() {
           taskState={taskState}
           recognition={recognition}
           activityDay={activityDay}
+          historyView={historyView}
           onClearActivityDay={() => setActivityDay('')}
           retryPendingBusy={retryPendingBusy}
           onCancelPrefetch={() => act(async () => setRecognition(await backend.cancelPrefetch()))}
@@ -406,13 +433,14 @@ export function App() {
           onBatchRename={task => setBatchRenameTask(task)}
           onRetryVerification={id => act(async () => handleResults(await backend.retryVerification(id)))}
           onDeleteExhaustedRetry={id => {
-            if (!window.confirm('删除这条重试记录和该文件更早的未完成尝试？源文件会保留。')) return;
+            if (!window.confirm('关闭这条待办及同文件更早的重试？历史和源文件均保留。')) return;
             act(async () => {
               await backend.deleteExhaustedRetry(id);
-              setMessage('已删除重试记录');
+              setMessage('已关闭重试待办，历史仍保留');
             });
           }}
           onReview={item => setDuplicateItem(item)}
+          onCancelWorkflowWait={id=>act(async()=>{if(await backend.cancelWorkflowWait(id))setMessage('已取消动作链等待，保留现有文件与恢复证据');})}
           onCancelTask={id => act(async () => {
             setMessage((await backend.cancelTask(id)) ? '已取消排队中的任务' : '任务已经开始，无法取消');
           })}
@@ -458,9 +486,7 @@ export function App() {
               if (res) {
                 setState(res.state);
                 setMessage(
-                  res.strippedScripts
-                    ? `已导入 ${res.count} 条规则（出于安全考虑已清除 ${res.strippedScripts} 条外部脚本绑定）`
-                    : `已导入 ${res.count} 条规则`,
+                  `已导入 ${res.count} 条规则${res.strippedScripts?`；移除 ${res.strippedScripts} 条外部脚本绑定并停用有关规则`:''}${res.disabledDesktopRules?`；停用 ${res.disabledDesktopRules} 条外部动作规则，核对后再启用`:''}`,
                 );
               }
             })}
@@ -468,8 +494,12 @@ export function App() {
           />
         )}
 
-        <footer>
-          ◈ 少一点杂乱，多一点从容。
+        <VersionReviewTab hidden={tab!=='versions'} state={state}/>
+        <NameReviewTab hidden={tab!=='names'} state={state} onSavePreferences={savePreferences} onMessage={setMessage}/>
+        <RecoveryTab hidden={tab !== 'recovery'} />
+
+        <footer className="workspace-footer">
+          <span className="footer-local">● 本地处理</span>
           <span id="message">{message}</span>
           <span id="taskStatus" role="status">{taskStatusText}</span>
         </footer>
@@ -517,7 +547,7 @@ export function App() {
         onClose={() => setPreviewOpen(false)}
       />
 
-      <DiagnoseDialog open={diagnoseOpen} onClose={() => setDiagnoseOpen(false)} />
+      <DiagnoseDialog open={diagnoseOpen} rules={state.rules} onClose={() => setDiagnoseOpen(false)} />
 
       <BatchRenameDialog
         open={Boolean(batchRenameTask)}

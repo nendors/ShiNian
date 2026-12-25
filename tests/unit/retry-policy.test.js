@@ -1,7 +1,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const policy=require('../../src/main/retry-policy');
-test('删除已停止的重试会清理更早的同源待办，避免重新排队', () => {
+test('关闭已停止的重试会保留记录并停止更早同源待办', () => {
   const latest = { id: 'latest', source: 'a', verificationPending: true, retryExhausted: true };
   const older = { id: 'older', source: 'a', verificationPending: true, retryAfter: 1 };
   const other = { id: 'other', source: 'b', verificationPending: true, retryAfter: 1 };
@@ -9,9 +9,10 @@ test('删除已停止的重试会清理更早的同源待办，避免重新排�
   const history = [latest, other, older, resolved];
   assert.throws(() => policy.deleteExhausted(history, 'older'));
   const remaining = policy.deleteExhausted(history, 'latest');
-  assert.deepEqual(remaining, [other, resolved]);
+  assert.deepEqual(remaining.map(i=>i.id), [latest.id,other.id,older.id,resolved.id]);
+  assert.ok(remaining[0].resolvedAt && remaining[2].resolvedAt);
   assert.deepEqual(policy.due(remaining, 2).map(item => item.source), ['b']);
-  assert.deepEqual(policy.deleteExhausted([older, latest], 'latest'), [older]);
+  assert.equal(policy.deleteExhausted([older, latest], 'latest').length,2);
 });
 test('自动重试按退避时间执行、去重、到达上限停止；手动操作重新计数',()=>{
  const history=[],now=100000;let result={source:'a',verificationPending:true,rules:false};policy.schedule(history,[result],false,now);history.unshift(result);
@@ -24,7 +25,7 @@ test('自动重试按退避时间执行、去重、到达上限停止；手动�
 });
 
 const { recordResults } = require('../../src/main/pipeline');
-test('源文件已不存在时自动清理对应的未完成待办记录', async () => {
+test('源文件已不存在时停止待办但保留历史记录', async () => {
   const missingSource = 'C:\\non-existent\\missing-file.txt';
   let saved = false;
   let broadcasted = false;
@@ -47,7 +48,9 @@ test('源文件已不存在时自动清理对应的未完成待办记录', async
   });
   assert.equal(saved, true);
   assert.equal(broadcasted, true);
-  assert.deepEqual(configStore.config.history.map(h => h.id), ['k1']);
+  assert.deepEqual(configStore.config.history.map(h => h.id), ['p1','k1']);
+  assert.ok(configStore.config.history[0].resolvedAt);
+  assert.equal(policy.due(configStore.config.history, Date.now()+60000).length,0);
 });
 
 test('初始化仅排队核验待办而不触发待核实重复，且兼容路径大小写差异', () => {
@@ -65,4 +68,9 @@ test('初始化仅排队核验待办而不触发待核实重复，且兼容路�
     policy.schedule(history, [nextAttempt], true, now + 30000);
     assert.equal(nextAttempt.retryAttempts, 1);
   }
+});
+
+test('a failed later continuation is retained for manual review, never automatically retried',()=>{
+ const retry=require('../../src/main/retry-policy'),item={id:'later',source:'continuation-pending.txt',verificationPending:true,continuationFrom:'first-history'};
+ retry.schedule([], [item],false,Date.now());assert.equal(item.retryExhausted,true);assert.equal(item.retryAfter,null);assert.deepEqual(retry.due([item],Date.now()+60000),[]);
 });

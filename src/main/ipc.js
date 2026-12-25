@@ -3,9 +3,10 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { validateKeywords, diagnose } = require('./organizer');
-const { findRuleSource, validateRuleRegex, migrateSources, watchedFolders } = require('./rule-sources');
+const { findRuleSource, validateRuleRegex, legacyConditionTree, migrateSources, watchedFolders } = require('./rule-sources');
 const { validateSchedule } = require('./automation');
-const { undo } = require('./undo');
+const { undo, persistUndoHistory } = require('./undo');
+const {getWorkflowJournal,listWorkflowRuns}=require('./workflow-journal');
 const { undoTask } = require('./undo-task');
 const { renameHistoryEntries, finalizeRenameRecovery } = require('./rename-history');
 const filesystem = require('./filesystem');
@@ -14,12 +15,18 @@ const taskHistory = require('../shared/task-history');
 const { deleteExhausted } = require('./retry-policy');
 const { pathKey, samePath } = require('../shared/path-key');
 const startup = require('./startup');
+const {normalizeRoots,intersectsProtected}=require('./sync-protection');
+const {NameReview}=require('./name-review');
+const {VersionReview}=require('./version-review');
+const { listRecoveryTransactions, inspectRecoveryTransaction, resolveRecoveryFolder, prepareRecoveryCopy, confirmRecoveryCopy } = require('./recovery-registry');
 
 function registerIpc({
   app,
   configStore,
   fileTasks,
   contentRecognizer,
+  pdfVault,
+  webdavProfiles,
   sourceMonitor,
   archiveMonitor,
   stable,
@@ -28,6 +35,7 @@ function registerIpc({
   archiveCandidates,
   processPaths,
   processPathsNow,
+  workflowServices,
   scanPaths,
   reportProgress,
   broadcast,
@@ -35,7 +43,69 @@ function registerIpc({
   isQuitting,
   runtimeLog,
 }) {
-  let retryPendingTask = null;
+  let retryPendingTask = null,pdfSelection=null;
+  const syncChoices={source:null,target:null};
+  const syncSettings=()=>({...configStore.config,syncProtectedRoots:[...new Set([...(configStore.config.syncProtectedRoots||[]),...require('./cloud-files').syncRoots()])]});
+  const syncDeps={settings:syncSettings,history:()=>configStore.config.history,save:()=>configStore.save(),broadcast,trash:file=>shell.trashItem(file),cloudCheck:require('./cloud-files').findOnlineOnly,progress:reportProgress};
+  const incrementalSync=new(require('./incremental-sync').IncrementalSync)(syncDeps);
+  const autoSyncJobs=new(require('./auto-sync-jobs').AutoSyncJobs)({...syncDeps,file:path.join(app.getPath('userData'),'.shinian-auto-sync.sqlite'),fileTasks,isQuitting,isRecoveryBlocked:()=>configStore.recoveryBlocked,onError:error=>runtimeLog?.write('error','files.auto-sync',error)});
+  autoSyncJobs.start();app.once('will-quit',()=>autoSyncJobs.close());
+  const ruleSyncSession=new(require('./rule-sync').RuleSyncSession)();
+  const nameReview=new NameReview({history:()=>configStore.config.history,recognizer:contentRecognizer,dataDirectory:app.getPath('userData'),settings:()=>configStore.config,saveHistory:()=>configStore.save(),broadcast});
+  const versionReview=new VersionReview({history:()=>configStore.config.history,recognizer:contentRecognizer,settings:()=>configStore.config,nameReview,saveHistory:()=>configStore.save(),broadcast});
+  ipcMain.handle('versionReviewList',(_,options)=>versionReview.list(options));
+  ipcMain.handle('versionReviewCompare',(_,a,b)=>versionReview.compare(String(a),String(b)));
+  ipcMain.handle('versionReviewArchivePrepare',async(_,comparisonId,side)=>{
+    const result=await dialog.showOpenDialog({title:'选择旧版本的本地归档目录（不会自动移动）',properties:['openDirectory']});
+    return result.canceled?null:versionReview.prepareArchive(String(comparisonId),side,result.filePaths[0]);
+  });
+  ipcMain.handle('versionReviewArchiveConfirm',(_,planId)=>{
+    if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改文件或历史记录');
+    return fileTasks.run(()=>versionReview.confirmArchive(String(planId)),'手动版本归档');
+  });
+  ipcMain.handle('nameReviewList',(_,options)=>nameReview.list(options));
+  ipcMain.handle('nameReviewChooseFolder',async(_,recursive)=>{
+    const result=await dialog.showOpenDialog({title:'选择待命名文件夹（仅查看元数据）',properties:['openDirectory']});
+    return result.canceled?null:nameReview.scan(result.filePaths[0],recursive===true);
+  });
+  ipcMain.handle('nameReviewRescan',()=>nameReview.rescan());
+  ipcMain.handle('nameReviewPrepare',(_,id)=>nameReview.prepare(String(id)));
+  ipcMain.handle('nameReviewConfirm',(_,token,name,learn)=>{
+    if(isQuitting()||configStore.recoveryBlocked)throw new Error('当前禁止修改文件或历史记录');
+    return fileTasks.run(()=>nameReview.confirm(String(token),name,learn===true),'确认内容命名');
+  });
+  ipcMain.handle('nameLearningStatus',()=>nameReview.learner.status());
+  ipcMain.handle('nameLearningReset',()=>fileTasks.run(()=>nameReview.learner.reset(),'清空本地命名学习'));
+
+  ipcMain.handle('webdavProfiles',()=>webdavProfiles.list());
+  ipcMain.handle('webdavProfileAdd',(_,data)=>{if(isQuitting())throw Error('应用正在退出');return webdavProfiles.add(data);});
+  ipcMain.handle('webdavProfileDelete',(_,id)=>{if(isQuitting()||fileTasks.status().busy)throw Error('等待当前文件任务完成后再删除服务器授权');return webdavProfiles.delete(String(id));});
+  ipcMain.handle('pdfPasswordStatus',()=>pdfVault.status());
+  ipcMain.handle('pdfPasswordClearAll',()=>{if(isQuitting())throw Error('应用正在退出');pdfVault.clearAll();return pdfVault.status();});
+  ipcMain.handle('pdfPasswordPick',async()=>{
+    const pick=await dialog.showOpenDialog({title:'选择本地加密PDF',properties:['openFile'],filters:[{name:'PDF',extensions:['pdf']}]});
+    if(pick.canceled||!pick.filePaths[0])return null;
+    const file=pick.filePaths[0],roots=configStore.config.syncProtectedRoots||[];
+    if(intersectsProtected(file,roots)||(await require('./cloud-files').findOnlineOnly([file],{strictRoots:roots})).has(file))throw Error('同步保护或仅在线PDF不读取；请使用已下载的本地文件');
+    const revision=await require('./pdf-passwords').currentRevision(file);
+    pdfSelection={token:randomUUID(),file,revision,expires:Date.now()+300000};
+    return {token:pdfSelection.token,file,rememberAvailable:await pdfVault.available()};
+  });
+  ipcMain.handle('pdfPasswordAuthorize',async(_,token,password,remember)=>{
+    if(isQuitting()||!pdfSelection||pdfSelection.token!==token||Date.now()>pdfSelection.expires)throw Error('PDF选择已失效，请重新选择文件');
+    const selected=pdfSelection;pdfSelection=null;if(!require('./pdf-passwords').validPassword(password))throw Error('请输入有效PDF密码');
+    if(remember===true&&!await pdfVault.available())throw Error('当前系统没有可靠密码存储，可选择仅本次应用会话使用');
+    const roots=configStore.config.syncProtectedRoots||[];
+    if(intersectsProtected(selected.file,roots)||(await require('./cloud-files').findOnlineOnly([selected.file],{strictRoots:roots})).has(selected.file))throw Error('文件状态已变，不读取同步保护或仅在线PDF');
+    if(selected.revision!==await require('./pdf-passwords').currentRevision(selected.file))throw Error('PDF版本已变化，请重新选择');
+    await contentRecognizer.text(selected.file,{password,expectedRevision:selected.revision});
+    await pdfVault.set(selected.file,password,{remember:remember===true,revision:selected.revision});return pdfVault.status();
+  });
+  ipcMain.handle('pdfPasswordForget',(_,token)=>{
+    if(!pdfSelection||pdfSelection.token!==token||Date.now()>pdfSelection.expires)throw Error('PDF选择已失效，请重新选择文件');
+    const file=pdfSelection.file;pdfSelection=null;pdfVault.forget(file);return pdfVault.status();
+  });
+
   ipcMain.handle('state', () => configStore.config);
   ipcMain.handle('tasks', () => fileTasks.status());
   ipcMain.handle('recognition', () => contentRecognizer.status());
@@ -44,14 +114,50 @@ function registerIpc({
     return contentRecognizer.status();
   });
 
-  ipcMain.handle('scriptPick', async () => {
+  ipcMain.handle('mediaLibraryDirectory',(_,kind)=>{
+    const names={music:'music',photo:'pictures',video:'videos'},name=names[kind];if(!name)throw Error('媒体库类型无效');
+    return app.getPath(name);
+  });
+  ipcMain.handle('applicationPick',async()=>{
+    const result=await dialog.showOpenDialog({properties:process.platform==='darwin'?['openFile','openDirectory']:['openFile'],...(process.platform==='win32'?{filters:[{name:'本机应用',extensions:['exe']}]}:{})});
+    if(result.canceled)return null;
+    const file=await require('node:fs/promises').realpath(result.filePaths[0]),proof=await require('./open-application').snapshotApplication(file);
+    return proof.application;
+  });
+  ipcMain.handle('automatorPick',async()=>{
+    if(process.platform!=='darwin')throw Error('本机不支持原生Automator');
+    const result=await dialog.showOpenDialog({properties:['openFile','openDirectory'],filters:[{name:'Automator工作流',extensions:['workflow']}]});
+    if(result.canceled)return null;
+    const file=await require('node:fs/promises').realpath(result.filePaths[0]),snap=await require('./automator-action').snapshotWorkflow(file);
+    return {path:file,sha256:snap.proof.sha256};
+  });
+  ipcMain.handle('macShortcutList',()=>require('./mac-shortcuts-action').listShortcuts());
+  ipcMain.handle('appleScriptPick',async()=>{
+    if(process.platform!=='darwin')throw Error('本机不支持原生AppleScript');
+    const result=await dialog.showOpenDialog({properties:['openFile'],filters:[{name:'AppleScript UTF-8文本',extensions:['applescript']}]});
+    if(result.canceled)return null;
+    const file=await require('node:fs/promises').realpath(result.filePaths[0]),snap=await require('./apple-script-action').snapshotScript(file);
+    return {path:file,sha256:snap.proof.sha256};
+  });
+  ipcMain.handle('scriptPick', async (_,mode) => {
     const result = await dialog.showOpenDialog({
       properties: ['openFile'],
-      filters: [{ name: '归档后脚本', extensions: process.platform === 'win32' ? ['js', 'cjs', 'ps1'] : ['js', 'cjs', 'sh'] }],
+      filters: [{ name: '归档后脚本', extensions: mode==='javascript'?['js','cjs','mjs']:process.platform === 'win32' ? ['js', 'cjs', 'ps1'] : ['js', 'cjs', 'sh'] }],
     });
     return result.canceled ? null : result.filePaths[0];
   });
 
+  ipcMain.handle('pauseWatchRoot',(_,folder,paused)=>{
+    if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改来源配置');
+    if(typeof folder!=='string'||typeof paused!=='boolean')throw Error('来源暂停参数无效');
+    return fileTasks.run(async()=>{
+      const config=configStore.config,previous=config.pausedWatchRoots||[];
+      config.pausedWatchRoots=require('./watch-pause').setPausedRoot(previous,folder,paused,(config.rules||[]).flatMap(rule=>rule.sources||[]));
+      try{await configStore.save();}catch(error){config.pausedWatchRoots=previous;throw error;}
+      stable.clear();stableCandidates.clear();archiveStable?.clear();archiveCandidates?.clear();
+      sourceMonitor.invalidate();archiveMonitor?.invalidate();contentRecognizer.cancelPrefetch();broadcast();return config;
+    },paused?'暂停来源目录':'恢复来源目录');
+  });
   ipcMain.handle('schedule', async (_, value) => {
     const config = configStore.config;
     config.schedule = validateSchedule(value);
@@ -64,14 +170,18 @@ function registerIpc({
 
   ipcMain.handle('preferences', async (_, data) => {
     const config = configStore.config;
+    if (configStore.recoveryBlocked) throw new Error('历史配置等待恢复，已暂停写入');
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('无效的应用设置');
     if (Object.hasOwn(data, 'theme') && !['system', 'light', 'dark'].includes(data.theme)) throw new Error('无效的外观设置');
     const numericFields = {
       stableSeconds: [1, 300, '文件稳定等待需为 1–300 秒'],
       watchPollSeconds: [1, 60, '监控轮询间隔需为 1–60 秒'],
       retryMaxAttempts: [1, 20, '自动重试上限需为 1–20 次'],
-      historyLimit: [50, 2000, '历史保留上限需为 50–2000 条'],
+      historyLimit: [50, 2000, '历史每页展示上限需为 50–2000 条'],
+      nameLearningThreshold: [20, 80, '相似度阈值需为20–80%'],
+      nameLearningMinExamples: [3, 10, '最少需为3–10个确认样本'],
     };
+    const syncRoots=Object.hasOwn(data,'syncProtectedRoots')?normalizeRoots(data.syncProtectedRoots):null;
     const numeric = {};
     for (const [key, [min, max, message]] of Object.entries(numericFields)) {
       if (!Object.hasOwn(data, key)) continue;
@@ -81,11 +191,12 @@ function registerIpc({
     }
     // Validate everything before modifying state or invoking OS startup changes.
     if (typeof data.startup === 'boolean' && data.startup !== config.startup) {
-      if (!config.startupAvailable) throw new Error('请在 Windows 打包版中设置开机启动');
+      if (!config.startupAvailable) throw new Error('请在受支持的打包版中设置登录启动');
       try {
         config.startup = startup.set(app, !!data.startup);
+        config.startupStatus=startup.read(app).status||null;
       } catch (error) {
-        config.startup = startup.read(app).enabled;
+        const state=startup.read(app);config.startup=state.enabled;config.startupStatus=state.status||null;
         broadcast();
         throw error;
       }
@@ -105,10 +216,11 @@ function registerIpc({
       if (!data.prefetchContent) contentRecognizer.cancelPrefetch();
     }
     if (typeof data.developerMode === 'boolean') config.developerMode = data.developerMode;
+    if (typeof data.nameReviewEnabled==='boolean') config.nameReviewEnabled=data.nameReviewEnabled;
+    if (typeof data.nameLearning==='boolean') config.nameLearning=data.nameLearning;
+    if (typeof data.versionReviewEnabled==='boolean') config.versionReviewEnabled=data.versionReviewEnabled;
     Object.assign(config, numeric);
-    if (numeric.historyLimit !== undefined && config.history.length > numeric.historyLimit) {
-      config.history = config.history.slice(0, numeric.historyLimit);
-    }
+    if(syncRoots)config.syncProtectedRoots=syncRoots;
     if (Object.hasOwn(data, 'theme')) {
       config.theme = data.theme;
       nativeTheme.themeSource = data.theme;
@@ -173,13 +285,15 @@ function registerIpc({
 
   ipcMain.handle('undoTask', (_, taskId) => {
     if (isQuitting()) throw new Error('应用正在退出，未接收新任务');
+    if (configStore.recoveryBlocked) throw new Error('历史配置等待恢复，禁止修改文件或记录');
     return fileTasks.run(async () => {
       const config = configStore.config;
       reportProgress('正在逐项核验并撤销整个任务…', { phase: 'undo', source: '', processed: null, total: null });
-      const result = await undoTask(config.history, String(taskId), item => undo(item));
+      const newlyUndone=[];
+      const result = await undoTask(config.history, String(taskId), async item => {if(intersectsProtected(item.target,config.syncProtectedRoots||[])||intersectsProtected(item.source,config.syncProtectedRoots||[]))throw Error('同步保护目录禁止自动撤销，避免传播删除');const done=await undo(item);newlyUndone.push(done);return done;});
       if (result.undone) {
         config.paused = true;
-        await configStore.save();
+        await persistUndoHistory(configStore,newlyUndone);
         broadcast();
       }
       return result;
@@ -188,18 +302,110 @@ function registerIpc({
 
   ipcMain.handle('undo', (_, id) => {
     if (isQuitting()) throw new Error('应用正在退出，未接收新任务');
+    if (configStore.recoveryBlocked) throw new Error('历史配置等待恢复，禁止修改文件或记录');
     return fileTasks.run(async () => {
       const config = configStore.config;
       const index = config.history.findIndex(h => h.id === id);
       if (index < 0) throw new Error('记录已失效');
+      if(intersectsProtected(config.history[index].target,config.syncProtectedRoots||[])||intersectsProtected(config.history[index].source,config.syncProtectedRoots||[]))throw Error('同步保护目录禁止自动撤销，避免传播删除');
       reportProgress('正在核验并撤销整理…', { phase: 'undo', source: config.history[index].target, processed: null, total: null });
       config.history[index] = await undo(config.history[index]);
       config.paused = true;
-      await configStore.save();
+      await persistUndoHistory(configStore,[config.history[index]]);
       broadcast();
       return config.history[index];
     }, '撤销整理');
   });
+
+  ipcMain.handle('copyAttempts',(_,options={})=>require('./rule-state').listCopyAttempts(options));
+  ipcMain.handle('abandonCopyAttempt',(_,id)=>{
+    if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改历史记录');
+    return fileTasks.run(async()=>{
+      require('./rule-state').abandonCopy(String(id));
+      configStore.config.paused=true;await configStore.save();broadcast();return true;
+    },'人工确认复制登记');
+  });
+  const appSweep=new(require('./app-sweep-review').AppSweepReview)(path.join(app.getPath('userData'),'.shinian-app-sweep.sqlite'));
+  ipcMain.handle('appSweepCapture',()=>appSweep.capture());
+  ipcMain.handle('appSweepReview',()=>appSweep.review());
+  ipcMain.handle('appSweepLocate',async(_,token)=>{const file=await appSweep.locate(token);shell.showItemInFolder(file);return true;});
+  ipcMain.handle('reviewRecycle',(_,options)=>require('./recycle-review').reviewRecycle(options));
+  ipcMain.handle('openRecycle',()=>require('./recycle-review').openRecycle());
+  ipcMain.handle('undoHiddenExtension',(_,id,index)=>{
+    if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改历史记录');
+    return fileTasks.run(async()=>{
+      const h=configStore.config.history.find(h=>h.id===String(id)),row=h?.workflowSteps?.find(s=>s.index===Number(index)&&s.status==='completed'&&s.type==='hiddenExtension');
+      if(!h||!row?.hiddenEvidence?.postProof||!row.hiddenIntent||!row.output||row.hiddenUndoAt||h.replacedAt||h.undoneAt||row.hiddenEvidence.before===row.hiddenEvidence.after)throw Error('Finder属性历史不存在、已恢复或不再有效');
+      const roots=[...new Set([...(configStore.config.syncProtectedRoots||[]),...require('./cloud-files').syncRoots()])];
+      if(intersectsProtected(row.output,roots)||require('./temporary-files').hasRecoveryPath(row.output))throw Error('同步保护或恢复目录禁止修改');
+      row.hiddenUndoPending=new Date().toISOString();await configStore.save();
+      const {postProof,before,beforePresent,preFingerprint}=row.hiddenEvidence,result=await require('./native-hidden-extension').applyHiddenExtension(row.output,{...postProof,desired:before},{restoreAbsent:!beforePresent,requireExactRevision:true,expectedFingerprint:preFingerprint});
+      row.hiddenUndoAt=new Date().toISOString();delete row.hiddenUndoPending;row.hiddenUndoEvidence=result;await configStore.save();broadcast();return result;
+    },'恢复Finder扩展名显示属性');
+  });
+  ipcMain.handle('undoNativeReadonly',(_,id,index)=>{
+    if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改历史记录');
+    return fileTasks.run(async()=>{
+      const h=configStore.config.history.find(h=>h.id===String(id)),row=h?.workflowSteps?.find(s=>s.index===Number(index)&&s.status==='completed'&&s.type==='nativeReadonly');
+      if(!h||!row?.nativeEvidence?.postProof||!row.nativeIntent||!row.output||row.nativeUndoAt||h.replacedAt||h.undoneAt||row.nativeEvidence.before===row.nativeEvidence.after)throw Error('系统属性历史不存在、已恢复或不再有效');
+      const roots=[...new Set([...(configStore.config.syncProtectedRoots||[]),...require('./cloud-files').syncRoots()])];
+      if(intersectsProtected(row.output,roots)||require('./temporary-files').hasRecoveryPath(row.output))throw Error('同步保护或恢复目录禁止修改');
+      // Durable user-initiated intent precedes the write. A crash leaves the
+      // original post-proof and pending record; no automatic repeat.
+      row.nativeUndoPending=new Date().toISOString();await configStore.save();
+      const {postProof,before}=row.nativeEvidence,result=await require('./native-readonly').applyNativeReadonly(row.output,{...postProof,desired:before},{restoreMode:row.nativeIntent.mode&0o777,requireExactRevision:true});
+      row.nativeUndoAt=new Date().toISOString();delete row.nativeUndoPending;row.nativeUndoEvidence=result;await configStore.save();broadcast();return result;
+    },'恢复系统只读属性');
+  });
+  ipcMain.handle('undoLocalMetadata',(_,id,eventId)=>{
+    if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改历史记录');
+    return fileTasks.run(async()=>{
+      const h=configStore.config.history.find(h=>h.id===String(id)),row=h?.workflowSteps?.find(s=>s.status==='completed'&&s.localMetadata?.eventId===String(eventId));
+      if(!h||!row||!row.output||h.replacedAt||h.undoneAt)throw Error('本机元数据历史记录不存在或不再有效');
+      const roots=[...new Set([...(configStore.config.syncProtectedRoots||[]),...require('./cloud-files').syncRoots()])];
+      if(intersectsProtected(row.output,roots)||require('./temporary-files').hasRecoveryPath(row.output))throw Error('同步保护或恢复目录禁止修改');
+      const result=await require('./local-metadata').revertLocalMetadata(row.output,String(eventId));
+      row.metadataUndoAt=result.revertedAt;await configStore.save();broadcast();return result;
+    },'恢复本机元数据');
+  });
+  ipcMain.handle('resumeWorkflowWait',(_,id,confirmed)=>{
+    if(confirmed!==true||isQuitting()||configStore.recoveryBlocked)throw Error('须人工确认并处于可修改状态');
+    return fileTasks.run(async()=>{
+      const config=configStore.config,index=config.history.findIndex(h=>h.id===String(id)),h=config.history[index],hash=require('./workflow-schema').ruleHash;
+      const rule=config.rules.find(r=>r.id===h?.ruleId);
+      if(!h||!rule?.enabled||hash(rule)!==h.workflowPlan?.ruleVersion)throw Error('原规则已修改或禁用，禁止继续旧动作链');
+      const roots=syncSettings().syncProtectedRoots,watchRoots=config.watches||[],runner=require('./workflow-runner');
+      if((await require('./cloud-files').findOnlineOnly([h.target])).has(h.target))throw Error('仅在线文件禁止继续');
+      const result=await runner.runWorkflow(h,{...workflowServices(),protectedRoots:roots,watchRoots,resume:true});
+      config.history[index]=result;await configStore.save();
+      if(result.workflowStatus==='steps-completed'){await runner.finalizeWorkflow(result,file=>shell.trashItem(file),roots);await configStore.save();}
+      if(result.workflowStatus==='completed'){
+        try{if(result.counterEvidence)require('./sequence-counter').markCounterCompleted(result.counterEvidence);const state=require('./rule-state');state.recordSuccess([result]);state.recordCopyHistory([result]);}catch(error){config.ruleStateWarning='恢复后成功历史已保存，但状态登记异常：'+error.message;}
+      }
+      broadcast();return result;
+    },'人工继续已取消的动作链等待');
+  });
+  ipcMain.handle('cancelWorkflowWait',(_,id)=>require('./workflow-wait').cancelWait(String(id)));
+  ipcMain.handle('workflowRuns',(_,options={})=>listWorkflowRuns(options));
+  function acknowledgeRun(runId,entryId=null){
+    if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改历史记录');
+    return fileTasks.run(async()=>{
+      const config=configStore.config;
+      if(entryId&&!config.history.some(h=>h.id===entryId&&h.workflowRunId===runId&&['partial','blocked','history-pending','steps-completed'].includes(h.workflowStatus)))throw Error('该动作链不处于可人工确认的状态');
+      const journal=getWorkflowJournal(),current=journal.get(runId);
+      if(!current)throw Error('动作链登记不存在');
+      if(current.phase!=='abandoned')journal.abandon(runId);
+      for(const entry of config.history.filter(h=>h.workflowRunId===runId)){
+        entry.workflowStatus='abandoned';entry.resolvedAt=new Date().toISOString();entry.resolution='已人工终止后续动作并保留恢复证据，不会重放相同修订';
+      }
+      config.paused=true;await configStore.save();broadcast();return true;
+    },'人工确认动作链');
+  }
+  ipcMain.handle('acknowledgeWorkflow',(_,id)=>{
+    const entry=configStore.config.history.find(h=>h.id===id);
+    if(!entry?.workflowRunId)throw Error('动作链记录不存在');return acknowledgeRun(entry.workflowRunId,id);
+  });
+  ipcMain.handle('acknowledgeWorkflowRun',(_,id)=>acknowledgeRun(String(id)));
 
   ipcMain.handle('keepDuplicate', (_, id) => {
     const item = configStore.config.history.find(h => h.id === id && h.duplicates?.length && !h.resolvedAt);
@@ -215,6 +421,7 @@ function registerIpc({
 
   ipcMain.handle('deleteExhaustedRetry', (_, id) => {
     if (isQuitting()) throw new Error('应用正在退出，未接收新任务');
+    if (configStore.recoveryBlocked) throw new Error('历史配置等待恢复，禁止修改文件或记录');
     return fileTasks.run(async () => {
       const config = configStore.config;
       const previous = config.history;
@@ -226,11 +433,12 @@ function registerIpc({
         throw error;
       }
       broadcast();
-    }, '删除重试记录');
+    }, '关闭重试待办');
   });
 
   ipcMain.handle('retryPending', () => {
     if (isQuitting()) throw new Error('应用正在退出，未接收新任务');
+    if (configStore.recoveryBlocked) throw new Error('历史配置等待恢复，禁止修改文件或记录');
     if (retryPendingTask) return retryPendingTask;
     retryPendingTask = fileTasks.run(async () => {
       // Re-read on execution: tasks ahead of this one may already resolve entries.
@@ -248,8 +456,9 @@ function registerIpc({
   });
 
   ipcMain.handle('scan', (_, preview, ruleId = null) => scanPaths(preview, ruleId));
-  ipcMain.handle('pickFile', async () => {
-    const result = await dialog.showOpenDialog({ properties: ['openFile'] });
+  ipcMain.handle('pickFile', async (_, kind = 'file') => {
+    if (!['file', 'directory'].includes(kind)) throw new Error('无效的诊断对象类型');
+    const result = await dialog.showOpenDialog({ properties: [kind === 'directory' ? 'openDirectory' : 'openFile'] });
     return result.canceled ? null : result.filePaths[0];
   });
   ipcMain.handle('diagnose', (_, filePath, ruleId = null) => diagnose(
@@ -258,6 +467,86 @@ function registerIpc({
     file => contentRecognizer.text(file),
     ruleId,
   ));
+  ipcMain.handle('conditionDraft', (_, rule) => legacyConditionTree(rule));
+  ipcMain.handle('recoveryPrepare', async (_, id, candidateKey) => {
+    const result = await dialog.showOpenDialog({ title: '选择新副本保存位置', properties: ['openDirectory'] });
+    if (result.canceled || !result.filePaths[0]) return null;
+    return prepareRecoveryCopy(String(id), candidateKey, result.filePaths[0]);
+  });
+  ipcMain.handle('recoveryConfirm', (_, token) => confirmRecoveryCopy(String(token)));
+  // Independent history access is read-only even when the live config is
+  // blocked. Export is a new user-selected file and never replaces history.
+  ipcMain.handle('historyArchiveStatus',()=>configStore.historyArchiveCall('status'));
+  ipcMain.handle('historyArchivePage',(_,id,offset=0)=>configStore.historyArchiveCall('page',[Number(id),offset]));
+  ipcMain.handle('historyArchiveExport',async(_,id)=>{
+    if(isQuitting())throw Error('应用正在退出');
+    const generation=Number(id);if(!Number.isSafeInteger(generation)||generation<1)throw Error('历史备份批次无效');
+    const selected=await dialog.showSaveDialog({title:'导出独立历史备份（不覆盖现有文件）',defaultPath:'拾年历史备份-'+generation+'.json',filters:[{name:'完整历史备份',extensions:['json']}]});
+    if(selected.canceled||!selected.filePath)return null;
+    return fileTasks.run(async()=>{
+      const snapshot=await configStore.historyArchiveCall('exportData',[generation]),data=Buffer.from(snapshot.text);
+      const safety=require('./verified-copy'),exact=require('./exact-stat'),identity=require('./safe-install'),root=await safety.checkedParent(selected.filePath),handle=await fs.open(selected.filePath,'wx+',0o600);
+      try{const created=await exact.handleStatExact(handle);await safety.recheck(root);if(!created.isFile()||!identity.sameIdentity(created,await exact.lstatExact(selected.filePath)))throw Error('导出目标身份变化，未写入');await handle.writeFile(data);await handle.sync();const written=await exact.handleStatExact(handle),actual=Buffer.alloc(data.length);let got=0;while(got<actual.length){const {bytesRead}=await handle.read(actual,got,actual.length-got,got);if(!bytesRead)break;got+=bytesRead;}await safety.recheck(root);if(got!==data.length||!actual.equals(data)||!identity.sameRevision(written,await exact.handleStatExact(handle))||!identity.sameRevision(written,await exact.lstatExact(selected.filePath)))throw Error('导出字节或路径核验失败，请保留原备份');}finally{await handle.close();}
+      return {file:selected.filePath,count:snapshot.count,generation:snapshot.generation,digest:snapshot.digest};
+    },'导出已确认的独立历史备份');
+  });
+  ipcMain.handle('recoveryList', (_, options = {}) => listRecoveryTransactions(options));
+  ipcMain.handle('recoveryInspect', (_, id, options) => inspectRecoveryTransaction(String(id), options));
+  ipcMain.handle('recoveryOpen', async (_, id) => {
+    // Renderer sends only the registered UUID; never accepts an arbitrary folder.
+    const folder = await resolveRecoveryFolder(String(id));
+    const error = await shell.openPath(folder);
+    if (error) throw new Error(error);
+    return true;
+  });
+  ipcMain.handle('autoSyncList',()=>autoSyncJobs.list());
+  ipcMain.handle('autoSyncAdd',(_,interval,confirmed,includeEmptyFolders=false)=>{
+    if(isQuitting()||configStore.recoveryBlocked||!syncChoices.source||!syncChoices.target)throw Error('当前不可授权自动同步，请明确选择来源与目标');
+    const {source,target}=syncChoices;return fileTasks.run(()=>autoSyncJobs.add(source,target,interval,confirmed,includeEmptyFolders),'授权仅新增自动同步');
+  });
+  ipcMain.handle('autoSyncToggle',(_,id,enabled)=>{if(isQuitting()||configStore.recoveryBlocked)throw Error('当前不可修改自动同步');return autoSyncJobs.toggle(String(id),enabled);});
+  ipcMain.handle('autoSyncRemove',(_,id)=>{if(isQuitting()||configStore.recoveryBlocked)throw Error('当前不可修改自动同步');return autoSyncJobs.remove(String(id));});
+  ipcMain.handle('autoSyncRunSoon',(_,id)=>{if(isQuitting()||configStore.recoveryBlocked)throw Error('当前不可修改自动同步');const jobs=autoSyncJobs.runSoon(String(id));autoSyncJobs.tick().catch(error=>runtimeLog?.write('error','files.auto-sync',error));return jobs;});
+  ipcMain.handle('incrementalSyncChoose',async(_,kind)=>{
+    if(!['source','target'].includes(kind))throw Error('无效的增量同步目录类型');
+    const pick=await dialog.showOpenDialog({title:kind==='source'?'选择增量同步来源（保留全部源件）':'选择增量同步目标',properties:['openDirectory']});
+    if(pick.canceled||!pick.filePaths[0])return null;
+    syncChoices[kind]=pick.filePaths[0];incrementalSync.plan=null;return syncChoices[kind];
+  });
+  ipcMain.handle('incrementalSyncPreview',(_,overwriteManaged,includeEmptyFolders=false)=>{
+    if(!syncChoices.source||!syncChoices.target)throw Error('请先选择来源和目标目录');
+    return fileTasks.run(()=>incrementalSync.preview(syncChoices.source,syncChoices.target,overwriteManaged===true,includeEmptyFolders===true),'增量同步预览');
+  });
+  ipcMain.handle('incrementalSyncPage',(_,token,offset)=>incrementalSync.page(String(token),offset));
+  ipcMain.handle('incrementalSyncConfirm',(_,token)=>{
+    if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止执行文件整理');
+    return fileTasks.run(()=>incrementalSync.confirm(String(token),fileTasks.current),'确认本地增量同步');
+  });
+  ipcMain.handle('ruleSyncExport',async()=>{
+    if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改规则状态');
+    const result=await dialog.showSaveDialog({title:'保存新的规则同步快照（不覆盖旧文件）',defaultPath:'shinian-rules-sync-'+Date.now()+'.json',filters:[{name:'规则同步快照',extensions:['json']}]});
+    if(result.canceled||!result.filePath)return null;
+    return fileTasks.run(async()=>{
+      const cfg=configStore.config,previous=cfg.ruleSync,hash=require('./workflow-schema').ruleHash,original=hash(cfg.rules),originalSync=hash(previous||{}),output=await require('./rule-sync').exportSnapshot(result.filePath,cfg.rules,previous);
+      if(configStore.config!==cfg||hash(cfg.rules)!==original||hash(cfg.ruleSync||{})!==originalSync)throw Error('快照已保存，但本机规则在导出期间变化；请重新导出以更新同步状态');
+      cfg.ruleSync=output.sync;try{await configStore.save();}catch(error){cfg.ruleSync=previous;throw Error('快照已保存，规则同步状态保存失败：'+error.message);}broadcast();return {file:result.filePath,state:cfg};
+    },'导出规则同步快照');
+  });
+  ipcMain.handle('ruleSyncPreview',async()=>{
+    const pick=await dialog.showOpenDialog({title:'选择规则同步快照（只读预览）',properties:['openFile'],filters:[{name:'规则同步快照',extensions:['json']}]});
+    if(pick.canceled||!pick.filePaths[0])return null;
+    return ruleSyncSession.preview(pick.filePaths[0],configStore.config.rules,configStore.config.ruleSync);
+  });
+  ipcMain.handle('ruleSyncConfirm',(_,token,choices)=>{
+    if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改规则状态');
+    return fileTasks.run(async()=>{
+      const previous=configStore.config,hash=require('./workflow-schema').ruleHash,original=hash(previous.rules),originalSync=hash(previous.ruleSync||{}),merged=await ruleSyncSession.confirm(String(token),choices||{},previous.rules,previous.ruleSync);
+      if(configStore.config!==previous||hash(previous.rules)!==original||hash(previous.ruleSync||{})!==originalSync)throw Error('确认期间本机规则变化，请重新预览');
+      const next=configStore.applyRuleUpdate({rules:merged.rules});next.ruleSync=merged.sync;
+      try{await configStore.save();}catch(error){configStore.config=previous;configStore.rebuildOutputExclusions();throw error;}
+      stable.clear();stableCandidates.clear();sourceMonitor.invalidate();archiveStable?.clear();archiveCandidates?.clear();archiveMonitor?.invalidate();contentRecognizer.cancelPrefetch();broadcast();return next;
+    },'确认规则同步');
+  });
   ipcMain.handle('exportRules', async () => {
     const result = await dialog.showSaveDialog({
       defaultPath: 'shinian-rules.json',
@@ -276,14 +565,21 @@ function registerIpc({
     const raw = JSON.parse(await fs.readFile(result.filePaths[0], 'utf8'));
     const list = Array.isArray(raw) ? raw : raw?.rules;
     if (!Array.isArray(list)) throw new Error('无效的规则文件格式');
-    let strippedScripts = 0;
+    let strippedScripts = 0, disabledDesktopRules=0;
     const imported = migrateSources(list, []).map(rule => {
+      const scriptSteps=Array.isArray(rule.workflow)?rule.workflow.filter(step=>['script','javascript','appleScript','macShortcut','automator','openWith'].includes(step?.type)).length:0;
       if (rule.script) strippedScripts++;
+      strippedScripts+=scriptSteps;
+      const desktopSteps=Array.isArray(rule.workflow)&&rule.workflow.some(step=>['openDefault','reveal','webdav','sftp','ftps','nativeReadonly','hiddenExtension','mediaLibrary'].includes(step?.type));
+      if(desktopSteps)disabledDesktopRules++;
+      const workflow=scriptSteps?rule.workflow.filter(step=>!['script','javascript','appleScript','macShortcut','automator','openWith'].includes(step?.type)):rule.workflow;
       return validateRuleRegex({
         ...rule,
         id: randomUUID(),
         name: String(rule.name || '导入规则').slice(0, 80),
         script: '',
+        ...(scriptSteps?{enabled:false,workflowVersion:workflow.length?1:null,workflow:workflow.length?workflow:null}:{}),
+        ...(desktopSteps?{enabled:false}:{}),
         keywords: validateKeywords(rule.keywords ?? []),
       });
     });
@@ -298,7 +594,7 @@ function registerIpc({
     archiveMonitor?.invalidate();
     await configStore.save();
     broadcast();
-    return { count: imported.length, strippedScripts, state: config };
+    return { count: imported.length, strippedScripts,disabledDesktopRules, state: config };
   });
   ipcMain.handle('show', showMain);
   ipcMain.handle('openUserData', () => shell.openPath(app.getPath('userData')));
@@ -306,7 +602,10 @@ function registerIpc({
   ipcMain.handle('open', (_, p) => shell.showItemInFolder(p));
   ipcMain.handle('renameHistoryTarget', (_, id, newName) => {
     if (isQuitting()) throw new Error('应用正在退出，未接收新任务');
+    if (configStore.recoveryBlocked) throw new Error('历史配置等待恢复，禁止修改文件或记录');
     return fileTasks.run(async () => {
+      const record=configStore.config.history.find(h=>h.id===id);
+      if(record?.target&&intersectsProtected(record.target,configStore.config.syncProtectedRoots||[]))throw Error('同步保护目录禁止自动重命名，先核对同步状态');
       const updated = await renameHistoryEntries(
         configStore.config.history,
         [{ id, newName }],
@@ -324,8 +623,10 @@ function registerIpc({
   });
   ipcMain.handle('renameBatch', (_, entries) => {
     if (isQuitting()) throw new Error('应用正在退出，未接收新任务');
+    if (configStore.recoveryBlocked) throw new Error('历史配置等待恢复，禁止修改文件或记录');
     if (!Array.isArray(entries)) throw new Error('无效的重命名列表');
     return fileTasks.run(async () => {
+      if(entries.some(e=>{const h=configStore.config.history.find(r=>r.id===e.id);return h?.target&&intersectsProtected(h.target,configStore.config.syncProtectedRoots||[])}))throw Error('同步保护目录禁止批量重命名，先核对同步状态');
       const updated = await renameHistoryEntries(
         configStore.config.history,
         entries,

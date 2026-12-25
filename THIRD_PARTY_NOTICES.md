@@ -22,8 +22,13 @@
 | `@tesseract.js-data/chi_sim` | 1.0.0 | MIT |
 | `@tesseract.js-data/eng` | 1.0.0 | MIT |
 | `anynum` | 1.0.1 | MIT |
+| `asn1` | 0.2.6 | MIT |
+| `basic-ftp` | 6.2.8 | MIT |
+| `bcrypt-pbkdf` | 1.0.2 | BSD-3-Clause |
 | `bmp-js` | 0.1.0 | MIT |
+| `buildcheck` | 0.0.7 | MIT（上游 LICENSE 文本）；平台可选 |
 | `core-util-is` | 1.0.3 | MIT |
+| `cpu-features` | 0.0.10 | MIT（上游 LICENSE 文本）；平台可选 |
 | `fast-xml-builder` | 1.3.2 | MIT |
 | `fast-xml-parser` | 5.12.1 | MIT |
 | `idb-keyval` | 6.3.0 | Apache-2.0 |
@@ -34,6 +39,7 @@
 | `isarray` | 1.0.0 | MIT |
 | `jszip` | 3.10.2 | (MIT OR GPL-3.0-or-later) |
 | `lie` | 3.3.0 | MIT |
+| `nan` | 2.30.0 | MIT；平台可选 |
 | `node-fetch` | 2.7.0 | MIT |
 | `opencollective-postinstall` | 2.0.3 | MIT |
 | `pako` | 1.0.11 | (MIT AND Zlib) |
@@ -45,13 +51,16 @@
 | `readable-stream` | 2.3.8 | MIT |
 | `regenerator-runtime` | 0.13.11 | MIT |
 | `safe-buffer` | 5.1.2 | MIT |
+| `safer-buffer` | 2.1.2 | MIT |
 | `scheduler` | 0.28.0 | MIT |
 | `setimmediate` | 1.0.5 | MIT |
+| `ssh2` | 2.0.0 | MIT（上游 LICENSE 文本） |
 | `string_decoder` | 1.1.1 | MIT |
 | `strnum` | 2.5.1 | MIT |
 | `tesseract.js` | 7.0.0 | Apache-2.0 |
 | `tesseract.js-core` | 7.0.0 | Apache-2.0 |
 | `tr46` | 0.0.3 | MIT |
+| `tweetnacl` | 0.14.5 | Unlicense |
 | `util-deprecate` | 1.0.2 | MIT |
 | `wasm-feature-detect` | 1.10.1 | Apache-2.0 |
 | `webidl-conversions` | 3.0.1 | BSD-2-Clause |

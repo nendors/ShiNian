@@ -7,28 +7,20 @@ const { plan, execute } = require('../../src/main/organizer');
 test('大量拖入路径按祖先集合去重，保留同前缀的独立项目',()=>{
  const {rootSources}=require('../../src/main/organizer'),base=path.resolve('fixture');assert.deepEqual(rootSources([path.join(base,'a'),path.join(base,'a','child'),path.join(base,'ab'),path.join(base,'a')]),[path.join(base,'a'),path.join(base,'ab')]);
 });
-test('删除源文件响应超时但实际已完成时，复核后记为完成并保留可撤销副本',async t=>{
- const root=await fixture(t),source=path.join(root,'source.txt');await fs.writeFile(source,'safe');const item=await plan(source,{destination:path.join(root,'out'),rules:[]},false),filesystem=require('../../src/main/filesystem'),remove=filesystem.rm;
- t.mock.method(filesystem,'rm',async(file,options)=>{await remove(file,options);if(file===source)throw Object.assign(new Error('late response'),{code:'FILE_TIMEOUT'});});
+test('私有来源隔离响应超时但实际已完成时，复核后记为完成并保留可撤销副本',async t=>{
+ const root=await fixture(t),source=path.join(root,'source.txt');await fs.writeFile(source,'safe');const item=await plan(source,{destination:path.join(root,'out'),rules:[]},false),quarantine=require('../../src/main/private-quarantine'),move=quarantine.moveExclusive;
+ t.mock.method(quarantine,'moveExclusive',async(from,to)=>{await move(from,to);if(from===source)throw Object.assign(new Error('late response'),{code:'FILE_TIMEOUT'});});
  item.allowFastMove=false;const result=await execute(item);assert.ok(result.cleanupWarning);assert.ok(result.undoFingerprint);assert.equal(await fs.readFile(result.target,'utf8'),'safe');await assert.rejects(fs.lstat(source),{code:'ENOENT'});
 });
-test('移动打开的文件时，删除源文件被拒绝会撤回已核实的归档副本', async t => {
-  const root = await fixture(t);
-  const source = path.join(root, 'open.txt');
-  await fs.writeFile(source, 'original');
-  const config = { destination: path.join(root, 'archive'), rules: [] };
-  const item = await plan(source, config, false);
-  const filesystem = require('../../src/main/filesystem');
-  const remove = filesystem.rm;
-  const lock = t.mock.method(filesystem, 'rm', async (file, options) => {
-    if (file === source) throw Object.assign(new Error('locked'), { code: 'EBUSY' });
-    return remove(file, options);
-  });
-  await assert.rejects(execute({ ...item, allowFastMove: false }), { code: 'EBUSY' });
-  assert.equal(await fs.readFile(source, 'utf8'), 'original');
-  assert.equal((await plan(source, config, false)).target, item.target);
-  lock.mock.restore();
-  assert.equal((await execute(item)).target, item.target);
+
+test('移动打开的文件时，来源隔离被拒绝则保留已核实副本与原文件，不盲目回滚或重试',async t=>{
+  const root=await fixture(t),source=path.join(root,'open.txt');await fs.writeFile(source,'original');
+  const config={destination:path.join(root,'archive'),rules:[]},item=await plan(source,config,false);
+  const quarantine=require('../../src/main/private-quarantine');
+  t.mock.method(quarantine,'moveExclusive',async()=>{throw Object.assign(new Error('locked'),{code:'EBUSY'});});
+  await assert.rejects(execute({...item,allowFastMove:false}),error=>error.code==='SOURCE_CLEANUP_FAILED'&&!!error.retainedTarget);
+  assert.equal(await fs.readFile(source,'utf8'),'original');
+  assert.equal(await fs.readFile(item.target,'utf8'),'original');
 });
 
 test('同一来源修改后再次整理会更新原归档路径，并回收上一份', async t => {
@@ -72,6 +64,7 @@ test('同一来源修改后再次整理会更新原归档路径，并回收上�
 });
 test('创建日期晚于修改日期时按修改日期归档，年和年月及文件夹一致',async t=>{
   const root=await fixture(t),source=path.join(root,'copied.txt');await fs.writeFile(source,'old content');await fs.utimes(source,new Date(),new Date('2018-04-15T12:00:00Z'));
+  if(process.platform==='darwin'){require('node:child_process').execFileSync('/usr/bin/xcrun',['SetFile','-d','12/25/2025 12:00:00',source]);const real=await fs.stat(source);assert.ok(real.birthtimeMs>real.mtimeMs,'actual macOS birthtime fixture must differ');}
   const config={destination:path.join(root,'archive'),rules:[]};const year=await plan(source,config,false);assert.equal(path.basename(path.dirname(year.target)),'2018');assert.equal(year.dateSource,'modified');
   config.rules=[{enabled:true,kind:'any',grouping:'month'}];assert.equal(path.basename(path.dirname((await plan(source,config)).target)),'2018-04');
   const folder=path.join(root,'folder');await fs.mkdir(folder);await fs.utimes(folder,new Date(),new Date('2019-06-15T12:00:00Z'));assert.equal(path.basename(path.dirname((await plan(folder,config,false)).target)),'2019');

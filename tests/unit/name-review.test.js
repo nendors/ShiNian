@@ -1,0 +1,111 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
+const {NameReview,candidates}=require('../../src/main/name-review');
+const {NameLearning}=require('../../src/main/name-learning');
+const {ContentRecognizer}=require('../../src/main/content');
+const {configureRecoveryRegistry,inspectRecoveryTransaction}=require('../../src/main/recovery-registry');
+const {undo,persistUndoHistory}=require('../../src/main/undo');
+async function fixture(t){const dir=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-name-review-')),db=path.join(dir,'content.sqlite'),reader=new ContentRecognizer(db),history=[],settings={nameLearning:true};let saved=0;
+ t.after(async()=>{await reader.close();await fs.rm(dir,{recursive:true,force:true});});
+ configureRecoveryRegistry(path.join(dir,'recovery'));
+ const review=new NameReview({history:()=>history,settings:()=>settings,recognizer:reader,dataDirectory:path.join(dir,'app-data'),saveHistory:async()=>{saved++}});
+ async function add(id,name,text){const target=path.join(dir,name);await fs.writeFile(target,text);history.push({id,target,source:'original-'+id,action:'move'});return target;}
+ return{dir,db,reader,history,settings,review,add,saved:()=>saved};}
+test('offline name suggestions use explicit label/heading and verified date, preserve extension, no arbitrary paragraph guesses or personal numbers',()=>{
+ const x=candidates('标题：项目验收通知\n日期：2026年12月25日\n正文内容','untitled.pdf');
+ assert.equal(x.options[0].name,'项目验收通知.pdf');assert.equal(x.options[1].name,'2026-12-25_项目验收通知.pdf');
+ assert.equal(candidates('正文随意描述一个很长的过程','x.pdf').options.length,0);
+ assert.equal(candidates('标题：证件编号1234567890','x.pdf').options.length,0);
+ assert.equal(candidates('标题：办公通知\n2026年2月31日','x.pdf').date,null);
+});
+test('real local text preview does not create cache, list candidate and rename only on confirmation',async t=>{
+ const f=await fixture(t),file=await f.add('x','未命名.txt','标题：项目归档通知\n2026年12月25日\n内容证据');
+ assert.equal(f.review.list().items[0].id,'x');
+ const preview=await f.review.prepare('x');assert.equal(preview.offline,true);assert.match(preview.excerpt,/内容证据/);
+ assert.ok(preview.options.some(x=>x.name==='项目归档通知.txt'));
+ await assert.rejects(fs.access(f.db));assert.equal(await fs.readFile(file,'utf8'),'标题：项目归档通知\n2026年12月25日\n内容证据');assert.equal(f.saved(),0);
+ const r=await f.review.confirm(preview.token,'项目归档通知.txt',true);assert.equal(r.learned,true);assert.equal(f.saved(),1);
+ assert.equal(await fs.readFile(r.updated.target,'utf8'),'标题：项目归档通知\n2026年12月25日\n内容证据');await assert.rejects(fs.access(file));await assert.rejects(f.review.confirm(preview.token,'other.txt',false));
+ const model=await fs.readFile(path.join(f.dir,'app-data','name-learning.json'),'utf8');assert.ok(!model.includes('内容证据')&&!model.includes('项目归档通知'));
+});
+test('changed file and occupied destination after preview both refuse rename, preserve originals',async t=>{
+ const f=await fixture(t),source=await f.add('x','未命名.txt','标题：部门会议通知');
+ let p=await f.review.prepare('x');await fs.writeFile(source,'modified');await assert.rejects(f.review.confirm(p.token,'新名.txt',false),/变更/);assert.equal(await fs.readFile(source,'utf8'),'modified');
+ p=await f.review.prepare('x');const target=path.join(f.dir,'新名.txt');await fs.writeFile(target,'existing');await assert.rejects(f.review.confirm(p.token,'新名.txt',false),/同名/);assert.equal(await fs.readFile(source,'utf8'),'modified');assert.equal(await fs.readFile(target,'utf8'),'existing');
+ p=await f.review.prepare('x');await assert.rejects(f.review.confirm(p.token,'新名.exe',false),/扩展名/);
+ f.settings.nameReviewEnabled=false;await assert.rejects(f.review.prepare('x'),/关闭/);
+});
+test('real PDF first page and local Office paragraph preview, no persistence of extracted text',async t=>{
+ const f=await fixture(t),{PDFDocument,StandardFonts}=require('pdf-lib'),pdf=await PDFDocument.create(),page=pdf.addPage();page.drawText('Contract Report',{x:50,y:700,font:await pdf.embedFont(StandardFonts.Helvetica),size:24});const file=path.join(f.dir,'unknown.pdf');await fs.writeFile(file,await pdf.save());
+ const v=await f.reader.text(file,{preview:true});assert.match(v.text,/Contract Report/);assert.match(v.image,/^data:image\/png;base64,/);
+ const zip=new(require('jszip'))();zip.file('word/document.xml','<w:document xmlns:w="test"><w:p><w:r><w:t>项目归档通知</w:t></w:r></w:p><w:p><w:r><w:t>正文内容很多很多</w:t></w:r></w:p></w:document>');const office=path.join(f.dir,'unknown.docx');await fs.writeFile(office,await zip.generateAsync({type:'nodebuffer'}));
+ const read=await f.reader.text(office,{preview:true});assert.match(read.text,/项目归档通知\n正文/);assert.equal(candidates(read.text,'unknown.docx').options[0].name,'项目归档通知.docx');await assert.rejects(fs.access(f.db));
+});
+test('local increment: three independent confirmed examples, no false preference for unrelated content, reset without file information',async t=>{
+ const f=await fixture(t),model=new NameLearning(path.join(f.dir,'model.json')),text='项目采购归档通知 资格审核 组织会议';
+ for(let i=0;i<3;i++){const p=await model.prepare(text,{},'i'+i);assert.equal(p.prediction,null);await model.add(p.vector,'date-title',p.exampleId,p.generation);}
+ let p=await model.prepare(text,{},'new');assert.equal(p.prediction.style,'date-title');assert.equal(p.prediction.examples,3);
+ assert.equal((await model.prepare('汽车维修驾驶交通新能源',{},'other')).prediction,null);
+ const raw=await fs.readFile(path.join(f.dir,'model.json'),'utf8');assert.ok(!raw.includes('办公')&&!raw.includes('i0'));
+ await model.reset();assert.equal((await model.status()).examples,0);assert.equal((await model.prepare(text,{},'new')).prediction,null);
+});
+
+test('explicit metadata scan includes unrecorded files, skips private and protected roots, then creates real undoable local history on confirmation',async t=>{
+ const f=await fixture(t),root=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-selected-names-'));t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+ const sub=path.join(root,'sub'),protectedDir=path.join(root,'sync'),hidden=path.join(root,'.shinian-verified-copy-test');await fs.mkdir(sub);await fs.mkdir(protectedDir);await fs.mkdir(hidden);
+ const source=path.join(sub,'未命名.txt'),direct=path.join(root,'untitled.txt');await fs.writeFile(source,'标题：项目采购审批通知');await fs.writeFile(direct,'标题：项目采购计划方案');await fs.writeFile(path.join(protectedDir,'未命名.txt'),'private');await fs.writeFile(path.join(hidden,'untitled.txt'),'recovery');
+ f.settings.syncProtectedRoots=[protectedDir];
+ const outside=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-outside-names-'));t.after(()=>fs.rm(outside,{recursive:true,force:true}));await fs.writeFile(path.join(outside,'untitled.txt'),'outside');await fs.symlink(outside,path.join(root,'outside-link'),process.platform==='win32'?'junction':'dir');
+ const shallow=await f.review.scan(root,false);assert.equal(shallow.count,1);const deep=await f.review.scan(root,true);assert.equal(deep.count,2);
+ assert.equal(f.review.list({scope:'history'}).total,0);const candidates=f.review.list({scope:'selected'});assert.equal(candidates.total,2);const candidate=candidates.items.find(x=>x.file===source);assert.equal(candidate.scan,true);
+ const preview=await f.review.prepare(candidate.id);assert.equal(f.saved(),0);assert.match(preview.excerpt,/项目采购审批通知/);
+ const result=await f.review.confirm(preview.token,'项目采购审批通知.txt',false);assert.equal(f.saved(),1);assert.equal(f.history.length,1);assert.equal(result.updated.manualNameReview,true);assert.ok(result.updated.undoFingerprint);
+ assert.equal((await inspectRecoveryTransaction(result.updated.copyRecovery.id)).phase,'completed');assert.equal(await fs.readFile(result.updated.target,'utf8'),'标题：项目采购审批通知');await assert.rejects(fs.access(source));
+ const reversed=await undo(result.updated);f.history[0]=reversed;await persistUndoHistory({save:async()=>{}},[reversed]);assert.equal(await fs.readFile(source,'utf8'),'标题：项目采购审批通知');
+ assert.equal(await fs.readFile(path.join(protectedDir,'未命名.txt'),'utf8'),'private');
+});
+test('metadata-scanned identity changes fail before content preview; reselecting invalidates detached preview tokens',async t=>{
+ const f=await fixture(t),root=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-stale-names-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const file=path.join(root,'untitled.txt');await fs.writeFile(file,'first');await f.review.scan(root,true);let item=f.review.list({scope:'selected'}).items[0];await fs.writeFile(file,'changed contents');await assert.rejects(f.review.prepare(item.id),/变化/);
+ await f.review.rescan();item=f.review.list({scope:'selected'}).items[0];const p=await f.review.prepare(item.id);await f.review.rescan();await assert.rejects(f.review.confirm(p.token,'new.txt',false),/过期/);assert.equal(await fs.readFile(file,'utf8'),'changed contents');
+});
+
+test('unrecorded-file rename retains recovery data when durable history save fails, not a silent unrecorded move',async t=>{
+ const f=await fixture(t),root=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-name-save-fault-'));t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+ const file=path.join(root,'untitled.txt');await fs.writeFile(file,'标题：保存失败测试通知');
+ await f.review.scan(root,true);const p=await f.review.prepare(f.review.list({scope:'selected'}).items[0].id);
+ f.review.saveHistory=async()=>{throw Error('synthetic history write failure');};
+ await assert.rejects(f.review.confirm(p.token,'保存失败测试通知.txt',false),/history write failure/);const h=f.history[0];assert.ok(h.copyRecovery.id);
+ assert.notEqual((await inspectRecoveryTransaction(h.copyRecovery.id)).phase,'completed');assert.equal(await fs.readFile(h.copyRecovery.quarantined,'utf8'),'标题：保存失败测试通知');assert.equal(await fs.readFile(h.target,'utf8'),'标题：保存失败测试通知');
+});
+test('concurrent initial previews share one local generation; reset invalidates every pending feedback token',async t=>{
+ const f=await fixture(t),model=new NameLearning(path.join(f.dir,'generation.json')),text='项目归档安排通知';
+ const initial=await Promise.all(Array.from({length:5},(_,i)=>model.prepare(text,{},'initial-'+i)));
+ assert.equal(new Set(initial.map(x=>x.generation)).size,1);
+ assert.equal(await model.add(initial[0].vector,'title',initial[0].exampleId,initial[0].generation),true);
+ await model.reset();
+ assert.equal(await model.add(initial[1].vector,'title',initial[1].exampleId,initial[1].generation),false);
+ assert.equal((await model.status()).examples,0);
+ const fresh=await model.prepare(text,{},'after-reset');assert.notEqual(fresh.generation,initial[0].generation);
+ assert.equal(await model.add(['invalid',...fresh.vector.slice(1)],'title',fresh.exampleId,fresh.generation),false);
+ assert.equal(await model.add(fresh.vector,'title',fresh.exampleId,fresh.generation),true);
+ assert.equal((await new NameLearning(path.join(f.dir,'generation.json')).status()).examples,1);
+});
+test('local model refuses linked records and external replacements rather than overwriting their bytes',async t=>{
+ const f=await fixture(t),file=path.join(f.dir,'protected-model.json'),model=new NameLearning(file),text='项目采购审批通知与数据审核';
+ const p=await model.prepare(text,{},'one');assert.equal(await model.add(p.vector,'title',p.exampleId,p.generation),true);
+ const original=await fs.readFile(file);const sibling=path.join(f.dir,'another-model.json');await fs.link(file,sibling);
+ await assert.rejects(new NameLearning(file).status(),/不安全/);
+ await fs.unlink(sibling);
+ const replacement=path.join(f.dir,'replacement.json');await fs.writeFile(replacement,original);await fs.rename(file,sibling);await fs.rename(replacement,file);
+ await assert.rejects(model.reset(),/外部变化/);assert.deepEqual(await fs.readFile(file),original);assert.deepEqual(await fs.readFile(sibling),original);
+ const linkedDir=path.join(f.dir,'linked-parent');await fs.symlink(f.dir,linkedDir,process.platform==='win32'?'junction':'dir');
+ await assert.rejects(new NameLearning(path.join(linkedDir,'protected-model.json')).status());
+});
+test('reset while a real file preview is open permits the confirmed rename without relearning erased patterns',async t=>{
+ const f=await fixture(t),source=await f.add('pending','未命名.txt','标题：项目采购审批通知\n正文：办公项目合同审核');
+ const p=await f.review.prepare('pending');assert.ok(p.options.some(x=>x.name==='项目采购审批通知.txt'));
+ await f.review.learner.reset();
+ const done=await f.review.confirm(p.token,'项目采购审批通知.txt',true);
+ assert.equal(done.learned,false);assert.equal((await f.review.learner.status()).examples,0);
+ assert.equal(await fs.readFile(done.updated.target,'utf8'),'标题：项目采购审批通知\n正文：办公项目合同审核');await assert.rejects(fs.access(source));
+});

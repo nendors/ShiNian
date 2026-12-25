@@ -1,13 +1,13 @@
 # 参与开发
 
-使用 Node.js 24+，从项目根目录开始：
+2.0 开发基线为 `.nvmrc` 中固定的最新稳定 LTS Node.js 26.15.1（截至 2026-12-25，[官方发布](https://nodejs.org/en/download)）。CI 与本地开发使用同一版本；安装好的 Electron 桌面程序由 Electron 自带 Node 运行时，用户不必安装外部 Node。项目根目录开始：
 
 ```powershell
 npm.cmd ci
 npm.cmd start
 ```
 
-macOS/Linux 将 `npm.cmd` 改成 `npm`。应用没有前端编译步骤，界面由原生 HTML、CSS、JavaScript 组成。修改源码后重启开发应用即可。关闭窗口只会隐藏到托盘，重启前请从托盘退出旧进程。
+macOS/Linux 将 `npm.cmd` 改成 `npm`。界面使用 React + Vite；修改渲染端源码后通过 `npm run build:renderer` 生成生产资源，开发启动遵循项目 scripts。修改主进程或 preload 后需重启应用。关闭窗口只会隐藏到托盘，重启前请从托盘退出旧进程。
 
 ## 从哪里改起
 

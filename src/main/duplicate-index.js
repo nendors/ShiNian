@@ -1,4 +1,4 @@
-const fs = require('node:fs/promises');
+const fs = require('./exact-stat').fs;
 const { watch } = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
@@ -7,6 +7,7 @@ const { inside } = require('./organizer');
 const {signature}=require('../shared/file-signature');
 const {pathKey}=require('../shared/path-key');
 const {hasRecoveryPath,isRecoveryName}=require('./temporary-files');
+const {syncPrivateName}=require('./sync-protection');
 // A separator-terminated, binary-sortable prefix isolates one archive subtree.
 // Normalize case exactly as the platform path comparison does (Windows).
 function scopeBounds(root){const key=pathKey(root),prefix=key.endsWith(path.sep)?key:key+path.sep;return[key,prefix,prefix.slice(0,-1)+String.fromCharCode(path.sep.charCodeAt(0)+1)];}
@@ -73,7 +74,7 @@ class DuplicateIndex {
     const dir = await fs.opendir(root);
     for await (const entry of dir) {
       const child=path.join(root,entry.name);
-      if(isRecoveryName(entry.name)){const error=changed(child);error.message='文件夹含未恢复的拾年内部暂存文件，请先检查恢复记录';throw error;}
+      if(isRecoveryName(entry.name)||syncPrivateName(entry.name)){const error=changed(child);error.message='文件夹含未恢复的拾年内部暂存文件，请先检查恢复记录';throw error;}
       if(!entry.isSymbolicLink())await this.walk(child,visit,visitDirectory);
     }
   }
@@ -167,7 +168,7 @@ class DuplicateIndex {
     if(!stat.isDirectory()||!inside(root,file))return;
     let batch=[];const flush=async()=>{const results=await Promise.allSettled(batch.map(visit));batch=[];const failed=results.find(result=>result.status==='rejected');if(failed)throw failed.reason;};
     for await(const entry of await fs.opendir(file)){
-      if(entry.isSymbolicLink()||isRecoveryName(entry.name))continue;
+      if(entry.isSymbolicLink()||isRecoveryName(entry.name)||syncPrivateName(entry.name))continue;
       const child=path.join(file,entry.name);
       if(entry.isDirectory()){await flush();await this.walkTarget(child,visit,root);}
       else if(entry.isFile()){batch.push(child);if(batch.length>=16)await flush();}

@@ -1,6 +1,7 @@
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { pathKey } = require('../shared/path-key');
+const {protectedRoot}=require('./sync-protection');
 
 // FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE
 const RECALL_FLAGS = 0x400000 | 0x40000 | 0x1000;
@@ -49,14 +50,14 @@ function readAttributes(files, { timeoutMs = 20000 } = {}) {
     '        $stack.RemoveAt($last)',
     '        try {',
     '          foreach ($f in [System.IO.Directory]::EnumerateFiles($dir)) {',
-    '            try { if (([int][System.IO.File]::GetAttributes($f) -band $flags) -ne 0) { $found = $true; break } } catch {}',
+    '            try { if (([int][System.IO.File]::GetAttributes($f) -band $flags) -ne 0) { $found = $true; break } } catch { $found = $true; break }',
     '          }',
     '          if (-not $found) {',
     '            foreach ($sub in [System.IO.Directory]::EnumerateDirectories($dir)) {',
-    '              try { $sa = [int][System.IO.File]::GetAttributes($sub); if (($sa -band $flags) -ne 0) { $found = $true; break } elseif (($sa -band 1024) -eq 0) { [void]$stack.Add($sub) } } catch {}',
+    '              try { $sa = [int][System.IO.File]::GetAttributes($sub); if (($sa -band $flags) -ne 0) { $found = $true; break } elseif (($sa -band 1024) -eq 0) { [void]$stack.Add($sub) } } catch { $found = $true; break }',
     '            }',
     '          }',
-    '        } catch {}',
+    '        } catch { $found = $true }',
     '      }',
     '      if ($found) { $a = $a -bor 0x400000 }',
     '    }',
@@ -90,18 +91,22 @@ async function findOnlineOnly(files, {
   platform = process.platform,
   roots = syncRoots(),
   read = readAttributes,
+  strictRoots = [],
 } = {}) {
   const flagged = new Set();
-  if (platform !== 'win32' || !roots.length) return flagged;
-  const candidates = files.filter(file => isUnderRoot(file, roots));
+  // Explicitly marked sync paths must fail closed when residency cannot be
+  // established. Legacy OneDrive auto-detection retains its prior behavior.
+  const strict = file => Boolean(protectedRoot(file,strictRoots));
+  if (platform !== 'win32') return new Set(files.filter(strict));
+  const candidates = files.filter(file => strict(file)||isUnderRoot(file, roots));
   if (!candidates.length) return flagged;
   let attributes;
   try {
     attributes = await read(candidates);
   } catch {
-    return flagged;
+    return new Set(candidates.filter(strict));
   }
-  candidates.forEach((file, index) => { if (isOnlineOnly(attributes[index])) flagged.add(file); });
+  candidates.forEach((file, index) => { if (isOnlineOnly(attributes[index]) || (strict(file)&&(!Number.isInteger(attributes[index])||attributes[index]<=0))) flagged.add(file); });
   return flagged;
 }
 

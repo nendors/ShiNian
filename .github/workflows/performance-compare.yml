@@ -1,0 +1,51 @@
+name: Same-runner 1.4 versus 2.0 performance
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'scripts/benchmark-compare-versions.cjs'
+      - '.github/workflows/performance-compare.yml'
+      - 'src/main/filesystem-worker.js'
+      - 'src/main/exact-stat.js'
+      - 'src/main/duplicate-index.js'
+      - 'src/main/source-monitor.js'
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: hazel-performance-compare
+  cancel-in-progress: false
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          ref: 215e7ce6e1d22c5fc9c9934b18e5ce1d8b77b82b
+          path: baseline-1.4
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Verify pinned Node version and baseline tag
+        shell: pwsh
+        run: |
+          $expected = (Get-Content .nvmrc -Raw).Trim()
+          if ((node -p "process.versions.node") -ne $expected) { throw "Unexpected Node version" }
+          $baseline = git -C baseline-1.4 rev-parse HEAD
+          if ($baseline -ne "215e7ce6e1d22c5fc9c9934b18e5ce1d8b77b82b") { throw "Wrong official 1.4.0 baseline" }
+          Write-Output $baseline
+      - run: npm ci --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
+        working-directory: baseline-1.4
+      - name: Actual same-machine performance comparison
+        run: node scripts/benchmark-compare-versions.cjs baseline-1.4
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: same-machine-performance
+          path: artifacts/performance-compare.json
+          if-no-files-found: error

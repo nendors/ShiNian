@@ -1,0 +1,70 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),{Server,utils}=require('ssh2');
+const {uploadSftp,baseUrl,targetUrls,fingerprintValue}=require('../../src/main/sftp-transfer');
+const {STATUS_CODE:S,OPEN_MODE:M}=utils.sftp;
+const key=crypto.generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs1',format:'pem'},publicKeyEncoding:{type:'pkcs1',format:'pem'}}).privateKey;
+const pin='SHA256:'+crypto.createHash('sha256').update(utils.parseKey(key).getPublicSSH()).digest('base64').replace(/=+$/,'');
+async function fixture(t,{race=false,corrupt=false,competingTemp=false}={}){
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-sftp-')),remote=path.join(root,'remote');await fs.mkdir(remote);const file=path.join(root,'示例.txt'),bytes=Buffer.alloc(100321,93);await fs.writeFile(file,bytes);
+ const cleanup=[],clients=new Set(),handles=new Set(),state={auth:0,opens:0,renames:0,exclusive:false};
+ const server=new Server({hostKeys:[key]},client=>{
+  clients.add(client);client.on('error',()=>{});client.on('close',()=>clients.delete(client));client.on('authentication',ctx=>{state.auth++;if(ctx.method==='password'&&ctx.username==='test'&&ctx.password==='synthetic-key')ctx.accept();else ctx.reject();});
+  client.on('ready',()=>client.on('session',accept=>accept().on('sftp',accept=>{
+   const s=accept(),map=new Map();let seq=0;
+   const full=name=>{const parsed=path.posix.parse(name);if(parsed.dir!=='/archive'||!parsed.base||parsed.base==='.'||parsed.base==='..'||/[\\/\x00-\x1f]/.test(parsed.base))throw Error('wrong remote path');return path.join(remote,parsed.base);};
+   const get=h=>{const f=map.get(h.toString('hex'));if(!f)throw Error('invalid handle');return f;};
+   const attrs=st=>({size:st.size,mode:st.mode,mtime:Math.floor(st.mtimeMs/1000),atime:Math.floor(st.atimeMs/1000)});
+   const guard=fn=>(id,...args)=>Promise.resolve().then(()=>fn(id,...args)).catch(e=>{try{s.status(id,e.code==='ENOENT'?S.NO_SUCH_FILE:S.FAILURE);}catch{}});
+   s.on('LSTAT',guard(async(id,name)=>s.attrs(id,attrs(await fs.lstat(full(name))))));
+   s.on('FSTAT',guard(async(id,h)=>s.attrs(id,attrs(await get(h).stat()))));
+   s.on('OPEN',guard(async(id,name,flags)=>{const write=Boolean(flags&M.WRITE);if(write){state.opens++;state.exclusive=Boolean(flags&M.EXCL);if(competingTemp)await fs.writeFile(full(name),'competitor',{flag:'wx'});}
+    const fh=await fs.open(full(name),write?(state.exclusive?'wx':'w'):'r');handles.add(fh);const buf=Buffer.alloc(4);buf.writeUInt32BE(++seq);map.set(buf.toString('hex'),fh);s.handle(id,buf);}));
+   s.on('WRITE',guard(async(id,h,offset,data)=>{const {bytesWritten}=await get(h).write(data,0,data.length,offset);if(bytesWritten!==data.length)throw Error('short write');s.status(id,S.OK);}));
+   s.on('READ',guard(async(id,h,offset,len)=>{const b=Buffer.alloc(len),{bytesRead}=await get(h).read(b,0,len,offset);if(!bytesRead)return s.status(id,S.EOF);if(corrupt)b[0]^=1;s.data(id,b.subarray(0,bytesRead));}));
+   s.on('CLOSE',guard(async(id,h)=>{const fh=get(h);map.delete(h.toString('hex'));handles.delete(fh);await fh.close();s.status(id,S.OK);}));
+   s.on('RENAME',guard(async(id,from,to)=>{state.renames++;if(race)await fs.writeFile(full(to),'competing final',{flag:'wx'});await fs.link(full(from),full(to));await fs.unlink(full(from));s.status(id,S.OK);}));
+  })));
+ });
+ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+ t.after(async()=>{for(const fn of cleanup)await fn();for(const c of clients)c.end();await new Promise(resolve=>server.close(resolve));for(const h of handles)await h.close().catch(()=>{});await fs.rm(root,{recursive:true,force:true});});
+ return{root,file,bytes,remote,state,cleanup,profile:{url:'sftp://127.0.0.1:'+server.address().port+'/archive/',username:'test',password:'synthetic-key',hostFingerprint:pin}};
+}
+test('actual pinned SSH and SFTP v3 exclusive upload, remote full bytes and source preserved',async t=>{
+ const f=await fixture(t);let intent;const result=await uploadSftp(f.file,f.profile,{prepare:async x=>{intent=x;assert.equal(f.state.opens,0);}});
+ assert.equal(result.remoteVerified,true);assert.equal(result.sha256,crypto.createHash('sha256').update(f.bytes).digest('hex'));assert.equal(intent.destination,result.destination);assert.equal(f.state.exclusive,true);assert.equal(f.state.renames,1);
+ assert.deepEqual(await fs.readFile(path.join(f.remote,'示例.txt')),f.bytes);assert.deepEqual(await fs.readFile(f.file),f.bytes);assert.deepEqual(await fs.readdir(f.remote),['示例.txt']);
+ await assert.rejects(uploadSftp(f.file,f.profile),/已存在/);assert.equal(f.state.opens,1);
+});
+test('actual SSH wrong host pin fails before credentials and remote file effects',async t=>{
+ const f=await fixture(t);let prepared=false;await assert.rejects(uploadSftp(f.file,{...f.profile,hostFingerprint:'SHA256:'+Buffer.alloc(32).toString('base64').replace(/=+$/,'')},{prepare:()=>{prepared=true;}}),/指纹/);
+ assert.equal(f.state.auth,0);assert.equal(prepared,false);assert.deepEqual(await fs.readdir(f.remote),[]);
+});
+test('actual SFTP final race, temporary path conflict and corrupt read preserve competing and local bytes',async t=>{
+ for(const opts of [{race:true},{corrupt:true},{competingTemp:true}]){
+  const f=await fixture(t,opts);let intent;await assert.rejects(uploadSftp(f.file,f.profile,{prepare:async x=>intent=x}),/失败/);assert.ok(intent);assert.deepEqual(await fs.readFile(f.file),f.bytes);
+  const temp=decodeURIComponent(new URL(intent.temporary).pathname.split('/').at(-1));const output=await fs.readFile(path.join(f.remote,temp));assert.deepEqual(output,opts.competingTemp?Buffer.from('competitor'):f.bytes);
+  if(opts.race)assert.equal(await fs.readFile(path.join(f.remote,'示例.txt'),'utf8'),'competing final');
+  else await assert.rejects(fs.access(path.join(f.remote,'示例.txt')));
+ }
+});
+test('SFTP validation refuses missing host pin, plaintext and credential-bearing source addresses',()=>{
+ assert.throws(()=>fingerprintValue(''),/指纹/);assert.throws(()=>baseUrl('ftp://host/'),/SFTP/);assert.throws(()=>baseUrl('sftp://user:password@host/'),/凭据/);assert.throws(()=>baseUrl('sftp://host/path%2fother/'),/无效/);assert.throws(()=>targetUrls('sftp://host/','bad/name'),/无效/);
+});
+
+test('actual SFTP workflow preview is offline, durable journal precedes first upload and no replay',async t=>{
+ const f=await fixture(t),sourceDir=path.join(f.root,'source'),archive=path.join(f.root,'archive'),profileId='b3610e9d-5c56-4c22-bab9-dba4481201bf';await fs.mkdir(sourceDir);const source=path.join(sourceDir,path.basename(f.file));await fs.copyFile(f.file,source);
+ const {processPathsNow}=require('../../src/main/pipeline'),{DateNormalizer}=require('../../src/main/dates-service'),{DuplicateIndex}=require('../../src/main/duplicate-index-service'),{configureRecoveryRegistry}=require('../../src/main/recovery-registry'),{configureWorkflowJournal,getWorkflowJournal,closeWorkflowJournal}=require('../../src/main/workflow-journal');
+ const dates=new DateNormalizer(),idx=new DuplicateIndex(path.join(f.root,'index.sqlite'));configureRecoveryRegistry(path.join(f.root,'recovery'));configureWorkflowJournal(path.join(f.root,'workflow.sqlite'));
+ f.cleanup.push(async()=>{closeWorkflowJournal();await dates.close();await idx.close();});
+ const rule={id:'sftp-workflow',name:'SFTP',enabled:true,kind:'file',sources:[sourceDir],destination:archive,grouping:'year',action:'copy',workflowVersion:1,workflow:[{id:'remote',type:'sftp',profileId,confirmExternal:true}]},cfg={rules:[rule],history:[],watches:[sourceDir],datePolicy:{enabled:false}};
+ const run=preview=>processPathsNow({paths:[source],rules:true,preview,configStore:{config:cfg,save:async()=>{}},dateNormalizer:dates,duplicateIndex:idx,reportProgress:()=>{},currentTask:{id:'sftp',label:'SFTP'},broadcast:()=>{},trash:async()=>assert.fail('unexpected recycle'),cloudCheck:async()=>new Set(),webdavWorkflow:async(type,id,file,prepare,progress,protocol)=>{assert.equal(protocol,'sftp');assert.equal(id,profileId);if(type==='preview')return{destination:targetUrls(f.profile.url,path.basename(file)).final.href};return uploadSftp(file,f.profile,{prepare:async value=>{await prepare(value);assert.ok(getWorkflowJournal().list().rows[0].evidence.at(-1).remoteIntent);assert.equal(f.state.opens,0);},progress});}});
+ const [planned]=await run(true);assert.ok(planned.workflowPlan.preview[0].remoteDestination.startsWith('sftp:'));assert.equal(f.state.auth,0);await assert.rejects(fs.access(archive));
+ const [done]=await run(false);assert.equal(done.workflowStatus,'completed',JSON.stringify(done.workflowSteps));assert.equal(done.workflowSteps.at(-1).remoteEvidence.remoteVerified,true);assert.deepEqual(await fs.readFile(source),f.bytes);assert.deepEqual(await fs.readFile(done.target),f.bytes);
+ const [again]=await run(false);assert.equal(again.workflowStatus,'already-done');assert.equal(f.state.opens,1);
+});
+test('SFTP credentials and host pin are in the encrypted local vault, profile listing does not expose either',async t=>{
+ const f=await fixture(t),file=path.join(f.root,'vault.sqlite'),{WebDavProfiles}=require('../../src/main/webdav-profiles'),key=crypto.randomBytes(32);
+ const storage={isEncryptionAvailable:()=>true,encryptString:text=>{const iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv);return Buffer.concat([iv,cipher.update(text),cipher.final(),cipher.getAuthTag()]);},decryptString:bytes=>{const d=crypto.createDecipheriv('aes-256-gcm',key,bytes.subarray(0,12));d.setAuthTag(bytes.subarray(-16));return Buffer.concat([d.update(bytes.subarray(12,-16)),d.final()]).toString();}};
+ let vault=new WebDavProfiles(file,storage,'win32');await assert.rejects(vault.add({name:'missing pin',...f.profile,hostFingerprint:''}),/指纹/);let row=(await vault.add({name:'SFTP fixture',...f.profile})).profiles[0];assert.ok(row.url.startsWith('sftp:'));assert.doesNotMatch(JSON.stringify(row),/synthetic-key|SHA256:/);vault.close();
+ vault=new WebDavProfiles(file,storage,'win32');assert.equal((await vault.credentials(row.id)).hostFingerprint,pin);assert.equal((await vault.credentials(row.id)).password,'synthetic-key');vault.close();assert.equal((await fs.readFile(file)).includes(Buffer.from('synthetic-key')),false);assert.equal(f.state.auth,0);
+});

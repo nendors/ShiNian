@@ -120,3 +120,10 @@ test('文本超限在读取前拒绝，Office输出超限提前终止并保留�
  await assert.rejects(reader.text(file),/提取文字超过 2 MB/);
  assert.equal(await reader.text(small),'still works');
 });
+
+test('compact monitoring metadata matches full exact filesystem identity and nanosecond evidence for recursive, event and shallow scans',async t=>{
+ const root=await fixture(t),dir=path.join(root,'dir');await fs.mkdir(dir);const file=path.join(dir,'file.txt');await fs.writeFile(file,'actual metadata');
+ const {lstatExact}=require('../../src/main/exact-stat'),fields=['size','mode','birthtimeMs','mtimeMs','dev','ino','devExact','inoExact','sizeExact','mtimeNsExact','ctimeNsExact','birthtimeNsExact'];
+ const samples=[(await inspectDirectory(root,null,{}, {recursive:true,maxDepth:3})).items[0],(await inspectDirectory(root,[path.join('dir','file.txt')],{}, {recursive:true})).items[0],(await inspectDirectory(dir,null,{})).items[0],(await inspectDirectory(root,null,{})).items[0]];
+ for(const item of samples){const exact=await lstatExact(item.file);for(const key of fields)assert.equal(item.stat[key],exact[key],key+' differs for '+item.file);assert.equal(item.stat.type,exact.isDirectory()?'directory':'file');}
+});

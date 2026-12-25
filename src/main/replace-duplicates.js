@@ -1,10 +1,15 @@
-const fs=require('node:fs/promises');
+const fs=require('./exact-stat').fs;
 const path=require('node:path');
 const {signature}=require('./duplicate-index');
-const {inside}=require('./organizer');
+const {inside,execute}=require('./organizer');
+const {createHash}=require('node:crypto');
+const {proofOf}=require('./recovery-format');
+const {retireCopy}=require('./retire-copy');
 const {pathKey,samePath}=require('../shared/path-key');
 const filesystem = require('./filesystem');
-const {isRecoveryArtifact}=require('./safe-install');
+const {isRecoveryArtifact,changedError}=require('./safe-install');
+function wrappedFingerprint(hash){if(!/^[a-f0-9]{64}$/i.test(hash))throw Error('重复摘要无效');return createHash('sha256').update(JSON.stringify(['','file'])).update(Buffer.from(hash,'hex')).digest('hex');}
+function rememberRetirement(item,data,file){if(data){(item.retireRecoveries??=[]).push(data);(item.pendingRecycle??=[]).push(file);return false;}return true;}
 
 async function refreshArchive(item, history, verifiedFiles, trash) {
   if (item.skipped || item.directory || item.conflictPolicy !== 'rename' || !item.undoFingerprint) return;
@@ -26,7 +31,8 @@ async function refreshArchive(item, history, verifiedFiles, trash) {
     const stagedStat = await filesystem.lstat(staged);
     if (signature(stagedStat) !== proof.stamp) throw new Error('新归档文件已被修改');
     if (signature(await filesystem.lstat(old.target)) !== signature(oldStat)) throw new Error('原归档文件已被修改');
-    await trash(old.target);
+    const retired=await retireCopy({source:staged,target:old.target,undoFingerprint:old.undoFingerprint},{recycle:true,witnessFingerprint:item.undoFingerprint,trash});
+    if(rememberRetirement(item,retired,old.target))item.recycledDuplicates=[...(item.recycledDuplicates||[]),old.target];
   } catch (error) {
     item.replacementWarnings = [{ file: old.target, reason: error.message }];
     return;
@@ -36,48 +42,33 @@ async function refreshArchive(item, history, verifiedFiles, trash) {
   }
   old.replacedAt = item.time;
   old.replacement = item.target;
-  item.recycledDuplicates = [old.target];
+
 }
 
 async function restoreName(item, target, verifiedFiles, warnings) {
   const staged = item.target;
   const proof = verifiedFiles.get(staged);
-  let reservation;
-  let installed = false;
-  let stagedStat;
   try {
-    stagedStat = await filesystem.lstat(staged);
-    if (!proof || signature(stagedStat) !== proof.stamp) throw new Error('新归档文件已被修改');
-    await filesystem.reserve(target);
-    reservation = signature(await filesystem.lstat(target));
-    await filesystem.rename(staged, target);
-    installed = true;
-  } catch (error) {
-    if (reservation) {
-      const actual = await filesystem.lstat(target).catch(() => null);
-      if (actual && signature(actual) === reservation) {
-        await filesystem.rm(target, { force: true }).catch(() => {});
-      } else if (actual && actual.dev === stagedStat.dev && actual.ino === stagedStat.ino) {
-        installed = true;
-      }
-    }
-    warnings.push({ file: target, reason: error.message });
-  }
-  if (installed) {
-    item.target = target;
-    verifiedFiles.delete(staged);
-    const actual = await filesystem.lstat(item.target).catch(() => null);
-    if (actual && actual.dev === stagedStat.dev && actual.ino === stagedStat.ino
-        && actual.size === stagedStat.size && actual.mtimeMs === stagedStat.mtimeMs) {
-      verifiedFiles.set(item.target, { ...proof, stamp: signature(actual) });
-    }
-  }
+    const stagedStat=await filesystem.lstat(staged);
+    if(!proof||signature(stagedStat)!==proof.stamp||!stagedStat.isFile())throw Error('新归档文件已被修改或不是已核验普通文件');
+    const expected=wrappedFingerprint(proof.hash);
+    const reverse=await execute({source:staged,target,action:'move'},async()=>{
+      if(signature(await filesystem.lstat(staged))!==proof.stamp||await filesystem.fingerprint(staged)!==expected)throw changedError(staged);
+    });
+    if(reverse.undoFingerprint!==expected)throw changedError(target);
+    const actual=await filesystem.lstat(target);if(await filesystem.fingerprint(target)!==expected)throw changedError(target);
+    item.target=target;
+    if(reverse.copyRecovery?.id)(item.postMoveRecoveries??=[]).push({source:reverse.source,target:reverse.target,copyRecovery:reverse.copyRecovery,undoFingerprint:reverse.undoFingerprint});
+    for(const data of item.retireRecoveries||[])if(samePath(data.witnessPath||data.source,staged)){data.witnessPath=target;data.witnessProof=proofOf(actual);}
+    for(const data of item.postMoveRecoveries||[])if(samePath(data.target,staged))data.target=target;
+    verifiedFiles.delete(staged);verifiedFiles.set(target,{...proof,stamp:signature(actual)});
+  }catch(error){warnings.push({file:target,reason:error.message});}
 }
 
 // Only run after the new copy is verified. Recycling failures leave both copies.
 async function recycleDuplicates(item,groups,{verifiedFiles,index,trash,removed=new Set(),previous=new Map(),sources=[]}){
-  const recycled=[],warnings=[];
-  if(!groups?.length)return{recycled,warnings};
+  const recycled=[],retired=[],warnings=[];
+  if(!groups?.length)return{recycled,retired,warnings};
   const proof=verifiedFiles.get(item.target);
   for(const group of groups){
     if(!group.files.some(file=>file.source&&samePath(file.source,item.source)))continue;
@@ -90,17 +81,20 @@ async function recycleDuplicates(item,groups,{verifiedFiles,index,trash,removed=
         if(!old.stamp||await index.hash(old.file,false,old.stamp)!==group.hash)throw new Error('旧副本内容已变化，保留原文件');
         // Recheck the new copy after potentially long old-file verification.
         if(signature(await fs.lstat(item.target))!==proof.stamp)throw new Error('新副本已变化，旧副本保留');
-        await trash(old.file);removed.add(oldKey);recycled.push(old.file);
+        const proofDigest=wrappedFingerprint(group.hash);
+        const pending=await retireCopy({source:item.target,target:old.file,undoFingerprint:proofDigest},{recycle:true,witnessFingerprint:proofDigest,trash});
+        removed.add(oldKey);if(rememberRetirement(item,pending,old.file))recycled.push(old.file);else retired.push(old.file);
       }catch(error){warnings.push({file:old.file,reason:error.message});}
     }
   }
-  if (item.conflictPolicy === 'rename' && item.preferredTarget
-      && !samePath(item.target, item.preferredTarget)
-      && recycled.some(file => samePath(file, item.preferredTarget))) {
-    await restoreName(item, item.preferredTarget, verifiedFiles, warnings);
-    if (samePath(item.target, item.preferredTarget)) removed.delete(pathKey(item.target));
+  const desiredName=item.suffixCleanup?.canonicalTarget || item.preferredTarget;
+  if (item.conflictPolicy === 'rename' && desiredName
+      && !samePath(item.target, desiredName)
+      && [...recycled,...retired].some(file => samePath(file, desiredName))) {
+    await restoreName(item, desiredName, verifiedFiles, warnings);
+    if (samePath(item.target, desiredName)) removed.delete(pathKey(item.target));
   }
-  return{recycled,warnings};
+  return{recycled,retired,warnings};
 }
 function resolvePending(history,results,now=new Date().toISOString()){
   const completed=new Set(results.filter(item=>item.source&&!item.error&&!item.verificationPending&&(((item.target||item.trashed)&&!item.skipped)||item.skipped==='已位于目标目录')).map(item=>pathKey(item.source)));

@@ -1,0 +1,144 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { useBackend } from '../backend.jsx';
+import {HistoryArchivePanel} from './HistoryArchivePanel.jsx';
+
+const STATUS = {
+  'completed-recorded': '已记录完成',
+  'rolled-back-recorded': '已记录回滚',
+  'both-preserved': '目标和旧备份均存在',
+  'backup-preserved': '旧备份存在',
+  'staging-preserved': '新副本暂存仍存在',
+  'manual-review': '需人工核验',
+  'rename-candidates': '发现身份候选',
+  'rename-conflicts': '重命名位置存在冲突',
+  'inspection-partial': '部分核验',
+  'invalid-registration': '登记无效',
+};
+const LOCATION = { recoveryRoot: '恢复暂存目录', sourceRecoveryRoot:'来源隔离目录', quarantined:'隔离保留的原件', source: '来源', target: '目标', staged: '新副本暂存', previous: '旧目标备份', original: '原路径', staging: '暂存路径', destination: '计划新路径',rollbackNew:'回滚时隔离的新档' };
+const PHASE = { registered: '已登记', completed: '完成', 'rolled-back': '已回滚', unknown: '未知', 'stage-verified': '新副本已核验', 'old-preserved': '旧文件已保留', 'target-installed': '目标已安装', 'source-removed': '来源已清理', 'history-persisted': '历史已持久保存','history-saved':'历史已持久保存','old-target-staged':'旧目标已隔离','source-cleanup-started':'来源隔离开始','source-cleanup-finished':'来源已隔离','recovery-required':'需人工恢复','cleanup-pending':'待安全清理' };
+function labelStatus(value) { return STATUS[value] || value || '未知状态'; }
+
+function Location({ name, value }) {
+  if (!value) return null;
+  const state = { present: '存在', missing: '不存在', blocked: '不安全，未读取', unavailable: '暂不可读' }[value.status] || value.status || '未知';
+  const comparison = { 'identity-and-metadata-same': '身份与元数据吻合', 'identity-changed': '身份变化','identity-different':'身份不同', 'metadata-changed': '元数据变化','identity-same-metadata-changed':'身份相同、元数据变化', unverified: '没有原身份可比较' }[value.comparison];
+  return <div className="recovery-location">
+    <strong>{LOCATION[name] || name} · {state}</strong>
+    <p className="path">{value.file}</p>
+    {comparison && <small>{comparison}；不代表内容已验证</small>}
+    {value.reason && <p role="status">{value.reason}</p>}
+  </div>;
+}
+
+export function RecoveryTab({ hidden }) {
+  const backend = useBackend();
+  const [result, setResult] = useState(null);
+  const [selected, setSelected] = useState(null);
+  const [copyPlan,setCopyPlan] = useState(null);
+  const [copyResult,setCopyResult] = useState(null);
+  const [includeCompleted, setIncludeCompleted] = useState(false);
+  const [query, setQuery] = useState('');
+  const [cursorStack, setCursorStack] = useState([null]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [workflows,setWorkflows]=useState(null),[workflowDone,setWorkflowDone]=useState(false),[workflowError,setWorkflowError]=useState(''),[workflowBusy,setWorkflowBusy]=useState(false);
+  const [attempts,setAttempts]=useState(null),[attemptDone,setAttemptDone]=useState(false),[attemptBusy,setAttemptBusy]=useState(false),[attemptError,setAttemptError]=useState('');
+  const requestId = useRef(0);
+  async function request(fn, setter) {
+    const id = ++requestId.current;
+    setBusy(true); setError('');
+    try { const value = await fn(); if (id === requestId.current) setter(value); }
+    catch (e) { if (id === requestId.current) setError(e.message || String(e)); }
+    finally { if (id === requestId.current) setBusy(false); }
+  }
+  function load(show = includeCompleted, stack = [null]) {
+    setSelected(null);setCopyPlan(null);setCopyResult(null);setCursorStack(stack);
+    return request(() => backend.recoveryList({ limit: 25, includeCompleted: show, cursor: stack.at(-1) || undefined }), setResult);
+  }
+  useEffect(() => {
+    if (!hidden) load();
+    else { requestId.current++; setBusy(false); }
+  }, [hidden, backend]);
+  const entries = (result?.transactions || []).filter(x => JSON.stringify([x.id, x.operation, x.status, x.journal, x.locations]).toLowerCase().includes(query.trim().toLowerCase()));
+  const inspect = (id, offset = 0) => {setCopyPlan(null);setCopyResult(null);return request(() => backend.recoveryInspect(id, { offset, limit: 20 }), setSelected);};
+  function prepareCopy(id,key) {setCopyPlan(null);setCopyResult(null);return request(() => backend.recoveryPrepare(id,key),setCopyPlan);}
+  function confirmCopy() {if(!copyPlan || busy)return;const token=copyPlan.token;setCopyPlan(null);return request(() => backend.recoveryConfirm(token),setCopyResult);}
+  const openFolder = id => request(() => backend.recoveryOpen(id), () => {});
+  async function loadWorkflows(done=workflowDone,offset=0){
+    setWorkflowBusy(true);setWorkflowError('');try{setWorkflows(await backend.workflowRuns({includeCompleted:done,limit:20,offset}));}catch(e){setWorkflowError(e.message);}finally{setWorkflowBusy(false);}
+  }
+  async function abandonWorkflow(id){
+    if(!window.confirm('停止未执行的后续动作并保留文件、恢复证据？相同文件修订不会重新执行，自动整理将暂停。'))return;
+    setWorkflowBusy(true);setWorkflowError('');try{await backend.acknowledgeWorkflowRun(id);await loadWorkflows(workflowDone,workflows?.offset||0);}catch(e){setWorkflowError(e.message);}finally{setWorkflowBusy(false);}
+  }
+  async function loadAttempts(done=attemptDone,offset=0){
+    setAttemptBusy(true);setAttemptError('');
+    try{setAttempts(await backend.copyAttempts({includeCompleted:done,limit:20,offset}));}catch(e){setAttemptError(e.message);}finally{setAttemptBusy(false);}
+  }
+  async function abandonAttempt(id){
+    if(!window.confirm('确认已检查源件、目标和恢复登记？仅停止此修订自动重试，保留全部文件，自动整理将暂停。'))return;
+    setAttemptBusy(true);setAttemptError('');try{await backend.abandonCopyAttempt(id);await loadAttempts(attemptDone,attempts?.offset||0);}catch(e){setAttemptError(e.message);}finally{setAttemptBusy(false);}
+  }
+  return <section id="recovery"  className={`tab${hidden ? ' hidden' : ''}`}>
+    <div className="section-head"><div><h2>事务恢复中心</h2><p>只读取拾年的恢复登记、真实路径身份和事件记录，不会自动删除或移动文件。</p></div></div>
+    <HistoryArchivePanel/>
+    <article className="panel">
+      <div className="row"><div><h3>普通规则复制登记</h3><p>同一来源身份、内容与规则修订只允许一次自动复制；中断后保留全部文件，不会自动重跑。</p></div><button disabled={attemptBusy} onClick={()=>loadAttempts()}>查看复制登记</button></div>
+      {attemptError&&<p role="alert" className="recovery-warning">{attemptError}</p>}
+      {attempts&&<><label className="check"><input type="checkbox" checked={attemptDone} disabled={attemptBusy} onChange={e=>{setAttemptDone(e.target.checked);loadAttempts(e.target.checked,0);}}/>同时显示已完成及人工终止</label>
+      <p>共 {attempts.total} 条</p>{attempts.rows.map(r=><article className="rule-card" key={r.id}><strong>{({running:'执行结果未确认',failed:'需人工核验',done:'已完成',abandoned:'已人工终止'})[r.phase]||r.phase}</strong><p className="path">{r.source_key} → {r.target}</p><small>{r.id} · {new Date(r.updated_at).toLocaleString()}</small>{r.detail&&<p role="status">{r.detail}</p>}{!['done','abandoned'].includes(r.phase)&&<button disabled={attemptBusy} onClick={()=>abandonAttempt(r.id)}>人工确认停止自动重试</button>}</article>)}
+      <div className="preview-pager"><button disabled={attemptBusy||!attempts.offset} onClick={()=>loadAttempts(attemptDone,Math.max(0,attempts.offset-20))}>上一页</button><span>第 {Math.floor(attempts.offset/20)+1} 页</span><button disabled={attemptBusy||attempts.nextOffset==null} onClick={()=>loadAttempts(attemptDone,attempts.nextOffset)}>下一页</button></div></>}
+    </article>
+    <article className="panel">
+      <div className="row"><div><h3>动作链中断与持久状态</h3><p>即使崩溃时普通历史还未保存，也可从本机登记查看已开始的步骤；不会自动重放。</p></div><button type="button" disabled={workflowBusy} onClick={()=>loadWorkflows()}>查看动作链登记</button></div>
+      {workflowError&&<p className="recovery-warning" role="alert">{workflowError}</p>}
+      {workflows&&<><label className="check"><input type="checkbox" checked={workflowDone} disabled={workflowBusy} onChange={e=>{setWorkflowDone(e.target.checked);loadWorkflows(e.target.checked,0);}}/>同时显示已完成及人工终止</label>
+      <p>登记 {workflows.total} 条</p>{workflows.rows.map(r=><article className="rule-card" key={r.id}>
+        <strong>{({running:'执行结果未确认',failed:'执行失败','steps-completed':'等待历史确认',done:'已完成',abandoned:'已人工终止'})[r.phase]||r.phase}</strong><p className="path">{r.source_key}</p><small>{r.id} · {new Date(r.updated_at).toLocaleString()}</small>
+        {r.evidence.map((e,i)=><div key={i}><p className="path">{e.index+1} · {e.type} · {e.status}{e.output?' → '+e.output:e.input?' · '+e.input:''}{e.error?' · '+e.error:''}</p>{e.remoteIntent&&<p className='path'>远端计划：{e.remoteIntent.destination} · 暂存：{e.remoteIntent.temporary}（未确认时请在服务器核查，不自动重传）</p>}{e.waitingUntil&&<small>持久等待期限：{new Date(e.waitingUntil).toLocaleString()}{e.waitCompleted?'（已完成）':''}</small>}{e.stagingPath&&<p className="path">私有暂存登记（可能已清理）：{e.stagingPath}</p>}{e.zipEvidence&&<small>{e.zipEvidence.entries} 项 · 原始 {e.zipEvidence.bytes} 字节 · ZIP {e.zipEvidence.archiveBytes} 字节</small>}</div>)}
+        {r.preview?.length>0&&<details><summary>原计划的后续动作</summary>{r.preview.map((s,i)=><p key={i} className="path">{i+2} · {s.type} · {s.input} → {s.target}</p>)}</details>}
+        {!['done','abandoned'].includes(r.phase)&&<button type="button" disabled={workflowBusy} onClick={()=>abandonWorkflow(r.id)}>人工确认终止后续动作</button>}
+      </article>)}<div className="preview-pager"><button disabled={workflowBusy||!workflows.offset} onClick={()=>loadWorkflows(workflowDone,Math.max(0,workflows.offset-20))}>上一页</button><span>第 {Math.floor(workflows.offset/20)+1} 页</span><button disabled={workflowBusy||workflows.nextOffset==null} onClick={()=>loadWorkflows(workflowDone,workflows.nextOffset)}>下一页</button></div></>}
+    </article>
+    <article className="panel">
+      <div className="row recovery-toolbar">
+        <label className="check"><input type="checkbox" checked={includeCompleted} onChange={e => { setIncludeCompleted(e.target.checked); load(e.target.checked); }} disabled={busy} /> 显示已完成与回滚记录</label>
+        <button type="button" className="primary" disabled={busy} onClick={() => load()}>重新核验</button>
+      </div>
+      <input aria-label="搜索本页恢复事务" placeholder="本页搜索事务编号、路径或状态" value={query} onChange={e => setQuery(e.target.value)} />
+      {busy && <p role="status">正在处理恢复中心请求，请稍候。</p>}
+      {error && <p role="alert" className="recovery-warning">{error}</p>}
+      {result && <p role="status">登记总数 {result.totalRegistrations ?? result.scanned ?? 0} · 当前显示 {entries.length} 项{result.truncated ? ' · 本页未覆盖全部登记，请继续核验' : ''}。</p>}
+      {result && !entries.length && !result.invalid?.length && <p className="empty">当前查询没有恢复事务。旧版本未登记的事务不在本页显示。</p>}
+      {result?.invalid?.map(item => <p role="alert" key={item.id} className="recovery-warning">无效登记 {item.id}：{item.reason}。保持文件原状。</p>)}
+      {entries.map(t => <article className="rule-card" key={t.id}>
+        <div className="row"><strong>{t.operation === 'overwrite' ? '覆盖归档' : t.operation === 'recovery-copy' ? '恢复副本另存' : t.operation === 'sync-archive' ? '同步安全归档' : t.operation === 'rule-trash' ? '规则回收安全隔离' : t.operation === 'retire-copy' ? (t.recycle ? '旧副本待安全回收' : '撤销副本安全隔离') : t.operation === 'verified-copy' ? (t.directory ? '目录安全复制' : '普通安全复制') : t.operation === 'verified-move' ? (t.directory ? '目录安全移动' : '普通安全移动') : '批量重命名'}</strong><span>{labelStatus(t.status)}</span></div>
+        <p>{new Date(t.createdAt).toLocaleString()} · {t.id}</p>
+        <p>{t.advice}</p>
+        <div className="actions">
+          <button disabled={busy} onClick={() => inspect(t.id)}>查看核验详情</button>
+          {t.openAvailable && <button disabled={busy} onClick={() => openFolder(t.id)}>打开已登记文件夹</button>}
+        </div>
+      </article>)}
+      {result && <div className="preview-pager"><button disabled={busy || cursorStack.length <= 1} onClick={() => load(includeCompleted,cursorStack.slice(0,-1))}>上一页</button><span>第 {cursorStack.length} 页</span><button disabled={busy || !result.nextCursor} onClick={() => load(includeCompleted,[...cursorStack,result.nextCursor])}>下一页</button></div>}
+      {selected && <article className="panel recovery-detail">
+        <div className="row"><h3>核验详情 · {labelStatus(selected.status)}</h3><button disabled={busy} onClick={() => {setSelected(null);setCopyPlan(null);setCopyResult(null);}}>收起</button></div>
+        <p>本次仅核验登记、路径和身份元数据；<strong>未验证内容完整性，不自动恢复或删除。</strong></p>
+        <p>{selected.advice}</p>
+        <p>最近记录阶段：{PHASE[selected.phase] || selected.phase} · {selected.eventsValid ? '事件记录格式有效' : '事件记录异常'}</p>
+        {selected.eventsError && <p role="alert">{selected.eventsError}</p>}
+        <p>清单状态：{selected.journal?.status || '未知'}{selected.journal?.reason ? ' · ' + selected.journal.reason : ''}</p>
+        {selected.journal?.path && <p className="path">{selected.journal.path}</p>}
+        {Object.entries(selected.locations || {}).map(([name,value]) => <Location key={name} name={name} value={value} />)}
+        {selected.entries?.map((entry,i) => <details key={i}><summary>第 {(selected.offset || 0)+i+1} 项 · {entry.status === 'candidate' ? '发现候选' : '存在冲突'}</summary>{Object.entries(entry.locations || {}).map(([name,value]) => <Location key={name} name={name} value={value}/>)}</details>)}
+        {(selected.offset > 0 || selected.nextOffset != null) && <div className="preview-pager"><button disabled={busy || !selected.offset} onClick={() => inspect(selected.id, Math.max(0,(selected.offset || 0)-20))}>上一批</button><span>{(selected.offset || 0)+1}–{(selected.offset || 0)+(selected.checkedEntries || 0)} / {selected.totalEntries}</span><button disabled={busy || selected.nextOffset == null} onClick={() => inspect(selected.id, selected.nextOffset)}>下一批</button></div>}
+        {selected.partialInspection && <p role="status">只显示 {selected.checkedEntries} / {selected.totalEntries} 项，不代表已核查全部文件。</p>}
+        {selected.copyCandidates?.length > 0 && <section className="panel"><h4>安全另存候选（不改动源文件）</h4>{selected.copyCandidates.map(c=><div key={c.key} className="recovery-location"><p className="path">{c.file}</p><p>{c.verification === 'historical-fingerprint-required' ? '预检需核对历史内容指纹' : '仅保全当前字节，不能验证历史完整性'}</p><button disabled={busy} onClick={()=>prepareCopy(selected.id,c.key)}>选择目录并预检</button></div>)}</section>}
+        {copyPlan && <section className="panel"><h4>确认另存新副本</h4><p>不会覆盖任何已有文件，不会移动、删除或修改源文件。</p><p>来源：</p><p className="path">{copyPlan.sourcePath}</p><p>新副本：</p><p className="path">{copyPlan.targetPath}</p><p>{copyPlan.size} 字节 · SHA-256</p><p className="path">{copyPlan.sha256}</p><p>{copyPlan.historicalStatus === 'historical-content-matches' ? '历史内容指纹一致' : '仅保全当前字节，不验证历史完整性'}</p><p>凭据有效至 {new Date(copyPlan.expiresAt).toLocaleTimeString()}。确认前将重新核验，目标冲突时拒绝。</p><div className="actions"><button disabled={busy} onClick={()=>setCopyPlan(null)}>取消</button><button className="primary" disabled={busy} onClick={confirmCopy}>确认仅另存副本</button></div></section>}
+        {copyResult && <p role="status">新副本已核验并保存，源文件保留：{copyResult.file}。{copyResult.historicalStatus==='current-bytes-only'?'仅保全当前字节。':''}</p>}
+        {selected.events?.length > 0 && <details><summary>事务事件（{selected.events.length}条）</summary>{selected.events.map((e,i)=><p key={i}>{new Date(e.at).toLocaleString()} · {PHASE[e.phase] || e.phase}{e.note ? ' · '+e.note : ''}</p>)}</details>}
+        {selected.openAvailable && <button disabled={busy} onClick={() => openFolder(selected.id)}>打开已登记文件夹</button>}
+      </article>}
+    </article>
+  </section>;
+}

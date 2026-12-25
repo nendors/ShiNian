@@ -16,7 +16,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    window.__broadcast=()=>events.state?.(structuredClone(state));
    window.api={state:async()=>structuredClone(state),tasks:async()=>tasks(),recognition:async()=>({active:null,waiting:0,stopping:false}),onState:f=>(events.state=f,()=>delete events.state),onTasks:f=>(events.tasks=f,()=>delete events.tasks),onProgress:()=>()=>{},onRecognition:()=>()=>{},save:async patch=>{requests.push({save:patch});state={...state,...patch};return structuredClone(state)},preferences:async patch=>{requests.push({preferences:patch});state={...state,...patch};return structuredClone(state)},schedule:async schedule=>{state={...state,schedule};return structuredClone(state)},scan:async(preview,id)=>{requests.push({preview,id});return preview?Array.from({length:105},(_,i)=>({source:'C:/fixture/'+i+'.txt',target:'C:/dest/'+i+'.txt',action:'move',skipped:i===104?'需核验':undefined})):[]}};
   });
-  await p.goto(origin+'/');await p.locator('[data-tab="rules"]').click();await p.getByText('规则甲',{exact:true}).waitFor();
+  await p.goto(origin+'/');await p.locator('[data-tab="rules"]').click();await p.locator('#ruleList').getByText('规则甲',{exact:true}).waitFor();
   const rule=p.locator('.rule-card').filter({hasText:'规则甲'});await rule.getByRole('button',{name:'预览',exact:true}).click();await p.getByText('预览完成，共 105 项',{exact:false}).waitFor();
   assert.equal(await p.locator('#previewList .preview-item').count(),40);
   assert.match(await p.locator('#previewDialog').innerText(),/范围：规则甲/);

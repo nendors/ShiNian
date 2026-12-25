@@ -2,9 +2,11 @@ module.exports={
   appId:'com.hinto.shinian',
   productName:'ShiNian',
   directories:{output:`dist/v${require('./package.json').version}`},
-  files:['src/main/**/*','src/preload/**/*','src/shared/**/*','src/renderer-dist/**/*','assets/icon.png','assets/icon.ico','package.json','README.md','CHANGELOG.md'],
+  files:['src/main/**/*','!src/main/platform/macos/*.c','!src/main/platform/macos/*.m','!src/main/platform/posix/*.c','src/preload/**/*','src/shared/**/*','src/renderer-dist/**/*','assets/icon.png','assets/icon.ico','package.json','README.md','CHANGELOG.md','LICENSE.md','THIRD_PARTY_NOTICES.md'],
   asar:false,
   npmRebuild:false,
   win:{target:[{target:'nsis',arch:['x64']}],artifactName:'ShiNian-${version}-Setup.${ext}',icon:'assets/icon.ico'},
+  mac:{target:['dmg','zip'],artifactName:'ShiNian-${version}-mac-${arch}.${ext}',icon:'assets/icon.png',category:'public.app-category.utilities',identity:'-',hardenedRuntime:false,notarize:false},
+  linux:{executableName:'shinian',syncDesktopName:true,target:['AppImage','tar.gz'],artifactName:'ShiNian-${version}-linux-${arch}.${ext}',icon:'assets/icon.png',category:'Utility'},
   nsis:{oneClick:false,perMachine:false,allowToChangeInstallationDirectory:true,createDesktopShortcut:true,createStartMenuShortcut:true,shortcutName:'拾年',deleteAppDataOnUninstall:false,installerIcon:'assets/icon.ico',uninstallerIcon:'assets/icon.ico'},
 };

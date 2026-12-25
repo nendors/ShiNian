@@ -4,6 +4,7 @@ import HistoryModel from '../shared/task-history.js';
 import './styles/style.css';
 import './styles/components.css';
 import './styles/theme.css';
+import './styles/workspace-2.css';
 import { BackendProvider } from './backend.jsx';
 import { App } from './App.jsx';
 

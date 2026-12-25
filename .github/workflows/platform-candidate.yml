@@ -1,0 +1,204 @@
+name: Hazel native macOS and Linux verification
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'electron-builder.config.cjs'
+      - 'scripts/pack.cjs'
+      - 'scripts/build-native.cjs'
+      - 'src/main/private-quarantine.js'
+      - 'src/main/startup.js'
+      - 'src/main/rename-history.js'
+      - 'src/main/posix-xattrs.js'
+      - 'src/main/platform/posix/**'
+      - 'src/main/dates.js'
+      - 'src/main/platform/macos/**'
+      - 'src/main/apple-script-action.js'
+      - 'src/main/open-application.js'
+      - 'src/main/native-hidden-extension.js'
+      - 'src/main/mac-shortcuts-action.js'
+      - 'src/main/automator-action.js'
+      - 'src/main/workflow-wait.js'
+      - 'src/main/platform-link.js'
+      - 'scripts/start.js'
+      - 'tests/desktop/platform-install.cjs'
+      - '.github/workflows/platform-candidate.yml'
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: hazel-native-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {id: mac-arm64, runner: macos-15, arch: arm64, platform: mac}
+          - {id: mac-x64, runner: macos-15-intel, arch: x64, platform: mac}
+          - {id: linux-x64, runner: ubuntu-24.04, arch: x64, platform: linux}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Verify native OS, architecture and exact Node
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node -p 'process.versions.node')" = "$(tr -d '\r\n' < .nvmrc)"
+          test "$(node -p 'process.arch')" = "${{ matrix.arch }}"
+          node -p "process.platform + ' ' + process.arch + ' Node ' + process.version"
+          echo "TMPDIR=$(python3 -c 'import os;print(os.path.realpath(os.environ["RUNNER_TEMP"]))')" >> "$GITHUB_ENV"
+      - name: Install Linux graphical test prerequisites
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb dbus-x11
+      - run: npm ci --no-audit --no-fund
+      - name: Compile native macOS helper and configure actual Linux sandbox
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/build-native.cjs
+          if [ "${{ matrix.platform }}" = linux ]; then
+            node -e 'require("node:fs").writeFileSync(process.env.RUNNER_TEMP+"/hazel-electron-path",require("electron"))'
+            electron=$(cat "$RUNNER_TEMP/hazel-electron-path")
+            sandbox="$(dirname "$electron")/chrome-sandbox"
+            test -f "$sandbox"
+            sudo chown root:root "$sandbox"
+            sudo chmod 4755 "$sandbox"
+            stat -c '%U %a' "$sandbox"
+          fi
+      - name: Unit tests including an actual second-volume fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.platform }}" = mac ]; then
+            mount="$RUNNER_TEMP/hazel-cross-mount"
+            mkdir -p "$mount"
+            image="$RUNNER_TEMP/hazel-cross.dmg"
+            hdiutil create -size 128m -fs APFS -volname HazelCross "$image"
+            hdiutil attach -nobrowse -noautoopen -mountpoint "$mount" "$image" | tee "$RUNNER_TEMP/hazel-cross-attach.txt"
+            # Record the physical GPT device, not the synthesized APFS volume.
+            # The mountpoint can disappear after a partial detach (Intel runner).
+            device=$(awk '$1 ~ /^\/dev\/disk[0-9]+$/ && $2=="GUID_partition_scheme" {print $1}' "$RUNNER_TEMP/hazel-cross-attach.txt")
+            [[ "$device" =~ ^/dev/disk[0-9]+$ ]] || { echo 'Cannot identify unique fixture device'; exit 1; }
+            echo "Fixture physical device: $device"
+            # Disk Arbitration and Spotlight may briefly retain the synthetic
+            # disk after the last test process exits. Never force unmount or
+            # hide a failed test; retry only normal safe detach.
+            cleanup_cross_volume() {
+              local status=$? detached=0
+              trap - EXIT
+              for attempt in 1 2 3 4 5 6 7 8 9 10; do
+                # Only retry the exact device while attached to our exact image.
+                # If the image is already absent, do not touch a reused disk ID.
+                if ! hdiutil info -plist > "$RUNNER_TEMP/hazel-cross-info.plist"; then sleep 2; continue; fi
+                set +e
+                python3 - "$RUNNER_TEMP/hazel-cross-info.plist" "$image" "$device" <<'PYTHON'
+          import os,plistlib,sys
+          info,image,device=sys.argv[1:]
+          with open(info,'rb') as source:
+              images=plistlib.load(source)['images']
+          matches=[item for item in images if os.path.realpath(item.get('image-path',''))==os.path.realpath(image)]
+          if not matches:
+              sys.exit(3)
+          if len(matches)!=1 or not any(e.get('dev-entry')==device for e in matches[0]['system-entities']):
+              sys.exit(2)
+          sys.exit(0)
+          PYTHON
+                inspection=$?
+                set -e
+                if [ "$inspection" = 3 ]; then detached=1; break; fi
+                if [ "$inspection" != 0 ]; then echo 'Fixture identity changed; refusal to detach'; break; fi
+                if hdiutil detach "$device"; then detached=1; break; fi
+                sleep 3
+              done
+              if [ "$detached" != 1 ]; then
+                hdiutil info
+                exit 16
+              fi
+              exit "$status"
+            }
+            trap cleanup_cross_volume EXIT
+            HAZEL_CROSS_VOLUME_TEST_ROOT="$mount" npm test
+          else
+            HAZEL_CROSS_VOLUME_TEST_ROOT=/dev/shm npm test
+          fi
+      - run: npm run build:renderer
+      - name: Real desktop application smoke
+        shell: bash
+        run: |
+          if [ "${{ matrix.platform }}" = linux ]; then
+            xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- npm run test:desktop
+          else
+            npm run test:desktop
+          fi
+      - name: Build native candidate packages (not published, no developer signing)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run pack
+      - name: Packaged-resource smoke
+        shell: bash
+        run: |
+          if [ "${{ matrix.platform }}" = linux ]; then
+            xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- npm run test:packaged
+          else
+            npm run test:packaged
+          fi
+      - name: Actual installer / portable packages launch, organize and preserve history
+        shell: bash
+        env:
+          HAZEL_PLATFORM_ACCEPTANCE: '1'
+          HAZEL_NATIVE_REPORT: native-package-report.json
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          prefix="dist/v$version/ShiNian-$version-${{ matrix.id }}"
+          if [ "${{ matrix.platform }}" = linux ]; then
+            xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- node tests/desktop/platform-install.cjs "dist/v$version/ShiNian-$version-linux-x86_64.AppImage" "$prefix.tar.gz"
+          else
+            node tests/desktop/platform-install.cjs "$prefix.dmg" "$prefix.zip"
+          fi
+      - name: Checksum verified native packages
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib,pathlib,json,os
+          version=json.load(open('package.json'))['version']
+          target=pathlib.Path('dist')/('v'+version)
+          platform='${{ matrix.id }}'
+          prefix=f'ShiNian-{version}-{platform}'
+          names=[prefix+'.dmg',prefix+'.zip'] if platform.startswith('mac-') else [f'ShiNian-{version}-linux-x86_64.AppImage',prefix+'.tar.gz']
+          with open(target/f'SHA256SUMS-{platform}.txt','w',encoding='ascii') as out:
+            for name in names:
+              with open(target/name,'rb') as source:
+                out.write(hashlib.file_digest(source,'sha256').hexdigest()+'  '+name+'\n')
+          PYTHON
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ShiNian-native-${{ matrix.id }}
+          path: |
+            dist/v*/ShiNian-*-${{ matrix.id }}.dmg
+            dist/v*/ShiNian-*-${{ matrix.id }}.zip
+            dist/v*/ShiNian-*-linux-x86_64.AppImage
+            dist/v*/ShiNian-*-${{ matrix.id }}.tar.gz
+            dist/v*/SHA256SUMS-${{ matrix.id }}.txt
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-package-evidence-${{ matrix.id }}
+          path: native-package-report.json
+          if-no-files-found: warn
+          retention-days: 7

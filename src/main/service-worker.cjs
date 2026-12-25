@@ -7,6 +7,19 @@ function service(kind,options){
   if(kind==='index'){const {DuplicateIndex}=require('./duplicate-index');instance=new DuplicateIndex(options.file,progress);}
   else if(kind==='dates'){const {DateNormalizer}=require('./dates');instance=new DateNormalizer(progress,null,options);}
   else if(kind==='filesystem')instance=require('./filesystem-worker');
+  else if(kind==='history-archive'){
+    const {HistoryArchive}=require('./history-archive'),archive=new HistoryArchive(options.file);
+    instance={
+      observeText:(text,expectedId)=>archive.observeDurable(JSON.parse(text),expectedId),
+      prepareText:(text,expectedId,expectedDigest)=>archive.prepare(JSON.parse(text),{expectedId,expectedDigest}),
+      assertAnchor:(expectedId,expectedDigest)=>archive.assertAnchor(expectedId,expectedDigest),
+      commit:token=>archive.commit(token),
+      status:(expectedId)=>{if(expectedId!=null)archive.assertAnchor(expectedId);return archive.status();},
+      page:(generation,offset,expectedId)=>{if(expectedId!=null)archive.assertAnchor(expectedId);const snapshot=archive.latestCommitted(generation),start=Math.max(0,Math.min(snapshot.count,Math.floor(Number(offset)||0))),limit=20;
+        return {generation:snapshot.id,count:snapshot.count,offset:start,nextOffset:start+limit<snapshot.count?start+limit:null,rows:snapshot.history.slice(start,start+limit).map((h,i)=>({index:start+i,id:h.id||null,source:h.source||null,target:h.target||null,time:h.time||null,action:h.action||null,undoneAt:h.undoneAt||null,replacedAt:h.replacedAt||null,error:h.error||null,skipped:h.skipped||null}))};},
+      exportData:(generation,expectedId)=>{if(expectedId!=null)archive.assertAnchor(expectedId);const snapshot=archive.latestCommitted(generation);return {generation:snapshot.id,count:snapshot.count,digest:snapshot.digest,text:JSON.stringify({format:'shinian-history-archive',version:1,generation:snapshot.id,digest:snapshot.digest,count:snapshot.count,committedAt:snapshot.committedAt,history:snapshot.history},null,2)};}
+    };
+  }
   else throw new Error('未知的后台服务');
   instances.set(kind,instance);return instance;
 }

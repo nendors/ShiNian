@@ -34,7 +34,7 @@ function jpegWithExif(text) {
   return Buffer.concat([Buffer.from([0xFF, 0xD8]), header, app1, Buffer.from([0xFF, 0xD9])]);
 }
 
-test('同盘文件移动直接重命名，不复制数据且保留修改时间和撤销指纹', async t => {
+test('同盘普通文件以无覆盖链接移动，不复制内容且保留修改时间和撤销指纹', async t => {
   const root = await fixture(t);
   const source = path.join(root, 'a.txt');
   await fs.writeFile(source, 'fast move');

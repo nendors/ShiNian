@@ -1,0 +1,16 @@
+import React,{useState} from 'react';
+import {useBackend} from '../backend.jsx';
+function bytes(n){if(!Number.isFinite(n))return '未知';return n>=1024**3?(n/1024**3).toFixed(2)+' GB':n>=1024**2?(n/1024**2).toFixed(1)+' MB':Math.round(n/1024)+' KB';}
+export function RecycleReviewPanel(){
+ const backend=useBackend(),[days,setDays]=useState(30),[limitGB,setLimit]=useState(5),[result,setResult]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[page,setPage]=useState(0);
+ async function check(){if(busy)return;setBusy(true);setError('');setPage(0);try{setResult(await backend.reviewRecycle({days:Number(days),limitGB:Number(limitGB)}));}catch(e){setError(e.message);setResult(null);}finally{setBusy(false);}}
+ return <article className="panel"><h3>系统回收站保留检查</h3><p>仅在主动点击后读取本机回收站元数据，不自动删除或清空。按实际删除日期筛选，容量仅作预警；未知日期不列入超龄候选。</p>
+ <div className="form-grid"><label>保留天数<input type="number" min={1} max={3650} value={days} onChange={e=>setDays(e.target.value)}/></label><label>容量预警（GB）<input type="number" min={0.1} max={10000} step={0.1} value={limitGB} onChange={e=>setLimit(e.target.value)}/></label></div>
+ <button disabled={busy} onClick={check}>{busy?'检查系统元数据…':'只读检查'}</button>
+ {result?.supported===false&&<p>{result.reason}</p>}
+ {result?.supported&&<><p>系统总量：{result.totalCount} 项 · {bytes(result.totalBytes)}；{result.overLimit?'超过预警阈值':'未超过预警阈值'}。</p><p>检查时保留 {result.days} 天 · 已读取 {result.scanned} 项 · {result.complete?'完整枚举':'部分/不稳定枚举，不据此推定全部'} · 未知日期/不可读 {result.unknownCount} 项。</p><p>超龄候选：{result.candidates.length} 项 · 已知大小 {bytes(result.knownOldBytes)} · {result.unknownOldSize} 项大小未知，不保证删除能释放该空间。</p>
+ {result.candidates.slice(page*12,page*12+12).map((item,index)=><div key={page*12+index} className="rule-card"><strong>{item.name}</strong><p>{item.from||'原位置未知'} · {item.directory?'文件夹':'文件'} · {bytes(item.bytes)} · 删除日期 {new Date(item.deleted).toLocaleString()}</p></div>)}
+ <div className="actions"><button disabled={page===0} onClick={()=>setPage(page-1)}>上一页</button><button disabled={(page+1)*12>=result.candidates.length} onClick={()=>setPage(page+1)}>下一页</button><button onClick={async()=>{try{await backend.openRecycle();}catch(e){setError(e.message);}}}>打开系统回收站，人工核对处理</button></div>
+ <small>检查结果仅显示在本机界面，不上传。系统回收站中的永久删除由用户自行确认。</small></>}
+ {error&&<p role="alert">{error}</p>}</article>;
+}

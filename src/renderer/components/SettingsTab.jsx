@@ -1,4 +1,7 @@
 import React from 'react';
+import {AppSweepPanel} from './AppSweepPanel.jsx';
+import {RecycleReviewPanel} from './RecycleReviewPanel.jsx';
+import {SyncProtectionPanel} from './SyncProtectionPanel.jsx';
 
 export function SettingsTab({ hidden, state, onSavePreferences, onSaveDatePolicy }) {
   const updatePref = patch => onSavePreferences(patch);
@@ -31,9 +34,10 @@ export function SettingsTab({ hidden, state, onSavePreferences, onSaveDatePolicy
             开机自动启动
             <p id="startupHint">
               {state.startupAvailable
-                ? '登录 Windows 后启动到通知区。'
-                : '开发环境不注册自启动；请在 Windows 打包版中启用。'}
+                ? (state.startupPlatform==='darwin'?'登录 macOS 时注册系统登录项；需系统设置允许，未公证版本可能无法注册。':state.startupPlatform==='linux'?'通过当前桌面的 XDG 登录启动配置，使用本机稳定的程序路径。':'登录 Windows 后启动到通知区。')
+                : '开发环境不注册自启动；请在受支持的正式打包版中启用。'}
             </p>
+            {state.startupStatus==='requires-approval'&&<p>等待 macOS 系统批准登录项。</p>}
           </div>
           <input
             id="startupEnabled"
@@ -46,12 +50,15 @@ export function SettingsTab({ hidden, state, onSavePreferences, onSaveDatePolicy
         <p>关闭工作台会隐藏到通知区。需要结束运行时，请在托盘菜单选择「退出拾年」。</p>
       </article>
 
+      <SyncProtectionPanel state={state} onSavePreferences={onSavePreferences}/>
+      <RecycleReviewPanel/>
+      <AppSweepPanel/>
       <article className="panel">
         <h3>日期归档</h3>
         <label className="preference-row">
           <div>
             按文件名中的年份归档
-            <p>仅当文件名包含「YYYY年」（如「2024年_发票.pdf」）时优先按该年份归档；不含「年」字样或关闭时按文件日期归档。</p>
+            <p>仅当文件名包含「YYYY年」（如「2024年_发票.pdf」）时优先按该年份归档；不含「年」字样或关闭时按文件日期归档。{state.startupPlatform==='linux'?' Linux 原生文件系统通常不允许写创建日期，仅根据名称归档，不伪造文件系统创建时间。':''}</p>
           </div>
           <input
             id="date_enabled"

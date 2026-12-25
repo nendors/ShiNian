@@ -1,0 +1,49 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
+const {IncrementalSync,buildSyncPlan}=require('../../src/main/incremental-sync'),{configureRecoveryRegistry,listRecoveryTransactions}=require('../../src/main/recovery-registry');
+async function fixture(t){
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-incremental-')),source=path.join(root,'source'),target=path.join(root,'target'),trashDir=path.join(root,'trash');await fs.mkdir(source);await fs.mkdir(target);await fs.mkdir(trashDir);configureRecoveryRegistry(path.join(root,'recovery'));
+ const cfg={history:[],syncProtectedRoots:[],watches:[]},recycled=[];let failSave=false,saves=0;
+ const sync=new IncrementalSync({settings:()=>cfg,history:()=>cfg.history,save:async()=>{saves++;if(failSave)throw Error('synthetic history crash');},trash:async file=>{const moved=path.join(trashDir,String(recycled.length));await fs.rename(file,moved);recycled.push(moved);},cloudCheck:async()=>new Set()});
+ t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));return{root,source,target,trashDir,cfg,recycled,sync,saves:()=>saves,setFail:value=>{failSave=value;}};
+}
+const task={id:'sync',label:'同步测试'};
+test('incremental preview is read only; missing nested files copy, equal bytes and unrelated target remain, preview repeat does not duplicate',async t=>{
+ const f=await fixture(t),nested=path.join(f.source,'nested');await fs.mkdir(nested);await fs.writeFile(path.join(nested,'a.txt'),'source original');await fs.writeFile(path.join(f.source,'same.txt'),'equal');await fs.writeFile(path.join(f.target,'same.txt'),'equal');await fs.writeFile(path.join(f.target,'extra.txt'),'keep');
+ const before=await f.sync.preview(f.source,f.target);assert.deepEqual(before.counts,{add:1,update:0,same:1,conflict:0,extra:1});assert.equal(f.saves(),0);await assert.rejects(fs.access(path.join(f.target,'nested')));
+ const result=await f.sync.confirm(before.token,task);assert.equal(result.copied,1);assert.equal(result.blocked,0);assert.equal(await fs.readFile(path.join(f.target,'nested','a.txt'),'utf8'),'source original');assert.equal(await fs.readFile(path.join(f.source,'nested','a.txt'),'utf8'),'source original');assert.equal(await fs.readFile(path.join(f.target,'extra.txt'),'utf8'),'keep');
+ assert.equal(f.cfg.history[0].localSync.relative,path.join('nested','a.txt'));assert.deepEqual((await f.sync.preview(f.source,f.target)).counts,{add:0,update:0,same:2,conflict:0,extra:1});
+});
+test('only explicitly enabled verified managed target is updated; prior target version remains recoverable and source is retained',async t=>{
+ const f=await fixture(t),source=path.join(f.source,'a.txt'),target=path.join(f.target,'a.txt');await fs.writeFile(source,'version one');
+ let p=await f.sync.preview(f.source,f.target);await f.sync.confirm(p.token,task);await fs.writeFile(source,'version two');
+ p=await f.sync.preview(f.source,f.target,false);assert.equal(p.counts.conflict,1);assert.equal(await fs.readFile(target,'utf8'),'version one');
+ p=await f.sync.preview(f.source,f.target,true);assert.equal(p.counts.update,1);
+ const r=await f.sync.confirm(p.token,task);assert.equal(r.updated,1);assert.equal(r.blocked,0);assert.equal(await fs.readFile(source,'utf8'),'version two');assert.equal(await fs.readFile(target,'utf8'),'version two');assert.equal(await fs.readFile(f.recycled[0],'utf8'),'version one');assert.ok(f.cfg.history[1].replacedAt);assert.equal(f.cfg.history[0].pendingRecycle.length,0);
+ await fs.writeFile(target,'user edit');await fs.writeFile(source,'version three');p=await f.sync.preview(f.source,f.target,true);assert.equal(p.counts.conflict,1);assert.equal(p.counts.update,0);assert.equal(await fs.readFile(target,'utf8'),'user edit');
+});
+test('changed source and target after preview cannot be overwritten; unrelated actual eligible file succeeds',async t=>{
+ const f=await fixture(t),a=path.join(f.source,'a.txt'),b=path.join(f.source,'b.txt'),c=path.join(f.source,'c.txt');await fs.writeFile(a,'a');await fs.writeFile(b,'b');await fs.writeFile(c,'c');
+ const p=await f.sync.preview(f.source,f.target);await fs.writeFile(path.join(f.target,'a.txt'),'competing');await fs.writeFile(b,'new b');
+ const r=await f.sync.confirm(p.token,task);assert.equal(r.copied,1);assert.equal(r.blocked,2);assert.equal(await fs.readFile(path.join(f.target,'a.txt'),'utf8'),'competing');assert.equal(await fs.readFile(b,'utf8'),'new b');await assert.rejects(fs.access(path.join(f.target,'b.txt')));assert.equal(await fs.readFile(path.join(f.target,'c.txt'),'utf8'),'c');
+});
+test('unmanaged existing target never overwritten and case-variant intermediate directory conflict remains',async t=>{
+ const f=await fixture(t);await fs.mkdir(path.join(f.source,'new'));await fs.mkdir(path.join(f.target,'NEW'));await fs.writeFile(path.join(f.source,'new','x.txt'),'new');await fs.writeFile(path.join(f.source,'a.txt'),'source');await fs.writeFile(path.join(f.target,'a.txt'),'target');
+ const p=await f.sync.preview(f.source,f.target,true);assert.equal(p.counts.conflict,2);assert.equal(p.counts.update,0);await f.sync.confirm(p.token,task);assert.equal(await fs.readFile(path.join(f.target,'a.txt'),'utf8'),'target');assert.deepEqual(await fs.readdir(path.join(f.target,'NEW')),[]);
+});
+test('protected/overlapping/monitored-output folders fail before reads; failure to save history retains recovery evidence and source bytes',async t=>{
+ const f=await fixture(t);await assert.rejects(buildSyncPlan(f.source,f.source),/不重叠/);f.cfg.syncProtectedRoots=[f.target];await assert.rejects(f.sync.preview(f.source,f.target),/同步保护/);f.cfg.syncProtectedRoots=[];f.cfg.watches=[f.target];await assert.rejects(f.sync.preview(f.source,f.target),/自动整理/);f.cfg.watches=[];
+ const src=path.join(f.source,'a.txt'),dest=path.join(f.target,'a.txt');await fs.writeFile(src,'recoverable');const p=await f.sync.preview(f.source,f.target);f.setFail(true);await assert.rejects(f.sync.confirm(p.token,task),/history crash/);assert.equal(await fs.readFile(src,'utf8'),'recoverable');assert.equal(await fs.readFile(dest,'utf8'),'recoverable');const rows=await listRecoveryTransactions({});assert.ok(rows.transactions.some(row=>row.operation==='verified-copy'));
+});
+
+test('explicit empty-folder sync preserves existing directories and temp downloads; default does not create empty folders',async t=>{
+ const f=await fixture(t);await fs.mkdir(path.join(f.source,'parent','empty'),{recursive:true});await fs.mkdir(path.join(f.source,'existing'));await fs.mkdir(path.join(f.target,'existing'));await fs.writeFile(path.join(f.target,'existing','retain.txt'),'keep');await fs.writeFile(path.join(f.source,'unfinished.crdownload'),'partial');
+ let p=await f.sync.preview(f.source,f.target,false);assert.equal(p.counts.add,0);assert.equal(p.counts.ignored,1);await f.sync.confirm(p.token,task);await assert.rejects(fs.access(path.join(f.target,'parent')));
+ p=await f.sync.preview(f.source,f.target,false,true);assert.equal(p.counts.add,1);assert.equal(p.counts.emptyFolders,1);assert.equal(p.counts.same,1);assert.equal(p.counts.ignored,1);
+ const result=await f.sync.confirm(p.token,task);assert.equal(result.copied,1);assert.equal(result.copiedFolders,1);assert.deepEqual(await fs.readdir(path.join(f.target,'parent','empty')),[]);assert.deepEqual(await fs.readdir(path.join(f.source,'parent','empty')),[]);assert.equal(await fs.readFile(path.join(f.target,'existing','retain.txt'),'utf8'),'keep');await assert.rejects(fs.access(path.join(f.target,'unfinished.crdownload')));
+});
+test('empty-folder preview refuses if directory gains a new file or competing target exists before confirmation',async t=>{
+ const f=await fixture(t);await fs.mkdir(path.join(f.source,'one'));await fs.mkdir(path.join(f.source,'two'));const p=await f.sync.preview(f.source,f.target,false,true);assert.equal(p.counts.emptyFolders,2);
+ await fs.writeFile(path.join(f.source,'one','arrived.txt'),'preserve');await fs.writeFile(path.join(f.target,'two'),'competitor');
+ const r=await f.sync.confirm(p.token,task);assert.equal(r.copied,0);assert.equal(r.blocked,2);await assert.rejects(fs.access(path.join(f.target,'one')));assert.equal(await fs.readFile(path.join(f.target,'two'),'utf8'),'competitor');
+});

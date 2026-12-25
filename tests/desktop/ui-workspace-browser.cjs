@@ -1,0 +1,44 @@
+'use strict';
+// Real built renderer with test-only fixture backend. This checks responsive
+// layout/controls, not real IPC or filesystem operations.
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{chromium}=require('playwright'),{performance}=require('node:perf_hooks');
+(async()=>{
+ const dir=path.resolve(__dirname,'../../src/renderer-dist'),origin='https://hazel-ui-fixture.test';
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,args:['--no-sandbox','--disable-dev-shm-usage']});
+ try{
+  for(const viewport of [{width:1280,height:720},{width:1440,height:900},{width:1920,height:1080}]){
+   const page=await browser.newPage({viewport}),errors=[],latencies=[];page.on('pageerror',e=>errors.push(e.message));
+   await page.route(origin+'/**',route=>{const file=path.resolve(dir,new URL(route.request().url()).pathname.slice(1)||'index.html');if(!file.startsWith(dir+path.sep)||!fs.existsSync(file))return route.fulfill({status:404});return route.fulfill({body:fs.readFileSync(file),contentType:file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html'});});
+   await page.addInitScript(()=>{
+    const rules=Array.from({length:26},(_,i)=>({id:'r'+i,name:'测试规则 '+String(i).padStart(2,'0'),enabled:i%2===0,kind:'any',action:'move',grouping:'year',sources:['D:/测试/长目录名/来源'+i],keywords:[]}));
+    let state={theme:'light',paused:true,rules,watches:rules.map(r=>r.sources[0]),history:[{id:'a',source:'D:/测试/文件.pdf',target:'D:/归档/文件.pdf',time:new Date().toISOString(),action:'move'},{id:'b',source:'D:/测试/锁定.xlsx',verificationPending:true,skipped:'文件被占用',time:new Date().toISOString()}],destination:'D:/测试归档',keywords:[],schedule:{mode:'interval',minutes:30,time:'09:00'}};
+    const events={},noop=()=>()=>{};
+    window.api={state:async()=>structuredClone(state),tasks:async()=>({busy:false,waiting:0,tasks:[]}),recognition:async()=>({active:null,waiting:0}),onState:f=>(events.state=f,()=>{}),onTasks:noop,onRecognition:noop,onProgress:noop,save:async p=>(state={...state,...p},structuredClone(state)),preferences:async p=>(state={...state,...p},structuredClone(state)),recoveryList:async()=>({transactions:[],totalRegistrations:0,invalid:[]}),nameReviewList:async()=>({total:1,items:[{id:'a',name:'未命名.pdf',file:'D:/测试/未命名.pdf',reason:'默认名称'}]}),nameReviewPrepare:async()=>({token:'fixture',originalName:'未命名.pdf',options:[{style:'title',name:'归档通知.pdf'}],reason:'明确标题',excerpt:'演示本地文本'}),nameReviewConfirm:async(token,name)=>{window.__confirmedName=name;return{updated:{id:'a'},learned:false}},versionReviewList:async()=>({total:1,offset:0,groups:[{key:'v',baseName:'方案.pdf',folder:'D:/测试',items:[{id:'a',name:'方案.pdf'},{id:'b',name:'方案(1).pdf'}]}]}),versionReviewCompare:async()=>({identical:false,left:{name:'方案.pdf',file:'D:/测试/方案.pdf',size:100,modifiedAt:new Date().toISOString(),labels:[]},right:{name:'方案(1).pdf',file:'D:/测试/方案(1).pdf',size:200,modifiedAt:new Date().toISOString(),labels:['编号 1']},advice:'内容不同',issues:[]})};
+    window.__setTheme=theme=>{state={...state,theme};events.state?.(structuredClone(state));};
+   });
+   await page.goto(origin+'/');await page.locator('#destination').filter({hasText:'D:/测试归档'}).waitFor();
+   assert.equal(await page.locator('#count').innerText(),'1');assert.equal(await page.locator('.nav-count').innerText(),'1');
+   await page.getByRole('button',{name:'查看待办记录 →'}).click();await page.locator('#history .filter-pill[data-filter=todo].active').waitFor();
+   for(const theme of ['light','dark']){
+    await page.evaluate(theme=>window.__setTheme(theme),theme);await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,theme);
+    for(const tab of ['overview','rules','history','names','versions','recovery','settings']){
+     const start=performance.now();await page.locator('[data-tab="'+tab+'"]').click();await page.locator('#'+tab).waitFor({state:'visible'});latencies.push(performance.now()-start);
+     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),viewport.width+' '+theme+' '+tab+' horizontal overflow');
+    }
+   }
+   await page.locator('[data-tab="names"]').click();await page.getByRole('button',{name:/未命名.pdf/}).click();await page.getByText('演示本地文本').waitFor();assert.equal(await page.evaluate(()=>window.__confirmedName),undefined);await page.getByRole('button',{name:'确认安全改名'}).click();assert.equal(await page.evaluate(()=>window.__confirmedName),'归档通知.pdf');
+   await page.locator('[data-tab="versions"]').click();await page.getByRole('button',{name:/方案.pdf · 2 个候选/}).click();await page.getByRole('button',{name:'本地比较内容'}).click();await page.getByText('内容不同',{exact:true}).first().waitFor();
+   await page.locator('[data-tab="rules"]').click();assert.equal(await page.locator('#ruleList .rule-card').count(),12);
+   await page.getByLabel('搜索规则').fill('25');assert.equal(await page.locator('#ruleList .rule-card').count(),1);
+   assert.match(await page.locator('#ruleList').innerText(),/测试规则 25/);
+   await page.getByLabel('搜索规则').fill('');await page.getByLabel('筛选规则状态').selectOption('enabled');
+   assert.equal(await page.locator('#ruleList .rule-card').count(),12);await page.getByRole('button',{name:'下一页',exact:true}).click();assert.equal(await page.locator('#ruleList .rule-card').count(),1);
+   await page.getByLabel('筛选规则状态').selectOption('all');await page.locator('#ruleList .rule-card').first().getByRole('button',{name:'编辑',exact:true}).click();
+   const dialog=page.locator('#editor[open]');await dialog.waitFor();await dialog.getByRole('button',{name:'动作',exact:true}).click();
+   assert.ok(await dialog.locator('#ruleActionSection').isVisible());await page.locator('#cancelEdit').click();await dialog.waitFor({state:'hidden'});
+   const nav=page.locator('[data-tab="overview"]');await nav.focus();assert.equal(await nav.evaluate(el=>document.activeElement===el),true);await page.keyboard.press('Enter');await page.locator('#overview').waitFor();
+   assert.deepEqual(errors,[]);latencies.sort((a,b)=>a-b);console.log('PASS',viewport.width+'x'+viewport.height,'light/dark, all seven views, 26 rules, filtering, pagination and keyboard; fixture Playwright round-trip navigation P95 ms',latencies[Math.ceil(latencies.length*.95)-1].toFixed(1));
+   await page.close();
+  }
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exit(1)});
