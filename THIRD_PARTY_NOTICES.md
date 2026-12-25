@@ -2,7 +2,7 @@
 
 拾年（ShiNian）为独立开发的本地文件整理工具，与 Noodlesoft 或其 Hazel 产品无隶属、授权或背书关系。技术文档中对其他产品的提及仅用于功能比较。第三方商标分别归各自权利人。
 
-本项目自有源代码沿用 package.json 声明的 ISC 许可证，详见 [LICENSE.md](LICENSE.md)。依赖项分别按其上游许可证授权，不被项目许可替代。以下锁定清单依据对应版本的 package-lock.json；平台专属可选组件仅在相应系统安装。JSZip 选择 MIT 许可分支；OCR 语言包的包装代码声明 MIT，上游 Tesseract 语言模型适用 Apache-2.0（[tessdata](https://github.com/tesseract-ocr/tessdata/blob/main/LICENSE)）。Electron、Chromium、Skia、原生二进制及其传递依赖应保留原许可证及通知。公开源代码不包含下载的第三方依赖或用户数据，正式二进制发行前需复核实际打包的依赖、许可证文本和原生组件 SBOM，不以此清单冒充完整法律审计。
+本项目 2.0 起自有源代码采用 package.json 声明的 GPL-3.0-only 许可证，详见 [LICENSE.md](LICENSE.md)。既有 ISC 发布及其原版权通知继续有效，见 [旧版 ISC 声明](licenses/ShiNian-1.x-ISC.txt)。依赖项分别按其上游许可证授权，不被项目许可替代。以下锁定清单依据对应版本的 package-lock.json；平台专属可选组件仅在相应系统安装。JSZip 选择 MIT 许可分支；OCR 语言包的包装代码声明 MIT，上游 Tesseract 语言模型适用 Apache-2.0（[tessdata](https://github.com/tesseract-ocr/tessdata/blob/main/LICENSE)）。Electron、Chromium、Skia、原生二进制及其传递依赖应保留原许可证及通知。公开源代码不包含下载的第三方依赖或用户数据，正式二进制发行前需复核实际打包的依赖、许可证文本和原生组件 SBOM，不以此清单冒充完整法律审计。
 
 | 运行时依赖 | 版本 | npm 声明或已核对上游许可 |
 |---|---|---|

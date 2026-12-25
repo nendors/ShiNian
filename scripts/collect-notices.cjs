@@ -55,6 +55,7 @@ function collect(project=root){
   summary.push({name:pkg.name,version:pkg.version,declared:record.license||pkg.license||'see included LICENSE',notices:licenseFiles,supplement:supplement.length,sbom:notices.some(n=>n.label.endsWith('sbom.cdx.json'))});
  }
  add('ShiNian repository license',path.join(project,'LICENSE.md'));
+ add('ShiNian legacy ISC copyright and permission notice',path.join(project,'licenses','ShiNian-1.x-ISC.txt'));
  add('ShiNian third-party attribution',path.join(project,'THIRD_PARTY_NOTICES.md'));
  add('Supplemental license sources',path.join(project,'licenses','README.md'));
  const header='ShiNian — bundled third-party license and notice evidence\nRuntime packages installed for this build: '+summary.length+'\nElectron and Chromium notices are distributed with the standard Electron runtime. Native SBOM records, where provided, supplement these texts; a separate native transitive license review remains necessary before formal distribution.\n'+summary.map(x=>x.name+'@'+x.version+' | '+x.declared+' | '+x.notices+' license/notice files, '+x.supplement+' supplements'+(x.sbom?', SBOM':'')).join('\n')+'\n';

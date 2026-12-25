@@ -2,7 +2,7 @@ module.exports={
   appId:'com.hinto.shinian',
   productName:'ShiNian',
   directories:{output:`dist/v${require('./package.json').version}`},
-  files:['src/main/**/*','!src/main/platform/macos/*.c','!src/main/platform/macos/*.m','!src/main/platform/posix/*.c','src/preload/**/*','src/shared/**/*','src/renderer-dist/**/*','assets/icon.png','assets/icon.ico','package.json','README.md','CHANGELOG.md','LICENSE.md','THIRD_PARTY_NOTICES.md'],
+  files:['src/main/**/*','!src/main/platform/macos/*.c','!src/main/platform/macos/*.m','!src/main/platform/posix/*.c','src/preload/**/*','src/shared/**/*','src/renderer-dist/**/*','assets/icon.png','assets/icon.ico','package.json','README.md','CHANGELOG.md','LICENSE.md','licenses/ShiNian-1.x-ISC.txt','THIRD_PARTY_NOTICES.md'],
   extraResources:[{from:'artifacts/THIRD_PARTY_LICENSES.txt',to:'THIRD_PARTY_LICENSES.txt'}],
   asar:false,
   npmRebuild:false,

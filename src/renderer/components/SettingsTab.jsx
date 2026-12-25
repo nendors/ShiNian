@@ -92,6 +92,11 @@ export function SettingsTab({ hidden, state, onSavePreferences, onSaveDatePolicy
           />
         </label>
       </article>
+      <article className="panel">
+        <h3>关于拾年 · 开源许可</h3>
+        <p>Copyright © 2026 ShiNian contributors. 2.0 起采用 GNU General Public License v3.0（GPL-3.0-only）。本软件按现状提供，不附带担保；你可以依许可证重新分发和修改。</p>
+        <p>完整许可证、旧版 ISC 版权及第三方许可声明均随安装包提供。对应版本源码及构建说明：github.com/nendors/ShiNian/releases。</p>
+      </article>
     </section>
   );
 }
