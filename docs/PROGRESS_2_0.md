@@ -14,3 +14,6 @@
 - 公开候选 06ab14b 自有代码改为 GPL-3.0-only。Windows 467项（446通过、21平台跳过）及覆盖升级通过；Linux 467项（451通过、16跳过）与Mac ARM 467项（450通过、17跳过）通过实际安装；Mac Intel 初次原生 Automator 测试超过60秒，单独复验，不提高超时门槛。不同提交的测试不可拼接成正式验收。[Windows升级](https://github.com/nendors/ShiNian/actions/runs/51838095485)、[原生三架构](https://github.com/nendors/ShiNian/actions/runs/51838095502)。
 
 06ab14b 的 Mac Intel 原生 Automator 单项失败后，在同一提交仅重试失败的任务（未改60秒限制）：第二次真实合成工作流10.879秒，467项450通过、17平台跳过、0失败，真实DMG/ZIP安装、迁移及撤销与本次构建许可证据一致；两次桌面全局P95 164.1/134ms。首次失败保留原始记录。至此 GPL-3.0-only 同一提交四架构候选已完成实际原生安装验证，仍不等同正式全门禁。
+
+- 公开候选 6d4fd151 的第二轮[真实两小时长压](https://github.com/nendors/ShiNian/actions/runs/51819501619)完成：7202秒、初始10000文件、监控10120、2377轮询、480真实事务/480历史/960输出、120重复阻断、120真实变更、11重启、0错误/0校准差异，最长轮询382ms、初扫970ms。仅属于该提交。下一轮535c9784已实际启动。
+- 最新 GPL 候选 de6d15f：Windows 470项447通过/23平台跳过；Linux 470项454通过/16跳过；Mac Intel/ARM 各470项453通过/17跳过，全部0失败。Windows 1.4覆盖升级与卸载重装保留历史/规则/索引，实际保护目录保留来源且远端状态未验证；Mac两架构安装后的主废纸篓只读统计实际完整，App清单各有12个未知别名导致保守拒绝写基线；Linux隔离回收站原件和元数据保留。四架构实际安装包证据：[Windows](https://github.com/nendors/ShiNian/actions/runs/51844018827)、[Mac/Linux](https://github.com/nendors/ShiNian/actions/runs/51844018784)。此为同一提交的可安装开发候选，仍不等同正式发行。

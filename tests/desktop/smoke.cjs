@@ -113,6 +113,8 @@ app.whenReady().then(async()=>{
       if(!dropped.queued||legacy.error||text.error||legacy.skipped||text.skipped)throw new Error('连续拖放未正确排队归档：'+JSON.stringify({queued:dropped.queued,legacyError:legacy.error,legacySkipped:legacy.skipped,textError:text.error,textSkipped:text.skipped}));
       const review=await main.webContents.executeJavaScript(`(async()=>({preview:await api.nameReviewPrepare(${JSON.stringify(text.id)}),list:await api.nameReviewList({mode:'all'})}))()`);
       if(!review.preview.offline||!review.preview.excerpt.includes('different plain file contents')||!review.list.items.some(i=>i.id===text.id))throw new Error('Real local name preview or candidate list failed');
+      const releaseUI=await main.webContents.executeJavaScript("(async()=>({version:(await api.publicReleaseInfo()).current,check:typeof api.publicReleaseCheck==='function',page:typeof api.publicReleasePage==='function',text:document.querySelector('#releaseCheckPanel')?.textContent}))()");
+      if(releaseUI.version!==app.getVersion()||!releaseUI.check||!releaseUI.page||!releaseUI.text?.includes('不后台检查'))throw new Error('Manual release panel or exact local version unavailable');
       const scanUI=await main.webContents.executeJavaScript("typeof api.nameReviewChooseFolder==='function'&&typeof api.nameReviewRescan==='function'&&!!document.querySelector('#names select[aria-label=\"候选来源\"]')");
       if(!scanUI)throw new Error('Explicit name scan picker/scope not available');
       const versionUI=await main.webContents.executeJavaScript(`(async()=>({comparison:await api.versionReviewCompare(${JSON.stringify(legacy.id)},${JSON.stringify(text.id)}),archive:typeof api.versionReviewArchivePrepare==='function'&&typeof api.versionReviewArchiveConfirm==='function'}))()`);

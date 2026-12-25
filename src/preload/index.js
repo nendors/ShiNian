@@ -7,6 +7,9 @@ function subscribe(channel, callback) {
 }
 
 contextBridge.exposeInMainWorld('api', {
+  publicReleaseInfo:()=>ipcRenderer.invoke('publicReleaseInfo'),
+  publicReleaseCheck:()=>ipcRenderer.invoke('publicReleaseCheck'),
+  publicReleasePage:()=>ipcRenderer.invoke('publicReleasePage'),
   appSweepCapture:()=>ipcRenderer.invoke('appSweepCapture'),
   appSweepReview:()=>ipcRenderer.invoke('appSweepReview'),
   appSweepLocate:token=>ipcRenderer.invoke('appSweepLocate',token),

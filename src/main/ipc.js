@@ -53,6 +53,15 @@ function registerIpc({
   const ruleSyncSession=new(require('./rule-sync').RuleSyncSession)();
   const nameReview=new NameReview({history:()=>configStore.config.history,recognizer:contentRecognizer,dataDirectory:app.getPath('userData'),settings:()=>configStore.config,saveHistory:()=>configStore.save(),broadcast});
   const versionReview=new VersionReview({history:()=>configStore.config.history,recognizer:contentRecognizer,settings:()=>configStore.config,nameReview,saveHistory:()=>configStore.save(),broadcast});
+  // A fixed public release check is initiated only by an explicit button;
+  // external URLs cannot be supplied by the renderer.
+  let releaseCheck=null;
+  ipcMain.handle('publicReleaseInfo',()=>({current:app.getVersion()}));
+  ipcMain.handle('publicReleaseCheck',()=>{
+    if(!releaseCheck)releaseCheck=require('./release-check').checkRelease(app.getVersion()).finally(()=>{releaseCheck=null;});
+    return releaseCheck;
+  });
+  ipcMain.handle('publicReleasePage',()=>shell.openExternal(require('./release-check').RELEASES));
   ipcMain.handle('versionReviewList',(_,options)=>versionReview.list(options));
   ipcMain.handle('versionReviewCompare',(_,a,b)=>versionReview.compare(String(a),String(b)));
   ipcMain.handle('versionReviewArchivePrepare',async(_,comparisonId,side)=>{

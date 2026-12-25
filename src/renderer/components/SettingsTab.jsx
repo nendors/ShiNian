@@ -1,4 +1,5 @@
 import React from 'react';
+import {ReleaseCheckPanel} from './ReleaseCheckPanel.jsx';
 import {AppSweepPanel} from './AppSweepPanel.jsx';
 import {RecycleReviewPanel} from './RecycleReviewPanel.jsx';
 import {SyncProtectionPanel} from './SyncProtectionPanel.jsx';
@@ -92,6 +93,7 @@ export function SettingsTab({ hidden, state, onSavePreferences, onSaveDatePolicy
           />
         </label>
       </article>
+      <ReleaseCheckPanel/>
       <article className="panel">
         <h3>关于拾年 · 开源许可</h3>
         <p>Copyright © 2026 ShiNian contributors. 2.0 起采用 GNU General Public License v3.0（GPL-3.0-only）。本软件按现状提供，不附带担保；你可以依许可证重新分发和修改。</p>

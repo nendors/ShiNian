@@ -24,6 +24,8 @@ on:
       - 'src/main/recycle-review.js'
       - 'src/main/linux-trash-review.js'
       - 'src/main/mac-trash-review.js'
+      - 'src/main/release-check.js'
+      - 'tests/unit/release-check.test.js'
       - 'tests/unit/mac-trash-review.test.js'
       - 'src/main/app-sweep-review.js'
       - 'src/main/mac-app-sweep.js'
