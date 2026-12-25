@@ -40,3 +40,12 @@ test('incomplete Mac inventory keeps bounded reason counts, never derives residu
  const file=path.join(r,'baseline.sqlite'),review=new AppSweepReview(file,{platform:'darwin',probe:async()=>inventory,roots:[]});
  assert.equal((await review.review()).diagnostics.nonDirectoryBundles,1);await assert.rejects(review.capture(),/不完整/);await assert.rejects(fs.stat(file),{code:'ENOENT'});
 });
+
+test('only direct aliases to independently verified same-root bundles are deduplicated; chains and outside targets fail closed',{skip:process.platform==='win32'},async t=>{
+ const r=await root(t),a=path.join(r,'Applications');await fs.mkdir(a);const actual=await app(a,'Original','org.example.local');
+ await fs.symlink('Original.app',path.join(a,'Relative.app'));await fs.symlink(actual,path.join(a,'Absolute.app'));
+ const verified=await probeMac({roots:[a],extract});assert.equal(verified.complete,true);assert.equal(verified.apps.length,1);assert.equal(verified.diagnostics.localAliases,2);
+ let calls=0;await fs.symlink('Relative.app',path.join(a,'Chain.app'));await fs.symlink(path.join(r,'Outside.app'),path.join(a,'External.app'));await app(r,'Outside','org.example.outside');
+ const incomplete=await probeMac({roots:[a],extract:async bytes=>{calls++;return extract(bytes);}});assert.equal(incomplete.complete,false);assert.equal(incomplete.diagnostics.localAliases,2);assert.equal(incomplete.diagnostics.unknownAliases,2);assert.equal(calls,1);
+ assert.equal(incomplete.apps[0].publisher,'org.example.local');
+});

@@ -17,3 +17,5 @@
 
 - 公开候选 6d4fd151 的第二轮[真实两小时长压](https://github.com/nendors/ShiNian/actions/runs/51819501619)完成：7202秒、初始10000文件、监控10120、2377轮询、480真实事务/480历史/960输出、120重复阻断、120真实变更、11重启、0错误/0校准差异，最长轮询382ms、初扫970ms。仅属于该提交。下一轮535c9784已实际启动。
 - 最新 GPL 候选 de6d15f：Windows 470项447通过/23平台跳过；Linux 470项454通过/16跳过；Mac Intel/ARM 各470项453通过/17跳过，全部0失败。Windows 1.4覆盖升级与卸载重装保留历史/规则/索引，实际保护目录保留来源且远端状态未验证；Mac两架构安装后的主废纸篓只读统计实际完整，App清单各有12个未知别名导致保守拒绝写基线；Linux隔离回收站原件和元数据保留。四架构实际安装包证据：[Windows](https://github.com/nendors/ShiNian/actions/runs/51844018827)、[Mac/Linux](https://github.com/nendors/ShiNian/actions/runs/51844018784)。此为同一提交的可安装开发候选，仍不等同正式发行。
+
+- 候选 f936fe6（GPL）：手动查询本仓库公开正式版本，固定无凭据 GET，拒重定向/无自动安装；不上传文件、设置或已安装版本。Windows 473项450通过/23平台跳过，Mac两种架构各473项456通过/17跳过，Linux 473项457通过/16跳过，全部零失败；实际四架构安装、桌面烟测、旧版覆盖升级保留历史/规则/索引通过。Mac清单仍有12未知替身而安全拒绝写基线；下批只允许同根已独立核验的直接App重复替身去重。证据：[Windows](https://github.com/nendors/ShiNian/actions/runs/51847067794)、[覆盖升级](https://github.com/nendors/ShiNian/actions/runs/51847067726)、[Mac/Linux](https://github.com/nendors/ShiNian/actions/runs/51847067780)。此为开发候选，未正式发布。

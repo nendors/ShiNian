@@ -28,28 +28,49 @@ async function bundleId(dir,extract=extractBundleId){
  }finally{await h.close();}
 }
 async function probeMac({roots=['/Applications',path.join(os.homedir(),'Applications')],extract=extractBundleId}={}){
- const apps=[],ids=new Set(),started=Date.now(),diagnostics={rootsUnavailable:0,unsafeRoot:0,systemAliases:0,unknownAliases:0,nonDirectoryBundles:0,unreadableBundles:0,changedRoots:0,budgetExceeded:0,ignoredIds:0,duplicateIds:0};let complete=true,count=0;
+ const apps=[],ids=new Set(),started=Date.now(),diagnostics={rootsUnavailable:0,unsafeRoot:0,systemAliases:0,localAliases:0,unknownAliases:0,nonDirectoryBundles:0,unreadableBundles:0,changedRoots:0,budgetExceeded:0,ignoredIds:0,duplicateIds:0};let complete=true,count=0;
  for(const [index,root] of roots.entries()){
   let st;try{st=await lstatExact(root);}catch(e){if(e.code==='ENOENT'&&index>0)continue;diagnostics.rootsUnavailable++;complete=false;continue;}
   if(!st.isDirectory()||st.isSymbolicLink()){diagnostics.unsafeRoot++;complete=false;continue;}
   try{
-   const parents=await checkedParent(path.join(root,'_')),dir=await fs.opendir(root);
+   const parents=await checkedParent(path.join(root,'_')),dir=await fs.opendir(root),aliases=[],direct=new Map();
    try{for(;;){
     const item=await dir.read();if(!item)break;
     if(++count>MAX_BUNDLES||Date.now()-started>=15000){diagnostics.budgetExceeded=1;complete=false;break;}
     if(!/\.app$/i.test(item.name))continue;
-    if(item.isSymbolicLink()){try{const raw=await fs.readlink(path.join(root,item.name));if(/^\/System\/(?:Applications|Volumes\/Preboot\/Cryptexes\/App\/System\/Applications)\/[^/]+\.app$/i.test(raw)){diagnostics.systemAliases++;continue;}}catch{}diagnostics.unknownAliases++;complete=false;continue;}
+    if(item.isSymbolicLink()){
+     try{const file=path.join(root,item.name),identity=await lstatExact(file),raw=await fs.readlink(file);
+      if(!identity.isSymbolicLink()||!sameRevision(identity,await lstatExact(file))||raw.length>4096)throw Error('替身已变化');
+      aliases.push({file,identity,raw});
+     }catch{diagnostics.unknownAliases++;complete=false;}
+     continue;
+    }
     if(!item.isDirectory()){diagnostics.nonDirectoryBundles++;complete=false;continue;}
     try{
      const target=path.join(root,item.name),before=await lstatExact(target);
      if(!before.isDirectory()||before.isSymbolicLink())throw Error('应用目录无效');
      const id=await bundleId(target,extract);await recheck(parents);
-     if(!sameIdentity(before,await lstatExact(target)))throw Error('应用目录已变化');
+     const after=await lstatExact(target);if(!sameIdentity(before,after))throw Error('应用目录已变化');
+     direct.set(item.name,{target,identity:after});
      if(!validBundleId(id)){diagnostics.ignoredIds++;continue;}
      const key=id.toLowerCase();if(ids.has(key)){diagnostics.duplicateIds++;continue;}ids.add(key);
      apps.push({key:'mac-bundle|'+key,name:item.name.slice(0,-4),publisher:id});
     }catch{diagnostics.unreadableBundles++;complete=false;}
    }}finally{await dir.close();}
+   // An alias is harmless only if it points directly at a bundle already
+   // verified in this same root, or a fixed system-app location. Never follow
+   // an alias, traverse a nested directory, or inspect an external target.
+   for(const a of aliases){
+    try{
+     if(Date.now()-started>=15000){diagnostics.budgetExceeded=1;complete=false;break;}
+     if(!sameRevision(a.identity,await lstatExact(a.file))||await fs.readlink(a.file)!==a.raw)throw Error('替身已变化');
+     if(/^\/System\/(?:Applications|Volumes\/Preboot\/Cryptexes\/App\/System\/Applications)\/[^/]+\.app$/i.test(a.raw)){diagnostics.systemAliases++;continue;}
+     const leaf=path.isAbsolute(a.raw)?(path.dirname(a.raw)===root?a.raw.slice(root.length+1):null):a.raw;
+     const target=leaf&&/^[^/\\]+\.app$/i.test(leaf)?direct.get(leaf):null;
+     if(!target||!sameRevision(target.identity,await lstatExact(target.target)))throw Error('不明替身目标');
+     diagnostics.localAliases++;
+    }catch{diagnostics.unknownAliases++;complete=false;}
+   }
    await recheck(parents);if(!sameRevision(st,await lstatExact(root))){diagnostics.changedRoots++;complete=false;}
   }catch{diagnostics.unsafeRoot++;complete=false;}
   if(count>MAX_BUNDLES||Date.now()-started>=15000){diagnostics.budgetExceeded=1;complete=false;break;}
