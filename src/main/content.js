@@ -1,0 +1,26 @@
+const { matchesRuleMetadata } = require('./rule-sources');
+const {fork}=require('node:child_process');
+const {terminateProcess}=require('./process-service');
+const path=require('node:path');
+class ContentRecognizer{
+  constructor(file,onStatus=()=>{}){this.file=file;this.onStatus=onStatus;this.worker=null;this.serial=0;this.jobs=new Map();this.queue=[];this.active=null;this.closed=false;this.stopping=false;this.busy=false;}
+  status(){return{active:this.active?{file:this.active.file,prefetch:this.active.prefetch}:null,waiting:this.queue.length,stopping:this.stopping};}
+  notify(){this.onStatus(this.status());}
+  start(){if(this.worker)return;const worker=fork(path.join(__dirname,'content-worker.js'),[],{serialization:'advanced',windowsHide:true,detached:process.platform!=='win32',execArgv:[],env:{...process.env,ELECTRON_RUN_AS_NODE:'1',SHI_NIAN_CONTENT_CONFIG:JSON.stringify({modelDirectory:path.join(path.dirname(this.file),'ocr-v1'),database:this.file})},stdio:['ignore','ignore','ignore','ipc']});worker.postMessage=value=>worker.send(value);worker.terminate=()=>terminateProcess(worker);this.worker=worker;worker.on('message',result=>{if(this.active?.id!==result.id)return;this.finish(result.error?Object.assign(new Error(result.error),{code:result.code}):null,result.text);});worker.on('error',error=>{if(this.worker===worker)this.stopActive(Object.assign(error,{code:'SERVICE_EXIT'}));});worker.on('close',code=>{worker._serviceClosed=true;if(this.worker===worker){this.worker=null;this.finish(Object.assign(new Error(`内容识别进程结束：${code}`),{code:'SERVICE_EXIT'}));}});}
+  finish(error,text){const job=this.active;if(!job)return;this.active=null;clearTimeout(job.timer);clearTimeout(job.waitTimer);job.cleanup?.();this.jobs.delete(job.file);error?job.reject(error):job.resolve(text);this.notify();this.drain();if(!this.closed&&!this.active&&!this.queue.length){clearTimeout(this.idleTimer);this.idleTimer=setTimeout(()=>{if(!this.active&&!this.queue.length){const worker=this.worker;this.worker=null;worker?.terminate();}},300000);this.idleTimer.unref?.();}}
+  async stopActive(error){if(this.stopping)return this.stopPromise;this.stopping=true;const worker=this.worker;this.worker=null;this.finish(error);this.stopPromise=worker?.terminate()||Promise.resolve();await this.stopPromise;this.stopping=false;this.drain();this.notify();}
+  drain(){if(this.closed||this.stopping||this.active)return;const index=this.queue.findIndex(job=>!job.prefetch);const at=index>=0?index:this.busy?-1:0;if(at<0||!this.queue.length)return;clearTimeout(this.idleTimer);this.active=this.queue.splice(at,1)[0];const job=this.active;clearTimeout(job.waitTimer);try{if(!this.worker)this.start();job.timer=setTimeout(()=>this.stopActive(Object.assign(new Error('内容识别超过 120 秒，请拆分文件后重试'),{code:'FILE_TIMEOUT',path:job.file})),120000);this.worker.postMessage({id:job.id,file:job.file});this.notify();}catch(error){this.stopActive(Object.assign(error,{code:'SERVICE_EXIT'}));}}
+  text(file,{prefetch=false,signal}={}){
+    if(this.closed)return Promise.reject(new Error('内容识别已关闭'));if(signal?.aborted)return Promise.reject(Object.assign(new Error('内容识别已取消'),{code:'ABORT_ERR'}));
+    const existing=this.jobs.get(file);if(existing){if(!prefetch){existing.prefetch=false;this.drain();}return existing.promise;}
+    const job={id:++this.serial,file,prefetch};job.promise=new Promise((resolve,reject)=>{job.resolve=resolve;job.reject=reject;});job.waitTimer=setTimeout(()=>{if(this.active===job)return;this.queue=this.queue.filter(item=>item!==job);this.jobs.delete(file);job.cleanup?.();job.reject(Object.assign(new Error('内容识别排队超时，已保留文件供后续重试'),{code:'FILE_TIMEOUT',path:file}));this.notify();},120000);
+    if(signal){const cancel=()=>{const error=Object.assign(new Error('内容识别已取消'),{code:'ABORT_ERR'});if(this.active===job)this.stopActive(error);else{this.queue=this.queue.filter(item=>item!==job);this.jobs.delete(file);clearTimeout(job.waitTimer);job.cleanup?.();job.reject(error);this.notify();}};signal.addEventListener('abort',cancel,{once:true});job.cleanup=()=>signal.removeEventListener('abort',cancel);}
+    this.jobs.set(file,job);this.queue.push(job);this.notify();this.drain();return job.promise;
+  }
+  prefetch(files){if(this.busy||this.closed)return;for(const file of files.slice(0,10))if(!this.jobs.has(file)&&this.queue.filter(job=>job.prefetch).length<10)this.text(file,{prefetch:true}).catch(()=>{});}
+  cancelPrefetch(){for(const job of [...this.queue])if(job.prefetch){this.queue.splice(this.queue.indexOf(job),1);this.jobs.delete(job.file);clearTimeout(job.waitTimer);job.cleanup?.();job.reject(Object.assign(new Error('预识别已取消'),{code:'ABORT_ERR'}));}if(this.active?.prefetch)this.stopActive(Object.assign(new Error('预识别让位于整理任务'),{code:'ABORT_ERR'}));this.notify();}
+  setBusy(value){if(this.busy===value)return;this.busy=value;if(value)this.cancelPrefetch();else this.drain();}
+  close(){this.closed=true;clearTimeout(this.idleTimer);for(const job of this.queue){clearTimeout(job.waitTimer);job.cleanup?.();job.reject(new Error('应用正在退出'));}this.queue=[];this.jobs.clear();return this.stopActive(new Error('应用正在退出'));}
+}
+function needsContent(file,stat,rules){for(const rule of rules){if(!matchesRuleMetadata(rule,file,stat))continue;return!!rule.contentContains;}return false;}
+module.exports={ContentRecognizer,needsContent};

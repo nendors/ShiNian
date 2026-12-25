@@ -1,0 +1,10 @@
+module.exports={
+  appId:'com.hinto.shinian',
+  productName:'ShiNian',
+  directories:{output:`dist/v${require('./package.json').version}`},
+  files:['src/main/**/*','src/preload/**/*','src/shared/**/*','src/renderer-dist/**/*','assets/icon.png','assets/icon.ico','package.json','README.md','CHANGELOG.md'],
+  asar:false,
+  npmRebuild:false,
+  win:{target:[{target:'nsis',arch:['x64']}],artifactName:'ShiNian-${version}-Setup.${ext}',icon:'assets/icon.ico'},
+  nsis:{oneClick:false,perMachine:false,allowToChangeInstallationDirectory:true,createDesktopShortcut:true,createStartMenuShortcut:true,shortcutName:'拾年',deleteAppDataOnUninstall:false,installerIcon:'assets/icon.ico',uninstallerIcon:'assets/icon.ico'},
+};

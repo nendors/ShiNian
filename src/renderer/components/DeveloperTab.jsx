@@ -1,0 +1,172 @@
+import React, { useEffect, useState } from 'react';
+import { useBackend } from '../backend.jsx';
+
+export function DeveloperTab({
+  hidden,
+  state,
+  taskState,
+  recognition,
+  onSavePreferences,
+  onSaveDatePolicy,
+  onOpenDiagnose,
+  onExportRules,
+  onImportRules,
+  onExitDeveloperMode,
+}) {
+  const backend = useBackend();
+  const [showConfigJson, setShowConfigJson] = useState(false);
+  const [stableSeconds, setStableSeconds] = useState(state.stableSeconds ?? 10);
+  const [watchPollSeconds, setWatchPollSeconds] = useState(state.watchPollSeconds ?? 3);
+  const [retryMaxAttempts, setRetryMaxAttempts] = useState(state.retryMaxAttempts ?? 5);
+  const [historyLimit, setHistoryLimit] = useState(state.historyLimit ?? 300);
+
+  useEffect(() => {
+    setStableSeconds(state.stableSeconds ?? 10);
+    setWatchPollSeconds(state.watchPollSeconds ?? 3);
+    setRetryMaxAttempts(state.retryMaxAttempts ?? 5);
+    setHistoryLimit(state.historyLimit ?? 300);
+  }, [state.stableSeconds, state.watchPollSeconds, state.retryMaxAttempts, state.historyLimit]);
+
+  const updatePref = patch => onSavePreferences(patch);
+
+  const updateDate = patch => onSaveDatePolicy(patch);
+
+  return (
+    <section id="developer" className={`tab preferences${hidden ? ' hidden' : ''}`}>
+      <article className="panel">
+        <div className="row">
+          <h3>开发者模式</h3>
+          <button type="button" onClick={onExitDeveloperMode}>退出开发者模式</button>
+        </div>
+        <p>包含底层日期写回、监控与重试参数调优、单文件规则诊断及运行态信息。快捷键 Ctrl+Shift+D 可快速切换。</p>
+      </article>
+
+      <article className="panel">
+        <h3>高级日期写入策略</h3>
+        <label className="preference-row">
+          同时整理文件夹本身的创建日期
+          <input
+            id="date_includeFolders"
+            type="checkbox"
+            checked={!!state.datePolicy?.includeFolders}
+            onChange={e => updateDate({ includeFolders: e.target.checked })}
+          />
+        </label>
+        <label className="preference-row">
+          同时调整修改日期的年份
+          <input
+            id="date_fixModified"
+            type="checkbox"
+            checked={!!state.datePolicy?.fixModified}
+            onChange={e => updateDate({ fixModified: e.target.checked })}
+          />
+        </label>
+        <p>仅在启用名称年份识别时生效。文件夹内部逐项梳理，预览不写入日期。</p>
+      </article>
+
+      <article className="panel">
+        <h3>占用重试与 OCR 后台调度</h3>
+        <label className="preference-row">
+          文件稳定后自动重试待办
+          <input
+            id="autoRetry"
+            type="checkbox"
+            checked={state.autoRetry !== false}
+            onChange={e => updatePref({ autoRetry: e.target.checked })}
+          />
+        </label>
+        <label className="preference-row">
+          监控空闲时预识别需要匹配内容的文件（最多排队 10 项）
+          <input
+            id="prefetchContent"
+            type="checkbox"
+            checked={state.prefetchContent !== false}
+            onChange={e => updatePref({ prefetchContent: e.target.checked })}
+          />
+        </label>
+
+        <div className="form-grid" style={{ marginTop: 14 }}>
+          <label>
+            文件稳定等待时间（1–300 秒）
+            <input
+              type="number"
+              min="1"
+              max="300"
+              value={stableSeconds}
+              onChange={e => setStableSeconds(Number(e.target.value))}
+            />
+          </label>
+          <label>
+            监控轮询间隔（1–60 秒）
+            <input
+              type="number"
+              min="1"
+              max="60"
+              value={watchPollSeconds}
+              onChange={e => setWatchPollSeconds(Number(e.target.value))}
+            />
+          </label>
+          <label>
+            自动重试上限（1–20 次）
+            <input
+              type="number"
+              min="1"
+              max="20"
+              value={retryMaxAttempts}
+              onChange={e => setRetryMaxAttempts(Number(e.target.value))}
+            />
+          </label>
+          <label>
+            活动历史保留上限（50–2000 条）
+            <input
+              type="number"
+              min="50"
+              max="2000"
+              value={historyLimit}
+              onChange={e => setHistoryLimit(Number(e.target.value))}
+            />
+          </label>
+        </div>
+        <div className="actions">
+          <button
+            type="button"
+            className="primary"
+            onClick={() => updatePref({
+              stableSeconds: Number(stableSeconds),
+              watchPollSeconds: Number(watchPollSeconds),
+              retryMaxAttempts: Number(retryMaxAttempts),
+              historyLimit: Number(historyLimit),
+            })}
+          >
+            应用运行参数
+          </button>
+        </div>
+      </article>
+
+      <article className="panel">
+        <h3>诊断与配置工具</h3>
+        <div className="actions" style={{ flexWrap: 'wrap' }}>
+          <button type="button" className="primary" onClick={onOpenDiagnose}>单文件规则诊断</button>
+          <button type="button" onClick={() => backend.openUserData()}>打开数据目录</button>
+          <button type="button" onClick={() => backend.openRuntimeLogs()}>打开运行日志目录</button>
+          <button type="button" onClick={onImportRules}>导入规则 JSON</button>
+          <button type="button" onClick={onExportRules}>导出规则 JSON</button>
+          <button type="button" onClick={() => setShowConfigJson(v => !v)}>
+            {showConfigJson ? '收起运行态配置' : '查看运行态配置'}
+          </button>
+        </div>
+        <p>
+          {`监控目录：${state.watches.length} 个 · 规则数：${state.rules.length} 条 · 历史记录：${state.history.length} 条`}
+        </p>
+        <p>
+          {`任务队列：${taskState?.busy ? `执行中（${taskState.active || '未知'}），等待 ${taskState.waiting} 项` : '空闲'} · 重复索引：${state.indexError ? '异常（' + state.indexError + '）' : '正常'} · OCR：${recognition?.active ? recognition.active.file : '空闲'}`}
+        </p>
+        {showConfigJson && (
+          <pre style={{ maxHeight: 240, overflow: 'auto', fontSize: 12 }}>
+            {JSON.stringify({ ...state, history: `[${state.history.length} items]` }, null, 2)}
+          </pre>
+        )}
+      </article>
+    </section>
+  );
+}

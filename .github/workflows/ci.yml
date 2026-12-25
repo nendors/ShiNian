@@ -1,0 +1,83 @@
+name: ShiNian Windows verification
+on:
+  push:
+    branches: [develop, main]
+    paths-ignore:
+      - '**/*.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hazel-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.1
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run build:renderer
+      - run: npm run test:desktop
+      - name: Build Windows installer
+        if: github.ref == 'refs/heads/main'
+        run: npm run pack
+      - name: Packaged smoke
+        if: github.ref == 'refs/heads/main'
+        run: npm run test:packaged
+      - uses: actions/upload-artifact@v7
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: ShiNian-Windows-installer
+          path: dist/v*/ShiNian-*-Setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    # Only the tested official main build may publish; develop remains read-only.
+    if: github.ref == 'refs/heads/main'
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ShiNian-Windows-installer
+          path: release-artifacts
+      - name: Publish verified stable installer, checksum and notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a stable version"; exit 1; }
+          tag="v$version"
+          file="ShiNian-$version-Setup.exe"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" == "$GITHUB_SHA" ]] || { echo "main moved; refusing stale publication"; exit 1; }
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[].tag_name")
+          if grep -Fxq "$tag" <<< "$existing"; then
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url > existing.json
+            node -e 'const r=require("./existing.json");const names=new Set(r.assets.map(a=>a.name));if(r.isDraft||!names.has(process.argv[1])||!names.has("SHA256SUMS.txt"))process.exit(1);console.log("Existing immutable release:",r.url)' "$file"
+            exit 0
+          fi
+          mapfile -d '' matches < <(find release-artifacts -type f -name "$file" -print0)
+          [[ "${#matches[@]}" -eq 1 && -s "${matches[0]}" ]] || { echo "Expected exactly one tested installer"; exit 1; }
+          mkdir -p release-output
+          cp -- "${matches[0]}" "release-output/$file"
+          (cd release-output && sha256sum "$file" > SHA256SUMS.txt)
+          awk -v version="$version" '/^## / { if (found) exit; found=($2==version) } found { print }' CHANGELOG.md > release-output/notes.md
+          test -s release-output/notes.md
+          printf '\nWindows x64 NSIS · 安装包未签名。\n\n已通过本次 Windows CI 单元测试、桌面及打包烟测。\n\nCommit: %s\nActions: %s/%s/actions/runs/%s\n\n请使用 SHA256SUMS.txt 核对文件完整性。\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> release-output/notes.md
+          gh release create "$tag" "release-output/$file" release-output/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "拾年 ShiNian $version" --notes-file release-output/notes.md --latest
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets,isDraft,isPrerelease

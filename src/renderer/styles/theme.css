@@ -1,0 +1,45 @@
+:root{color-scheme:light}html[data-theme=dark]{color-scheme:dark}html[data-theme=dark] body{background:#161e1c;color:#dce6de}html[data-theme=dark] aside{background:#1c2823;border-color:#304137}html[data-theme=dark] .brand,html[data-theme=dark] #count{color:#a9cdb1}html[data-theme=dark] .nav.active{background:#30473a;color:#d4ead7}html[data-theme=dark] .panel,html[data-theme=dark] .stats article,html[data-theme=dark] .rule-card,html[data-theme=dark] .history-item,html[data-theme=dark] dialog{background:#202c26;border-color:#35483c;color:#dce6de}html[data-theme=dark] button,html[data-theme=dark] input,html[data-theme=dark] select{background:#283a2f;border-color:#445d4b;color:#d9e5da}html[data-theme=dark] button:hover{background:#38513f}html[data-theme=dark] .primary{background:#4f7859;border-color:#64866c;color:#fff}html[data-theme=dark] .drop{background:#23382b;border-color:#59755d}html[data-theme=dark] .drop.drag{background:#35513d}html[data-theme=dark] .drop-icon{background:#37543d;color:#c1dbb5}html[data-theme=dark] .path{background:#17251b}html[data-theme=dark] p,html[data-theme=dark] label,html[data-theme=dark] .nav,html[data-theme=dark] .stats small{color:#a4b5a7}html[data-theme=dark] .watch-item,html[data-theme=dark] .preview-item,html[data-theme=dark] details{border-color:#3a4e3f}html[data-theme=dark] #message{color:#a7d2ad}html[data-theme=dark] .panel small{color:#a6b6a8}.preference-row{display:flex;align-items:center;justify-content:space-between;gap:24px;margin:18px 0}.preference-row select{width:200px}.preference-row input{width:18px;height:18px}.preference-row p{font-size:12px;margin:4px 0}.preferences{max-width:750px}.preferences h3{margin-top:8px}
+
+html[data-theme=dark] .brand-header{background:#23322b;border-color:#33473c}
+html[data-theme=dark] .brand-mark{background:#4f7859;color:#ffffff;box-shadow:0 4px 12px rgba(0,0,0,.28)}
+html[data-theme=dark] .brand{color:#dceadc}
+html[data-theme=dark] .brand span{color:#8eb097}
+html[data-theme=dark] .caption{color:#9ab0a0}
+
+html[data-theme=dark] .stats article,html[data-theme=dark] .panel,html[data-theme=dark] .rule-card,html[data-theme=dark] .history-item{box-shadow:0 2px 10px rgba(0,0,0,.22)}
+html[data-theme=dark] .nav:hover{background:rgba(255,255,255,.05)}
+html[data-theme=dark] .drop{box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 6px 20px rgba(0,0,0,.2)}
+html[data-theme=dark] .pill{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.12);color:#c7dec8}
+html[data-theme=dark] input:focus,html[data-theme=dark] select:focus,html[data-theme=dark] textarea:focus{border-color:#74a886;box-shadow:0 0 0 3px rgba(116,168,134,.22)}
+
+html[data-theme=dark] .filter-pill{background:#24332b;border-color:#35493d;color:#a9bcae}
+html[data-theme=dark] .filter-pill.active{background:#4f7859;border-color:#64866c;color:#fff}
+html[data-theme=dark] .day-filter-banner{background:#23332a;border-color:#384d3f;color:#c7dec8}
+
+html[data-theme=dark] button{background:#27382f;border-color:rgba(255,255,255,.1);color:#d7e5d9}
+html[data-theme=dark] button:hover:not(:disabled){background:#32473b;border-color:rgba(255,255,255,.18)}
+html[data-theme=dark] .primary{background:linear-gradient(180deg,#558260 0%,#466e50 100%);border-color:#5f8c6a;color:#fff}
+html[data-theme=dark] .primary:hover:not(:disabled){background:linear-gradient(180deg,#4c7656 0%,#3e6347 100%)}
+html[data-theme=dark] .nav{background:transparent;border:0}
+html[data-theme=dark] .nav:hover:not(:disabled){background:rgba(255,255,255,.06)}
+html[data-theme=dark] .nav.active{background:#30473a;color:#dceadc}
+html[data-theme=dark] .priority-badge{background:#2b3d33;color:#a5c2ac}
+html[data-theme=dark] .status-pill.is-on{background:#2c4637;color:#bce0c2;border-color:rgba(169,205,177,.2)}
+html[data-theme=dark] .status-pill.is-off{background:#242e29;color:#89988d;border-color:rgba(255,255,255,.06)}
+html[data-theme=dark] .rule-btn-group{background:#1b2620;border-color:rgba(255,255,255,.07)}
+html[data-theme=dark] .btn-icon,html[data-theme=dark] .btn-ghost{background:transparent;border-color:transparent;color:#b6cbb9}
+html[data-theme=dark] .btn-icon:hover:not(:disabled),html[data-theme=dark] .btn-ghost:hover:not(:disabled){background:#2c3e33}
+html[data-theme=dark] .btn-soft{background:#2b4435;border-color:transparent;color:#c9e8ce}
+html[data-theme=dark] .btn-soft:hover:not(:disabled){background:#365643}
+html[data-theme=dark] .btn-danger{background:transparent;border-color:transparent;color:#e49a91}
+html[data-theme=dark] .btn-danger:hover:not(:disabled){background:#472826;color:#ffb8b0}
+
+html[data-theme=dark] .drop.processing{border-color:#7eb88b;background:radial-gradient(circle at 50% 25%,rgba(126,184,139,.2),#203328 78%)}
+html[data-theme=dark] .drop.processing::after{background:linear-gradient(110deg,transparent 25%,rgba(193,219,192,.14) 50%,transparent 75%)}
+html[data-theme=dark] .book-carrier{color:#bed4ab}
+html[data-theme=dark] .drop-progress{background:rgba(193,219,192,.16)}
+html[data-theme=dark] .drop-progress i{background:linear-gradient(90deg,#7eb88b,#cdebd2)}
+
+html[data-theme=dark] .batch-rename-list{border-color:#35493d}
+html[data-theme=dark] .batch-rename-head,html[data-theme=dark] .batch-rename-row{border-color:#2c3d33}
+html[data-theme=dark] .batch-rename-error{color:#ffaaa0}

@@ -1,0 +1,42 @@
+{
+  "name": "hazelforhinto",
+  "version": "1.4.0",
+  "description": "拾年：规则驱动的本地文件整理工具",
+  "main": "src/main/index.js",
+  "scripts": {
+    "test": "node --test",
+    "build:renderer": "vite build",
+    "start": "node scripts/start.js",
+    "pack": "node scripts/pack.cjs",
+    "test:desktop": "node scripts/start.js --smoke",
+    "pack:dir": "node scripts/pack.cjs --dir",
+    "icons": "node scripts/build-icons.cjs",
+    "benchmark:index": "node scripts/benchmark-index.cjs",
+    "test:packaged": "node scripts/start.js --smoke --packaged"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron": "^45.3.3",
+    "electron-builder": "^26.18.0",
+    "pdf-lib": "^1.17.1",
+    "vite": "^8.3.8"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^1.1.1",
+    "@tesseract.js-data/chi_sim": "^1.0.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "fast-xml-parser": "^5.12.1",
+    "jszip": "^3.10.2",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tesseract.js": "^7.0.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

@@ -1,0 +1,60 @@
+# 第三方组件与许可
+
+拾年（ShiNian）为独立开发的本地文件整理工具，与 Noodlesoft 或其 Hazel 产品无隶属、授权或背书关系。技术文档中对其他产品的提及仅用于功能比较。第三方商标分别归各自权利人。
+
+本项目自有源代码沿用 package.json 声明的 ISC 许可证，详见 [LICENSE.md](LICENSE.md)。依赖项分别按其上游许可证授权，不被项目许可替代。以下锁定清单依据对应版本的 package-lock.json；平台专属可选组件仅在相应系统安装。JSZip 选择 MIT 许可分支；OCR 语言包的包装代码声明 MIT，上游 Tesseract 语言模型适用 Apache-2.0（[tessdata](https://github.com/tesseract-ocr/tessdata/blob/main/LICENSE)）。Electron、Chromium、Skia、原生二进制及其传递依赖应保留原许可证及通知。公开源代码不包含下载的第三方依赖或用户数据，正式二进制发行前需复核实际打包的依赖、许可证文本和原生组件 SBOM，不以此清单冒充完整法律审计。
+
+| 运行时依赖 | 版本 | npm 声明或已核对上游许可 |
+|---|---|---|
+| `@napi-rs/canvas` | 1.1.1 | MIT |
+| `@napi-rs/canvas-android-arm64` | 1.1.1 | MIT；平台可选 |
+| `@napi-rs/canvas-darwin-arm64` | 1.1.1 | MIT；平台可选 |
+| `@napi-rs/canvas-darwin-x64` | 1.1.1 | MIT；平台可选 |
+| `@napi-rs/canvas-linux-arm-gnueabihf` | 1.1.1 | MIT；平台可选 |
+| `@napi-rs/canvas-linux-arm64-gnu` | 1.1.1 | MIT；平台可选 |
+| `@napi-rs/canvas-linux-arm64-musl` | 1.1.1 | MIT；平台可选 |
+| `@napi-rs/canvas-linux-riscv64-gnu` | 1.1.1 | MIT；平台可选 |
+| `@napi-rs/canvas-linux-x64-gnu` | 1.1.1 | MIT；平台可选 |
+| `@napi-rs/canvas-linux-x64-musl` | 1.1.1 | MIT；平台可选 |
+| `@napi-rs/canvas-win32-arm64-msvc` | 1.1.1 | MIT；平台可选 |
+| `@napi-rs/canvas-win32-x64-msvc` | 1.1.1 | MIT；平台可选 |
+| `@nodable/entities` | 3.1.0 | MIT |
+| `@tesseract.js-data/chi_sim` | 1.0.0 | MIT |
+| `@tesseract.js-data/eng` | 1.0.0 | MIT |
+| `anynum` | 1.0.1 | MIT |
+| `bmp-js` | 0.1.0 | MIT |
+| `core-util-is` | 1.0.3 | MIT |
+| `fast-xml-builder` | 1.3.2 | MIT |
+| `fast-xml-parser` | 5.12.1 | MIT |
+| `idb-keyval` | 6.3.0 | Apache-2.0 |
+| `immediate` | 3.0.6 | MIT |
+| `inherits` | 2.0.4 | ISC |
+| `is-unsafe` | 2.0.3 | MIT |
+| `is-url` | 1.2.4 | MIT |
+| `isarray` | 1.0.0 | MIT |
+| `jszip` | 3.10.2 | (MIT OR GPL-3.0-or-later) |
+| `lie` | 3.3.0 | MIT |
+| `node-fetch` | 2.7.0 | MIT |
+| `opencollective-postinstall` | 2.0.3 | MIT |
+| `pako` | 1.0.11 | (MIT AND Zlib) |
+| `path-expression-matcher` | 1.6.2 | MIT |
+| `pdfjs-dist` | 6.5.438 | Apache-2.0 |
+| `process-nextick-args` | 2.0.1 | MIT |
+| `react` | 19.3.1 | MIT |
+| `react-dom` | 19.3.1 | MIT |
+| `readable-stream` | 2.3.8 | MIT |
+| `regenerator-runtime` | 0.13.11 | MIT |
+| `safe-buffer` | 5.1.2 | MIT |
+| `scheduler` | 0.28.0 | MIT |
+| `setimmediate` | 1.0.5 | MIT |
+| `string_decoder` | 1.1.1 | MIT |
+| `strnum` | 2.5.1 | MIT |
+| `tesseract.js` | 7.0.0 | Apache-2.0 |
+| `tesseract.js-core` | 7.0.0 | Apache-2.0 |
+| `tr46` | 0.0.3 | MIT |
+| `util-deprecate` | 1.0.2 | MIT |
+| `wasm-feature-detect` | 1.10.1 | Apache-2.0 |
+| `webidl-conversions` | 3.0.1 | BSD-2-Clause |
+| `whatwg-url` | 5.0.0 | MIT |
+| `xml-naming` | 0.3.0 | MIT |
+| `zlibjs` | 0.3.1 | MIT |

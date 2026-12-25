@@ -1,0 +1,38 @@
+const {isPending,canDeleteRetry}=require('../shared/task-history');
+const {pathKey,samePath}=require('../shared/path-key');
+const MAX_ATTEMPTS=5;
+function retryable(error){if(error.code==='SOURCE_CLEANUP_FAILED')return false;return ['FILE_CHANGED','FILE_TIMEOUT','SERVICE_EXIT','SERVICE_CLOSED','EBUSY','EACCES','EPERM','EAGAIN','ETIMEDOUT','ENOENT'].includes(error.code)||/sharing violation|used by another process|access.*denied|正在使用|另一个进程|拒绝访问/i.test(error.message||'');}
+function schedule(history,results,automatic=false,now=Date.now(),maxAttempts=MAX_ATTEMPTS){
+  const limit=Math.max(1,Math.min(20,Number(maxAttempts)||MAX_ATTEMPTS));
+  for(const result of results){
+    const previous=result.source?history.find(item=>item.source&&samePath(item.source,result.source)&&isPending(item)):null;
+    if(result.verificationPending){
+      result.retryAttempts=automatic?(previous?.retryAttempts||0)+1:0;
+      result.retryExhausted=Boolean(result.retainedTarget)||result.retryAttempts>=limit;
+      result.retryAfter=result.retryExhausted?null:now+Math.min(300000,30000*2**result.retryAttempts);
+    }else if(result.source&&(result.error||result.skipped&&result.skipped!=='已位于目标目录')){
+      // A permanent error or changed rule needs manual attention; don't keep
+      // selecting an older pending record forever.
+      for(const old of history)if(old.source&&samePath(old.source,result.source)&&isPending(old)){old.retryExhausted=true;old.retryAfter=null;old.retryLastError=result.error||result.skipped;}
+    }
+  }
+}
+function due(history,now=Date.now(),limit=10){
+  const seen=new Set(),items=[];
+  for(const item of history)if(isPending(item)&&item.source){
+    const key=pathKey(item.source);
+    if(seen.has(key))continue;
+    seen.add(key);
+    if(!item.retryExhausted&&Number.isFinite(item.retryAfter)&&item.retryAfter<=now){items.push({source:item.source,rules:item.rules??!item.verificationPending});if(items.length>=limit)break;}
+  }
+  return items;
+}
+function initialize(history,now=Date.now()){for(const item of history)if(item.verificationPending&&!item.resolvedAt&&!item.retryExhausted){item.retryAttempts||=0;item.retryAfter=Math.max(Number(item.retryAfter)||0,now+30000);}}
+function deleteExhausted(history,id){
+  const index=history.findIndex(item=>item.id===id);
+  const selected=history[index];
+  if(!canDeleteRetry(selected))throw new Error('仅可删除已停止自动重试的待办记录');
+  // Older pending records would become eligible for retry again after deletion.
+  return history.filter((item,position)=>position<index||!isPending(item)||!item.source||!samePath(item.source,selected.source));
+}
+module.exports={retryable,schedule,due,initialize,deleteExhausted,MAX_ATTEMPTS};

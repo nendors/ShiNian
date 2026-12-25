@@ -1,0 +1,18 @@
+(function(root){
+  const pinyin=typeof require==='function'?require('./pinyin-search'):root.PinyinSearch;
+  function isPending(item){return !item.resolvedAt&&(item.verificationPending||item.duplicates?.length&&item.skipped);}
+  function canDeleteRetry(item){return Boolean(item?.id && item.source && item.retryExhausted && isPending(item));}
+  function pending(history,key=source=>source){const sources=new Map();for(const item of history)if(isPending(item)&&item.source){const id=key(item.source);if(!sources.has(id))sources.set(id,{source:item.source,rules:item.rules??!item.verificationPending});}return [...sources.values()];}
+  function matches(item,filter){return filter==='all'||filter==='todo'&&isPending(item)||filter==='review'&&!item.resolvedAt&&item.duplicates?.length&&item.skipped||filter==='error'&&!!item.error||filter==='undone'&&!!item.undoneAt||filter==='success'&&(item.target||item.trashed)&&!item.error&&!item.skipped&&!item.undoneAt;}
+  function summary(items){const files=items.filter(item=>!item.taskOnly);return{total:files.length,success:files.filter(item=>(item.target||item.trashed)&&!item.error&&!item.skipped).length,pending:files.filter(isPending).length,failed:files.filter(item=>item.error).length,skipped:files.filter(item=>item.skipped).length,recycled:files.reduce((count,item)=>count+(item.recycledDuplicates?.length||0),0)};}
+  function stamp(items,task){const result=items.length?items:[{id:task.id+'-empty',taskOnly:true,time:new Date().toISOString()}];const totals=summary(result);for(const item of result){item.taskId=task.id;item.taskLabel=task.label;item.taskStartedAt=task.startedAt;item.taskSummary=totals;}return result;}
+  function searchMatches(item,query){const text=String(query||'').trim();return !text||[item.source,item.target,item.replacement,item.rule,item.taskLabel,item.keyword,item.error,item.skipped].some(value=>typeof value==='string'&&pinyin.matches(value,text));}
+  function dayKey(value){const date=new Date(value);return Number.isFinite(date.getTime())?`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`:'';}
+  function activity(history){const counts=new Map(),seen=new Set();for(const [index,item] of history.entries()){const id=item.taskId||`legacy-${item.id||index}`;if(seen.has(id))continue;seen.add(id);const day=dayKey(item.taskStartedAt||item.time);if(day)counts.set(day,(counts.get(day)||0)+1);}return counts;}
+  function group(history,filter='all',query='',day=''){
+    const groups=new Map();
+    for(const item of history){const id=item.taskId||'legacy';let task=groups.get(id);if(!task){task={id,label:item.taskLabel||(id==='legacy'?'旧版历史记录':'整理任务'),time:item.taskStartedAt||item.time,items:[],savedSummary:item.taskSummary};groups.set(id,task);}task.items.push(item);}
+    return [...groups.values()].map(task=>({...task,summary:summary(task.items),visible:task.items.filter(item=>!item.taskOnly&&matches(item,filter)&&searchMatches(item,query)&&(!day||dayKey(item.taskStartedAt||item.time)===day))})).filter(task=>filter==='all'&&!String(query).trim()&&!day||task.visible.length||day&&filter==='all'&&!String(query).trim()&&task.items.some(item=>item.taskOnly&&dayKey(item.taskStartedAt||item.time)===day));
+  }
+  const api={group,stamp,summary,isPending,canDeleteRetry,pending,matches,searchMatches,dayKey,activity};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.HistoryModel=api;
+})(globalThis);

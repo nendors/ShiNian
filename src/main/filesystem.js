@@ -1,0 +1,17 @@
+const {ProcessService}=require('./process-service');
+const native=require('node:fs/promises');
+const service=new ProcessService('filesystem');
+const {EventEmitter}=require('node:events');
+const watchers=new Map();let closing=false;
+service.onEvent=event=>{if(closing)return;if(event.type==='service-exit'){for(const watcher of [...watchers.values()])watcher.emit('error',new Error('监控进程已重启，将重新校准目录'));return;}const watcher=watchers.get(event.folder);if(!watcher)return;if(event.type==='error')watcher.emit('error',new Error(event.message));else watcher.callback(event.type,event.name);};
+function watchDirectory(folder,options,callback){const watcher=new EventEmitter();watcher.callback=callback;let closed=false;watcher.unref=()=>watcher;watcher.close=()=>{if(closed)return;closed=true;watchers.delete(folder);if(!closing)service.call('unwatch',[folder]).catch(()=>{});};watchers.set(folder,watcher);service.call('watch',[folder,Boolean(options?.recursive)]).catch(error=>{if(!closed)watcher.emit('error',error);});return watcher;}
+function unpack(value){return{...value,isFile:()=>value.type==='file',isDirectory:()=>value.type==='directory',isSymbolicLink:()=>value.type==='link'};}
+module.exports=process.env.SHI_NIAN_SERVICE_WORKER==='1'?{...native,reserve:async file=>{const handle=await native.open(file,'wx');await handle.close();}}:{
+  lstat:async file=>unpack(await service.call('lstat',[file])),stat:async file=>unpack(await service.call('stat',[file])),
+  readdir:folder=>service.call('readdir',[folder]),readlink:file=>service.call('readlink',[file]),mkdir:(file,options)=>service.call('mkdir',[file,options]),rmdir:file=>service.call('rmdir',[file]),rename:(from,to)=>service.call('rename',[from,to]),link:(from,to)=>service.call('link',[from,to]),unlink:file=>service.call('unlink',[file]),writeFile:(file,data,options)=>service.call('writeFile',[file,data,options]),reserve:file=>service.call('reserve',[file]),rm:(file,options)=>service.call('rm',[file,options]),
+  inspectDirectory:(...args)=>service.call('inspectDirectory',args),
+  previewExclusions:(...args)=>service.call('previewExclusions',args),watchDirectory,
+  fingerprint:(root,onFileHash)=>service.call('fingerprint',[root,!!onFileHash],{progress:(_,detail)=>{if(detail.hash)onFileHash?.(detail.file,detail.hash,unpack(detail.stat));}}),
+  close:()=>{closing=true;return service.close();},
+  setProgress:callback=>{service.onProgress=(text,detail)=>{if(!detail?.hash&&!['monitoring','listing'].includes(detail?.phase))callback(text,detail);};},
+};
