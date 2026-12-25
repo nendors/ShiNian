@@ -1,7 +1,7 @@
 'use strict';
 // Generate distributable notice evidence from the actually installed runtime
 // packages; do not scan user folders or copy arbitrary dependency source.
-const fs=require('node:fs'),path=require('node:path');
+const fs=require('node:fs'),path=require('node:path'),{createHash}=require('node:crypto');
 const root=path.resolve(__dirname,'..'),lock=require('../package-lock.json');
 const nativeInventory=require('./native-license-inventory.cjs');
 const maxFile=12*1024*1024,maxTotal=48*1024*1024;
@@ -60,6 +60,25 @@ function collect(project=root){
  add('ShiNian third-party attribution',path.join(project,'THIRD_PARTY_NOTICES.md'));
  add('Supplemental license sources',path.join(project,'licenses','README.md'));
  for(const name of ['canvas-1.1.1-source-manifest.json','MPL-2.0-cssparser.txt','MPL-2.0-dtoa-short.txt'])add('Pinned native source evidence: '+name,path.join(project,'licenses',name));
+ // Raw SBOM omissions remain visible; independently matched upstream notices
+ // are separate evidence, pinned to the exact canvas version.
+ const reviewFile=path.join(project,'licenses','canvas-1.1.1-license-review.json');
+ const pinned=JSON.parse(fs.readFileSync(reviewFile,'utf8')),canvasPkg=summary.find(x=>x.name==='@napi-rs/canvas');
+ if(canvasPkg?.version==='1.1.1'){
+  if(pinned.upstream!=='@napi-rs/canvas@1.1.1'||pinned.registryCrates.length!==6)throw Error('Unexpected native notice review manifest');
+  add('Pinned native upstream review evidence',reviewFile);
+  const files=new Map();
+  for(const row of pinned.registryCrates)for(const item of row.licenseFiles){
+   if(!/^canvas-rust-[a-zA-Z0-9_.-]+\.txt$/.test(item.bundled)||!/^[a-f0-9]{64}$/.test(item.sha256))throw Error('Unsafe upstream notice reference');
+   if(files.has(item.bundled)&&files.get(item.bundled)!==item.sha256)throw Error('Conflicting native notice hash');
+   files.set(item.bundled,item.sha256);
+  }
+  for(const [name,hash] of files){
+   const file=path.join(project,'licenses',name),st=fs.lstatSync(file);
+   if(!st.isFile()||st.isSymbolicLink()||st.size>maxFile||createHash('sha256').update(fs.readFileSync(file)).digest('hex')!==hash)throw Error('Native upstream notice checksum mismatch: '+name);
+   add('Verified native upstream license '+name,file);
+  }
+ }
  const header='ShiNian — bundled third-party license and notice evidence\nRuntime packages installed for this build: '+summary.length+'\nElectron and Chromium notices are distributed with the standard Electron runtime. Native SBOM records, where provided, supplement these texts; a separate native transitive license review remains necessary before formal distribution.\n'+summary.map(x=>x.name+'@'+x.version+' | '+x.declared+' | '+x.notices+' license/notice files, '+x.supplement+' supplements'+(x.sbom?', SBOM':'')).join('\n')+'\n';
  const review=nativeReviews.map(x=>'\n===== Native source-license review: '+x.package+'@'+x.version+' =====\n'+nativeInventory.render(x.rows)+'\n').join('');
  return {summary,nativeReviews,text:header+review+blocks.join('')};

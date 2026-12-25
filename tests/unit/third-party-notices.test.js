@@ -64,3 +64,11 @@ test('pinned native source review uses exact versions, rejects changed archives,
  assert.match(workflow,/sha256sum[^\n]*"\$native_source_archive"/);
  assert.match(workflow,/gh release create[^\n]*"release-output\/\$native_source_archive"/);
 });
+
+test('verified upstream notice texts for six previously undeclared native crates are independently shipped without rewriting raw SBOM',()=>{
+ const fs=require('node:fs'),path=require('node:path'),{createHash}=require('node:crypto');
+ const root=path.resolve(__dirname,'../../licenses'),m=require('../../licenses/canvas-1.1.1-license-review.json');
+ assert.equal(m.registryCrates.length,6);assert.equal(m.workspaceEvidence.length,2);
+ for(const r of m.registryCrates){assert.match(r.sha256,/^[a-f0-9]{64}$/);assert.match(r.license,/^MIT(?: OR Apache-2\.0)?$/);for(const n of r.licenseFiles)assert.equal(createHash('sha256').update(fs.readFileSync(path.join(root,n.bundled))).digest('hex'),n.sha256);}
+ const out=collect();assert.match(out.text,/Pinned native upstream review evidence/);assert.match(out.text,/Verified native upstream license canvas-rust-/);assert.match(out.text,/composite artifact/);assert.ok(out.nativeReviews.length>0);
+});

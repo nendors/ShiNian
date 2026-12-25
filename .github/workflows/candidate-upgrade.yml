@@ -30,6 +30,8 @@ on:
       - 'scripts/prepare-native-sources.cjs'
       - 'licenses/canvas-1.1.1-source-manifest.json'
       - 'licenses/MPL-2.0-*.txt'
+      - 'licenses/canvas-1.1.1-license-review.json'
+      - 'licenses/canvas-rust-*.txt'
       - 'tests/unit/third-party-notices.test.js'
       - 'tests/unit/release-check.test.js'
       - 'tests/unit/mac-trash-review.test.js'

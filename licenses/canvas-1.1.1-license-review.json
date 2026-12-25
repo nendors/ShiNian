@@ -1,0 +1,143 @@
+{
+  "upstream": "@napi-rs/canvas@1.1.1",
+  "upstreamCommit": "4627c0f8ddec93d8b25f2e24e6d7055a23b92691",
+  "lockfile": "https://github.com/Brooooooklyn/canvas/blob/4627c0f8ddec93d8b25f2e24e6d7055a23b92691/Cargo.lock",
+  "registryCrates": [
+    {
+      "name": "anstyle",
+      "version": "1.0.14",
+      "sha256": "940b3a0ca603d1eade50a4846a2afffd5ef57a9feac2c0e2ec2e14f9ead76000",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        {
+          "name": "anstyle-1.0.14-LICENSE-APACHE",
+          "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+          "bundled": "canvas-rust-anstyle-1.0.14-LICENSE-APACHE.txt"
+        },
+        {
+          "name": "anstyle-1.0.14-LICENSE-MIT",
+          "sha256": "6efb0476a1cc085077ed49357026d8c173bf33017278ef440f222fb9cbcb66e6",
+          "bundled": "canvas-rust-anstyle-1.0.14-LICENSE-MIT.txt"
+        }
+      ],
+      "registryIndex": "https://index.crates.io/an/st/anstyle",
+      "checksumMatchedRegistryIndex": true
+    },
+    {
+      "name": "clap",
+      "version": "4.6.7",
+      "sha256": "aa8876b300ab35ba921adea3dfd70157a46249b33f95c9084ae5709785478946",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        {
+          "name": "clap-4.6.7-LICENSE-APACHE",
+          "sha256": "249fdb6694467dd615b259f7ddde07be3f8ae5a72cecebb0e24f6629af4215fe",
+          "bundled": "canvas-rust-clap-4.6.7-LICENSE-APACHE.txt"
+        },
+        {
+          "name": "clap-4.6.7-LICENSE-MIT",
+          "sha256": "6efb0476a1cc085077ed49357026d8c173bf33017278ef440f222fb9cbcb66e6",
+          "bundled": "canvas-rust-anstyle-1.0.14-LICENSE-MIT.txt"
+        }
+      ],
+      "registryIndex": "https://index.crates.io/cl/ap/clap",
+      "checksumMatchedRegistryIndex": true
+    },
+    {
+      "name": "clap_builder",
+      "version": "4.6.7",
+      "sha256": "ec0797fb7aeb1406c84efac526901f7ec3ead2124f946b494e72879d4b54704d",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        {
+          "name": "clap_builder-4.6.7-LICENSE-APACHE",
+          "sha256": "249fdb6694467dd615b259f7ddde07be3f8ae5a72cecebb0e24f6629af4215fe",
+          "bundled": "canvas-rust-clap-4.6.7-LICENSE-APACHE.txt"
+        },
+        {
+          "name": "clap_builder-4.6.7-LICENSE-MIT",
+          "sha256": "6efb0476a1cc085077ed49357026d8c173bf33017278ef440f222fb9cbcb66e6",
+          "bundled": "canvas-rust-anstyle-1.0.14-LICENSE-MIT.txt"
+        }
+      ],
+      "registryIndex": "https://index.crates.io/cl/ap/clap_builder",
+      "checksumMatchedRegistryIndex": true
+    },
+    {
+      "name": "clap_lex",
+      "version": "1.1.1",
+      "sha256": "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        {
+          "name": "clap_lex-1.1.1-LICENSE-APACHE",
+          "sha256": "249fdb6694467dd615b259f7ddde07be3f8ae5a72cecebb0e24f6629af4215fe",
+          "bundled": "canvas-rust-clap-4.6.7-LICENSE-APACHE.txt"
+        },
+        {
+          "name": "clap_lex-1.1.1-LICENSE-MIT",
+          "sha256": "6efb0476a1cc085077ed49357026d8c173bf33017278ef440f222fb9cbcb66e6",
+          "bundled": "canvas-rust-anstyle-1.0.14-LICENSE-MIT.txt"
+        }
+      ],
+      "registryIndex": "https://index.crates.io/cl/ap/clap_lex",
+      "checksumMatchedRegistryIndex": true
+    },
+    {
+      "name": "cxxbridge-cmd",
+      "version": "1.0.205",
+      "sha256": "54a486ed16a3f2a053fe7f5b98db4c1a59846a23e8cb9e49f9d1bd48830d51a2",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        {
+          "name": "cxxbridge-cmd-1.0.205-LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "bundled": "canvas-rust-cxxbridge-cmd-1.0.205-LICENSE-APACHE.txt"
+        },
+        {
+          "name": "cxxbridge-cmd-1.0.205-LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "bundled": "canvas-rust-cxxbridge-cmd-1.0.205-LICENSE-MIT.txt"
+        }
+      ],
+      "registryIndex": "https://index.crates.io/cx/xb/cxxbridge-cmd",
+      "checksumMatchedRegistryIndex": true
+    },
+    {
+      "name": "strsim",
+      "version": "0.11.1",
+      "sha256": "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f",
+      "license": "MIT",
+      "licenseFiles": [
+        {
+          "name": "strsim-0.11.1-LICENSE",
+          "sha256": "1e697ce8d21401fbf1bddd9b5c3fd4c4c79ae1e3bdf51f81761c85e11d5a89cd",
+          "bundled": "canvas-rust-strsim-0.11.1-LICENSE.txt"
+        }
+      ],
+      "registryIndex": "https://index.crates.io/st/rs/strsim",
+      "checksumMatchedRegistryIndex": true
+    }
+  ],
+  "workspaceEvidence": [
+    {
+      "name": "canvas",
+      "version": "0.1.0",
+      "sourcePath": "Cargo.toml",
+      "licenseSource": "LICENSE",
+      "license": "MIT; source tree also contains separate third-party notices",
+      "licenseBlob": "cad741fe3657a8688a2b701ffd3e194081ae4da2"
+    },
+    {
+      "name": "skia-fontations",
+      "version": "0.0.0",
+      "sourcePath": "crates/skia-fontations/Cargo.toml",
+      "licenseSource": "https://github.com/google/skia/blob/b94213a11b3a2edadfae89f0c57a7f4ab72772c9/LICENSE",
+      "sourceHeader": "https://github.com/google/skia/blob/b94213a11b3a2edadfae89f0c57a7f4ab72772c9/src/ports/fontations/src/ffi.rs",
+      "license": "BSD-style Skia source header, exact Git submodule commit",
+      "bundled": "skia-BSD-3-Clause.txt",
+      "sha256": "5f787c1dee3c56547f09ccc2906ab5f5293c4d8dd6c8654e573216c38e908dbd"
+    }
+  ],
+  "remaining": "The binary .node record is a composite artifact; its complete native transitive distribution obligations cannot be inferred from a parent license or the SBOM."
+}
