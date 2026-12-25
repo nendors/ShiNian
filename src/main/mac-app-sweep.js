@@ -28,32 +28,32 @@ async function bundleId(dir,extract=extractBundleId){
  }finally{await h.close();}
 }
 async function probeMac({roots=['/Applications',path.join(os.homedir(),'Applications')],extract=extractBundleId}={}){
- const apps=[],ids=new Set(),started=Date.now();let complete=true,count=0;
+ const apps=[],ids=new Set(),started=Date.now(),diagnostics={rootsUnavailable:0,unsafeRoot:0,systemAliases:0,unknownAliases:0,nonDirectoryBundles:0,unreadableBundles:0,changedRoots:0,budgetExceeded:0,ignoredIds:0,duplicateIds:0};let complete=true,count=0;
  for(const [index,root] of roots.entries()){
-  let st;try{st=await lstatExact(root);}catch(e){if(e.code==='ENOENT'&&index>0)continue;complete=false;continue;}
-  if(!st.isDirectory()||st.isSymbolicLink()){complete=false;continue;}
+  let st;try{st=await lstatExact(root);}catch(e){if(e.code==='ENOENT'&&index>0)continue;diagnostics.rootsUnavailable++;complete=false;continue;}
+  if(!st.isDirectory()||st.isSymbolicLink()){diagnostics.unsafeRoot++;complete=false;continue;}
   try{
    const parents=await checkedParent(path.join(root,'_')),dir=await fs.opendir(root);
    try{for(;;){
     const item=await dir.read();if(!item)break;
-    if(++count>MAX_BUNDLES||Date.now()-started>=15000){complete=false;break;}
+    if(++count>MAX_BUNDLES||Date.now()-started>=15000){diagnostics.budgetExceeded=1;complete=false;break;}
     if(!/\.app$/i.test(item.name))continue;
-    if(item.isSymbolicLink()){try{const raw=await fs.readlink(path.join(root,item.name));if(/^\/System\/(?:Applications|Volumes\/Preboot\/Cryptexes\/App\/System\/Applications)\/[^/]+\.app$/i.test(raw))continue;}catch{}complete=false;continue;}
-    if(!item.isDirectory()){complete=false;continue;}
+    if(item.isSymbolicLink()){try{const raw=await fs.readlink(path.join(root,item.name));if(/^\/System\/(?:Applications|Volumes\/Preboot\/Cryptexes\/App\/System\/Applications)\/[^/]+\.app$/i.test(raw)){diagnostics.systemAliases++;continue;}}catch{}diagnostics.unknownAliases++;complete=false;continue;}
+    if(!item.isDirectory()){diagnostics.nonDirectoryBundles++;complete=false;continue;}
     try{
      const target=path.join(root,item.name),before=await lstatExact(target);
      if(!before.isDirectory()||before.isSymbolicLink())throw Error('应用目录无效');
      const id=await bundleId(target,extract);await recheck(parents);
      if(!sameIdentity(before,await lstatExact(target)))throw Error('应用目录已变化');
-     if(!validBundleId(id))continue;
-     const key=id.toLowerCase();if(ids.has(key))continue;ids.add(key);
+     if(!validBundleId(id)){diagnostics.ignoredIds++;continue;}
+     const key=id.toLowerCase();if(ids.has(key)){diagnostics.duplicateIds++;continue;}ids.add(key);
      apps.push({key:'mac-bundle|'+key,name:item.name.slice(0,-4),publisher:id});
-    }catch{complete=false;}
+    }catch{diagnostics.unreadableBundles++;complete=false;}
    }}finally{await dir.close();}
-   await recheck(parents);if(!sameRevision(st,await lstatExact(root)))complete=false;
-  }catch{complete=false;}
-  if(count>MAX_BUNDLES||Date.now()-started>=15000){complete=false;break;}
+   await recheck(parents);if(!sameRevision(st,await lstatExact(root))){diagnostics.changedRoots++;complete=false;}
+  }catch{diagnostics.unsafeRoot++;complete=false;}
+  if(count>MAX_BUNDLES||Date.now()-started>=15000){diagnostics.budgetExceeded=1;complete=false;break;}
  }
- return{complete,apps};
+ return{complete,apps,diagnostics};
 }
 module.exports={validBundleId,extractBundleId,bundleId,probeMac};

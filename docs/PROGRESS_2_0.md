@@ -9,3 +9,8 @@
 2026-12-26：公开仓库候选7dc531a在真实Windows Node26.15.1完成[两小时综合长压](https://github.com/nendors/ShiNian/actions/runs/51815654468)，实际7203秒、10000初始/10120监控文件、2378次轮询、480真实事务/960输出、120重复阻断、120文件变更、11重启、0错误/0校准差异，最长轮询364ms。此证据属于7dc531a，不得拼接替代其他提交的长测；6d4fd151同SHA长测已启动。
 
 公开候选 fe4d813 ：Mac Intel 465项（448通过、17平台跳过、0失败），本次原生plutil从隔离合成App包读取标识成功，实际DMG/ZIP安装、历史及撤销通过；Linux 465项（449通过、16平台跳过、0失败），实际AppImage包读取隔离XDG回收站元数据且不改动来源、安装替换后撤销通过。Windows 465项中唯一失败是FreeDesktop的POSIX路径解析在Windows测试主机使用了平台默认路径（443通过、21跳过）；在后续阶段明确使用POSIX路径语义、增加反斜线文件名测试，重新执行四架构回归。Mac ARM上次任务取消并非通过。此次未发布。证据：[Windows](https://github.com/nendors/ShiNian/actions/runs/51831115696)、[实际Mac/Linux](https://github.com/nendors/ShiNian/actions/runs/51831115747)。
+
+- 公开候选 b9a670e（旧 ISC 授权）：Windows、Linux、Mac Intel/Apple Silicon 实际安装验收通过，Mac两种架构读取系统 App 清单时保守报告不完整，因此不创建基线；Linux 二次安装后孤立回收站原件及元数据保持。此轮四端下载包来自同一提交，不是正式发行。证据：[Windows升级](https://github.com/nendors/ShiNian/actions/runs/51837253966)、[Mac/Linux](https://github.com/nendors/ShiNian/actions/runs/51837254021)。
+- 公开候选 06ab14b 自有代码改为 GPL-3.0-only。Windows 467项（446通过、21平台跳过）及覆盖升级通过；Linux 467项（451通过、16跳过）与Mac ARM 467项（450通过、17跳过）通过实际安装；Mac Intel 初次原生 Automator 测试超过60秒，单独复验，不提高超时门槛。不同提交的测试不可拼接成正式验收。[Windows升级](https://github.com/nendors/ShiNian/actions/runs/51838095485)、[原生三架构](https://github.com/nendors/ShiNian/actions/runs/51838095502)。
+
+06ab14b 的 Mac Intel 原生 Automator 单项失败后，在同一提交仅重试失败的任务（未改60秒限制）：第二次真实合成工作流10.879秒，467项450通过、17平台跳过、0失败，真实DMG/ZIP安装、迁移及撤销与本次构建许可证据一致；两次桌面全局P95 164.1/134ms。首次失败保留原始记录。至此 GPL-3.0-only 同一提交四架构候选已完成实际原生安装验证，仍不等同正式全门禁。

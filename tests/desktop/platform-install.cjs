@@ -83,12 +83,15 @@ async function launch(){
   await c.eval('api.preferences({startup:false})');assert.equal((await c.eval('api.state()')).startup,false);assert.equal(await exists(registration),false);mark('actual Linux private XDG registration and removal verified');
  }else {
   mark('actual macOS main-app login status inspected without changing runner login settings',{status:saved.startupStatus});
+  const trash=await c.eval('api.reviewRecycle({days:30,limitGB:1})');
+  if(trash.supported){assert.equal(trash.dateEvidence,'unavailable');assert.equal(trash.unknownCount,trash.scanned);assert.equal(trash.candidates.length,0);assert.ok(trash.totalBytes===null||Number.isSafeInteger(trash.totalBytes));}else assert.ok(trash.reason);
+  mark('actual installed macOS home Trash metadata or safe refusal',{supported:trash.supported,complete:trash.complete??null});
   // Actual installed application path through preload/IPC; the runner is
   // disposable. Only app identifiers, never any user's documents or deletion.
   const macDb=path.join(profile,'.shinian-mac-app-sweep.sqlite'),review=await c.eval('api.appSweepReview()');
   assert.equal(review.supported,true);assert.ok(Number.isInteger(review.currentCount));assert.equal(review.knownCount,0);assert.equal(review.candidates.length,0);assert.equal(await exists(macDb),false);
   if(review.complete){const captured=await c.eval('api.appSweepCapture()');assert.ok(captured.supported&&captured.knownCount>=captured.currentCount);macBaseline=captured.knownCount;assert.ok(await exists(macDb));}
-  mark('actual installed macOS app inventory read-only review',{complete:review.complete,baseline:macBaseline});
+  mark('actual installed macOS app inventory read-only review',{complete:review.complete,baseline:macBaseline,diagnostics:review.diagnostics??null});
  }
 
 

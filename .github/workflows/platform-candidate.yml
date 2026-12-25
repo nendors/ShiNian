@@ -24,6 +24,8 @@ on:
       - 'tests/desktop/platform-install.cjs'
       - 'src/main/recycle-review.js'
       - 'src/main/linux-trash-review.js'
+      - 'src/main/mac-trash-review.js'
+      - 'tests/unit/mac-trash-review.test.js'
       - 'src/main/app-sweep-review.js'
       - 'src/main/mac-app-sweep.js'
       - 'src/renderer/components/RecycleReviewPanel.jsx'

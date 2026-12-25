@@ -28,3 +28,15 @@ test('macOS candidate scan matches only exact bundle ID directories, preserves s
 test('actual macOS plutil parses isolated synthetic application Info.plist without launching bundle',{skip:process.platform!=='darwin'},async t=>{
  const r=await root(t),a=path.join(r,'Applications');await fs.mkdir(a);await app(a,'Photo Archive','org.example.photo');const real=await probeMac({roots:[a]});assert.equal(real.complete,true);assert.equal(real.apps[0].publisher,'org.example.photo');
 });
+
+test('incomplete Mac inventory keeps bounded reason counts, never derives residual candidates or exposes app names in diagnostics',async t=>{
+ const r=await root(t),a=path.join(r,'Applications');await fs.mkdir(a);await app(a,'Sensitive name','org.example.valid');
+ await fs.writeFile(path.join(a,'malformed.app'),'not a bundle directory');const broken=await app(a,'Private broken','org.example.broken');await fs.writeFile(path.join(broken,'Contents','Info.plist'),'malformed');
+ const raw=await probeMac({roots:[a],extract});assert.equal(raw.complete,false);
+ assert.equal(raw.diagnostics.nonDirectoryBundles,1);assert.equal(raw.diagnostics.unreadableBundles,1);assert.equal(raw.apps.length,1);
+ assert.ok(!JSON.stringify(raw.diagnostics).includes('Private'));
+ const inventory=normalizeInventory({...raw,diagnostics:{...raw.diagnostics,path:'no',unknownAliases:'bad',budgetExceeded:500000}});
+ assert.equal(inventory.diagnostics.unreadableBundles,1);assert.equal(inventory.diagnostics.path,undefined);assert.equal(inventory.diagnostics.budgetExceeded,undefined);
+ const file=path.join(r,'baseline.sqlite'),review=new AppSweepReview(file,{platform:'darwin',probe:async()=>inventory,roots:[]});
+ assert.equal((await review.review()).diagnostics.nonDirectoryBundles,1);await assert.rejects(review.capture(),/不完整/);await assert.rejects(fs.stat(file),{code:'ENOENT'});
+});
