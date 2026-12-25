@@ -4,8 +4,15 @@
 // no link traversal, no quarantine removal, no raw output in history.
 const path=require('node:path'),os=require('node:os'),disk=require('node:fs/promises'),{constants}=require('node:fs'),{createHash}=require('node:crypto'),{execFile}=require('node:child_process'),run=require('node:util').promisify(execFile);
 const {lstatExact,handleStatExact}=require('./exact-stat'),{sameRevision,sameIdentity,changedError}=require('./safe-install'),{proofOf}=require('./recovery-format'),{checkedParent,recheck}=require('./verified-copy'),attrs=require('./posix-xattrs');
-const MAX_ENTRIES=128,MAX_BYTES=16*1024*1024,MAX_TIME=30000,MAX_OUTPUT=256*1024,quarantine=Buffer.from('com.apple.quarantine').toString('hex');
+const MAX_ENTRIES=128,MAX_BYTES=16*1024*1024,MAX_TIME=60000,MAX_OUTPUT=256*1024,quarantine=Buffer.from('com.apple.quarantine').toString('hex');
 const fail=message=>Object.assign(Error('Automator工作流：'+message),{code:'AUTOMATOR_ACTION'});
+function nativeFailure(error){
+ if(error?.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER')return '原生输出超过256KiB';
+ if(error?.killed&&error?.signal==='SIGKILL')return '原生执行超过60秒';
+ if(error?.code===2)return '原生程序输入校验失败';
+ if(error?.code===3)return 'Automator框架报告失败';
+ return '原生调用失败';
+}
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const validBinding=v=>Boolean(v&&typeof v.path==='string'&&path.isAbsolute(v.path)&&path.resolve(v.path)===v.path&&path.extname(v.path).toLowerCase()==='.workflow'&&v.path.length<=4096&&!/[\x00-\x1f]/.test(v.path)&&typeof v.sha256==='string'&&/^[a-f0-9]{64}$/.test(v.sha256));
 async function snapshotWorkflow(root){
@@ -76,9 +83,9 @@ async function runAutomator(binding,expected,file){
  const helper=path.join(__dirname,'platform/macos/automator-runner'),helperStat=await lstatExact(helper);if(!helperStat.isFile()||helperStat.isSymbolicLink())throw fail('原生辅助程序不可核验');
  const stage=await stagePackage(binding,snap);let output;
  try{output=(await run(helper,[stage.staged,file],{timeout:MAX_TIME,maxBuffer:MAX_OUTPUT,killSignal:'SIGKILL',env:environment()})).stdout.trim();}
- catch{throw Object.assign(fail('原生调用失败或超时，外部效果未确认；保留私有工作流，不自动重试'),{retainedTarget:stage.root});}
+ catch(error){throw Object.assign(fail(nativeFailure(error)+'，外部效果未确认；保留私有工作流，不自动重试'),{retainedTarget:stage.root});}
  const m=/^ok\|(\d+)$/.exec(output);if(!m)throw Object.assign(fail('未获得原生成功证据，保留私有工作流'),{retainedTarget:stage.root});
  try{await cleanupStage(stage);}catch(e){throw Object.assign(fail('原生工作流已返回，但清理私有工作流证据未确认，不自动重试'),{retainedTarget:stage.root});}
  return {sha256:snap.proof.sha256,exitCode:0,outputCount:Number(m[1]),externalEffects:true};
 }
-module.exports={validBinding,snapshotWorkflow,samePlan,preflight,runAutomator};
+module.exports={validBinding,snapshotWorkflow,samePlan,preflight,runAutomator,nativeFailure};

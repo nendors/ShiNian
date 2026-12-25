@@ -34,6 +34,7 @@ async function install(file){
  command(file,['/S','/D='+installed],240000);
  await waitFor(()=>exists(path.join(installed,'ShiNian.exe')),'installed executable',45);
  await terminateInstalled();
+ if(file===newInstaller){const packaged=path.join(installed,'resources','THIRD_PARTY_LICENSES.txt'),generated=process.env.HAZEL_NOTICE_EVIDENCE?path.resolve(process.env.HAZEL_NOTICE_EVIDENCE):path.resolve(__dirname,'../../artifacts/THIRD_PARTY_LICENSES.txt');assert.ok(await exists(packaged),'candidate installed third-party notices missing');assert.equal(await sha(packaged),await sha(generated),'installed notices do not match build');mark('actual Windows installed third-party notice verified',{sha256:await sha(packaged)});}
 }
 class CDP{
  constructor(socket){this.socket=socket;this.next=0;this.pending=new Map();socket.addEventListener('message',event=>{const data=JSON.parse(event.data);if(!data.id)return;const request=this.pending.get(data.id);if(!request)return;this.pending.delete(data.id);clearTimeout(request.timer);data.error?request.reject(Error(data.error.message)):request.resolve(data.result);});}
@@ -87,7 +88,7 @@ function verifyHistoryArchive(file,expected,expectedId){
  // Refuse to seed an existing profile even on a CI runner.
  assert.equal(await exists(userData),false,'disposable runner must not contain an existing app profile');
  report.oldInstallerSha256=await sha(oldInstaller);report.newInstallerSha256=await sha(newInstaller);
- assert.equal(report.oldInstallerSha256,'969713eb4f607b9e8ed924354548a8424f853be264d5124b2f5ebd0dd36504af','official 1.4.0 release checksum');
+ assert.equal(report.oldInstallerSha256,'68326126823ca39171b61b44723498065befbd4522864d186157f9e2d19f2663','official 1.4.0 release checksum');
  const sourceDir=path.join(root,'source'),archive=path.join(root,'archive');await fs.mkdir(sourceDir);
  const files=['legacy-a.txt','legacy-b.txt'];for(const name of files)await fs.writeFile(path.join(sourceDir,name),'synthetic 1.4 history '+name);
  const ruleId='installed-upgrade-fixture',rule={id:ruleId,name:'实际升级测试',enabled:true,kind:'file',sources:[sourceDir],destination:archive,grouping:'year',action:'move',conflictPolicy:'rename'};

@@ -18,3 +18,10 @@ test('real native macOS Automator framework executes a genuine synthetic pass-th
  const snap=await A.snapshotWorkflow(workflow),binding={path:workflow,sha256:snap.proof.sha256},result=await A.runAutomator(binding,snap.proof,target);
  assert.equal(result.exitCode,0);assert.equal(result.outputCount,1);assert.equal(result.sha256,binding.sha256);assert.equal(result.output,undefined);assert.equal(await fs.readFile(target,'utf8'),'synthetic');assert.ok(A.samePlan(snap.proof,(await A.snapshotWorkflow(workflow)).proof));
 });
+
+test('Automator failure diagnostics are bounded categories and never expose workflow output',()=>{
+ assert.match(A.nativeFailure({killed:true,signal:'SIGKILL',stderr:'private'}),/60秒/);
+ assert.match(A.nativeFailure({code:'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',message:'private'}),/256KiB/);
+ assert.match(A.nativeFailure({code:3,stderr:'private'}),/框架报告失败/);
+ assert.ok(!A.nativeFailure({message:'private'}).includes('private'));
+});

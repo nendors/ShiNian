@@ -3,6 +3,7 @@ module.exports={
   productName:'ShiNian',
   directories:{output:`dist/v${require('./package.json').version}`},
   files:['src/main/**/*','!src/main/platform/macos/*.c','!src/main/platform/macos/*.m','!src/main/platform/posix/*.c','src/preload/**/*','src/shared/**/*','src/renderer-dist/**/*','assets/icon.png','assets/icon.ico','package.json','README.md','CHANGELOG.md','LICENSE.md','THIRD_PARTY_NOTICES.md'],
+  extraResources:[{from:'artifacts/THIRD_PARTY_LICENSES.txt',to:'THIRD_PARTY_LICENSES.txt'}],
   asar:false,
   npmRebuild:false,
   win:{target:[{target:'nsis',arch:['x64']}],artifactName:'ShiNian-${version}-Setup.${ext}',icon:'assets/icon.ico'},

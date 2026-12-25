@@ -1,4 +1,4 @@
-name: Nonpublishing candidate installer upgrade
+name: ShiNian candidate installer upgrade
 on:
   push:
     branches: [develop]

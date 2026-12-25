@@ -1,4 +1,4 @@
-name: Hazel native macOS and Linux verification
+name: ShiNian native macOS and Linux verification
 on:
   push:
     branches: [develop]

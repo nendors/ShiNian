@@ -67,3 +67,6 @@
 | `whatwg-url` | 5.0.0 | MIT |
 | `xml-naming` | 0.3.0 | MIT |
 | `zlibjs` | 0.3.1 | MIT |
+
+## 构建产物许可证据
+`npm run pack` 从本次实际安装的运行时依赖收集顶层及嵌套许可证、通知和本地原生 SBOM；如包缺失明确许可文件且无已核对上游补充资料，停止打包。生成的 `THIRD_PARTY_LICENSES.txt` 随安装包附带，实际原生安装和Windows升级验收复核该文件与构建证据的SHA256。补充来源见 [licenses/README.md](licenses/README.md)。此证据不代表未列出的原生传递组件已经通过法律审核。

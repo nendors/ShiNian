@@ -1,4 +1,4 @@
-name: Same-runner 1.4 versus 2.0 performance
+name: ShiNian same-runner 1.4 versus 2.0 performance
 on:
   push:
     branches: [develop]

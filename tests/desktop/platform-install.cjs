@@ -37,6 +37,9 @@ async function install(artifact){
   await fs.mkdir(extracted,{recursive:true});cmd(image,['--appimage-extract'],extracted);const appRoot=path.join(extracted,'squashfs-root');exe=path.join(appRoot,'AppRun');assert.ok(await exists(exe));await configureLinuxSandbox(appRoot);
 
  }
+ const packaged=platform==='darwin'?path.join(path.dirname(exe),'..','Resources','THIRD_PARTY_LICENSES.txt'):path.join(path.dirname(exe),'resources','THIRD_PARTY_LICENSES.txt');
+ const generated=path.resolve(__dirname,'../../artifacts/THIRD_PARTY_LICENSES.txt');assert.ok(await exists(packaged),'actual package must contain third-party notices');
+ assert.equal(await sha(packaged),await sha(generated),'installed notices must match build evidence');mark('actual packaged third-party notice verified',{sha256:await sha(packaged)});
 }
 async function launch(){
  const server=require('node:net').createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;await new Promise(resolve=>server.close(resolve));

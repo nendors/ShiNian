@@ -1,4 +1,4 @@
-name: Integrated 10000-file two-hour soak
+name: ShiNian integrated 10000-file two-hour soak
 on:
   push:
     branches: [develop]

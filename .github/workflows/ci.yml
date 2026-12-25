@@ -41,7 +41,9 @@ jobs:
         if: github.ref == 'refs/heads/main'
         with:
           name: ShiNian-Windows-installer
-          path: dist/v*/ShiNian-*-Setup.exe
+          path: |
+            dist/v*/ShiNian-*-Setup.exe
+            artifacts/THIRD_PARTY_LICENSES.txt
           if-no-files-found: error
           retention-days: 7
 
@@ -71,6 +73,7 @@ jobs:
       - name: Verify exact release installer and preserved local records
         env:
           HAZEL_INSTALL_ACCEPTANCE: '1'
+          HAZEL_NOTICE_EVIDENCE: installer-artifacts/artifacts/THIRD_PARTY_LICENSES.txt
           HAZEL_UPGRADE_REPORT: installed-upgrade-report.json
         shell: pwsh
         run: |
