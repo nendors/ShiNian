@@ -149,3 +149,31 @@ test('actual Windows source path rule returns only boolean and evidence never in
  for(const secret of ['private-file','secret-token','secret-fragment'])assert.equal(JSON.stringify(result).includes(secret),false);
  assert.equal((await evaluate(rule(leaf('downloadPath',{...value,pathname:'/other'})),file,await system.lstat(file))).matched,false);
 });
+
+test('macOS source matches only valid local HTTP(S) metadata, ignores query and fragments and blocks direct recycle',()=>{
+ const {matchList,validRule,decodeBinary}=require('../../src/main/mac-download-origin');
+ const v={host:'example.com',includeSubdomains:true,scheme:'https',pathname:'/reports/2026',match:'segmentPrefix'};
+ assert.equal(matchList(['https://docs.example.com/reports/2026/a.pdf?secret=private#fragment'],v,true),true);
+ assert.equal(matchList(['https://docs.example.com/reports/20260/a.pdf'],v,true),false);
+ assert.equal(matchList(['https://example.com.evil.test/reports/2026'],v,true),false);
+ for(const list of [[],['file:///private'],['https://user:pass@example.com/reports/2026'],['https://example.com/reports/2026',{}]])assert.throws(()=>matchList(list,v,true),{code:'RULE_METADATA_UNAVAILABLE'});
+ assert.equal(validRule({...v,pathname:'/reports?secret'},true),false);
+ assert.throws(()=>decodeBinary(Buffer.from('<?xml version="1.0"?><plist/>')),{code:'RULE_METADATA_UNAVAILABLE'});
+ assert.throws(()=>validateRuleConditions({...rule(leaf('macDownloadHost',v)),action:'trash'}),{code:'RULE_SCHEMA_INVALID'});
+ assert.throws(()=>validateRuleConditions({...rule(leaf('macDownloadPath',v)),action:'trash'}),{code:'RULE_SCHEMA_INVALID'});
+});
+test('actual macOS binary where-from attribute is evaluated through filesystem worker without returning URLs',{skip:process.platform!=='darwin'},async t=>{
+ const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'shinian-where-from-'))),file=path.join(root,'plain.txt');
+ t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));await fs.writeFile(file,'local fixture');
+ const backend=require('../../src/main/filesystem'),attrs=require('../../src/main/posix-xattrs'),origin=require('../../src/main/mac-download-origin');
+ const v={host:'example.com',includeSubdomains:true,scheme:'https',pathname:'/reports/2026',match:'segmentPrefix'};
+ await assert.rejects(evaluate(rule(leaf('macDownloadPath',v)),file,await backend.lstat(file)),{code:'RULE_METADATA_UNAVAILABLE'});
+ const bytes=Buffer.from('YnBsaXN0MDCiAQJfEEpodHRwczovL2RvY3MuZXhhbXBsZS5jb20vcmVwb3J0cy8yMDI2L2EucGRmP3Rva2VuPXByaXZhdGUtZml4dHVyZSNmcmFnbWVudF8QG2h0dHBzOi8vZXhhbXBsZS5uZXQvbGFuZGluZwgLWAAAAAAAAAEBAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAB2','base64');
+ attrs.set(file,origin.ATTR,bytes);
+ const u=await evaluate(rule(leaf('macDownloadPath',v)),file,await backend.lstat(file));
+ assert.equal(u.matched,true);assert.ok(!JSON.stringify(u).includes('private-fixture'));assert.ok(!JSON.stringify(u).includes('docs.example.com'));
+ assert.deepEqual(await backend.macDownloadOrigin(file,{...v,pathname:'/reports/20260'},true),{matched:false});
+ assert.deepEqual(await backend.macDownloadOrigin(file,{host:'example.net',includeSubdomains:false},false),{matched:true});
+ assert.equal(await fs.readFile(file,'utf8'),'local fixture');assert.deepEqual(attrs.get(file,origin.ATTR),bytes);
+ const link=path.join(root,'linked.txt');await fs.symlink(file,link);await assert.rejects(backend.macDownloadOrigin(link,v,true),{code:'RULE_METADATA_UNAVAILABLE'});
+});

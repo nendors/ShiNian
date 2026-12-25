@@ -9,7 +9,7 @@ const LABELS={
 };
 const groupNames={all:'所有条件（AND）',any:'任一条件（OR）',none:'无条件命中（NONE）'};
 const hasTreeConfig=rule=>Object.hasOwn(rule,'conditionVersion')||Object.hasOwn(rule,'conditionTree');
-const leafCost=key=>(key==='nameRegex'||key==='baseNameRegex')?'regex':['contentContains','contentNotContains','contentEmpty'].includes(key)?'content':(key==='childCount'||key==='fileKind'||['downloadHost','downloadPath'].includes(key)||key.startsWith('macLastUsed')||key.startsWith('windowsRecentRecord')||key.startsWith('local')||key.startsWith('firstSeen')||key.startsWith('lastSuccess'))?'structure':'metadata';
+const leafCost=key=>(key==='nameRegex'||key==='baseNameRegex')?'regex':['contentContains','contentNotContains','contentEmpty'].includes(key)?'content':(key==='childCount'||key==='fileKind'||['downloadHost','downloadPath','macDownloadHost','macDownloadPath'].includes(key)||key.startsWith('macLastUsed')||key.startsWith('windowsRecentRecord')||key.startsWith('local')||key.startsWith('firstSeen')||key.startsWith('lastSuccess'))?'structure':'metadata';
 function schemaError(message,nodePath='root'){
   return Object.assign(new Error('复合条件结构无效：'+message+'（'+nodePath+'）'),{code:'RULE_SCHEMA_INVALID',nodePath});
 }
@@ -33,7 +33,7 @@ function validateConditionTree(rule,{validateRegex=null}={}){
     }
     if(node.type!=='condition'||!KEYS.includes(node.key))throw schemaError('未知条件类型',nodePath);
     const {key,value}=node;if(rule.action==='trash'&&key==='windowsRecentRecordWithinDays')throw schemaError('Windows路径记录不是实际打开时间，不允许直接用作回收站规则',nodePath);
-    if(rule.action==='trash'&&key==='downloadPath')throw schemaError('来源标记可由外部程序改变，不允许直接用来源路径触发回收站',nodePath);
+    if(rule.action==='trash'&&['downloadPath','macDownloadHost','macDownloadPath'].includes(key))throw schemaError('来源标记可由外部程序改变，不允许直接用来源路径触发回收站',nodePath);
     if(rule.action==='trash'&&key==='childCount'&&value?.scope==='recursive')throw schemaError('递归计数条件不允许直接触发回收站，先使用安全复制或移动核对',nodePath);
     if(rule.action==='trash'&&key==='customPredicate')throw schemaError('自定义表达式不允许直接触发回收站，先使用安全复制或移动核对',nodePath);
     if(key==='customPredicate'){try{require('./custom-predicate').compile(value);}catch(error){throw schemaError(error.message,nodePath);}}
