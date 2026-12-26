@@ -194,6 +194,7 @@ module.exports={
     return counts;
   },
   downloadOrigin:(file,pathRule)=>require('./download-origin').downloadOrigin(file,pathRule),
+  macFinderMetadata:(file,key,value)=>require('./mac-finder-metadata').matchFinder(file,key,value),
   macDownloadOrigin:(file,value,withPath)=>require('./mac-download-origin').matchMacOrigin(file,value,withPath),
   sniffKind:file=>require('./file-kind').sniffKind(file),
   zipArtifact:(type,input,output,progress)=>{const zip=require('./secure-zip');if(type==='zip')return zip.createZip(input,output,progress);if(type==='unzip')return zip.extractZip(input,output,progress);throw Error('无效ZIP动作');},

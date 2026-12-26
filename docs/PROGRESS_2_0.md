@@ -38,3 +38,6 @@
 
 - 候选090c872：严格文本编码与旧缓存专项在Windows、Mac Intel/ARM、Linux全部实际通过；Windows481项456通过/25跳过，其他各481项464通过/17跳过，全部0失败。实际安装升级、旧历史规则索引保留，合成同步源保留并拒重，远端未验证。两Mac实际1未知嵌套替身仍不写基线；Automator Intel10.631秒/ARM5.711秒。114交互全局P95 Windows48ms、Intel133.6/199.4ms（部分视口266.8ms）、ARM77.4/68.6ms、Linux50.7/50.5ms。[Windows](https://github.com/nendors/ShiNian/actions/runs/51871600269)、[升级](https://github.com/nendors/ShiNian/actions/runs/51871600290)、[原生](https://github.com/nendors/ShiNian/actions/runs/51871600265)。09:00已向用户提供此同提交四端候选，非正式发行。
 - 版本预览明确上游24000字符截断与不完整末行；真实空与无法提取分别处理。仅版本文本比较不生成无用图像，手动改名预览独立保留。真实版本8/8、内容及CI门禁4/4，本机双卷482项465通过/17平台跳过/0失败（165738ms），等待四架构同提交实际验收。
+
+- 候选6fda0ed：版本预览截断、空文本及提取失败专项四架构实际通过；Windows482项457通过/25平台跳过，其他各482项465通过/17跳过，全部0失败。真实安装升级及旧记录保留、合成同步源保留并拒重，远端未验证。双Mac各1未知嵌套替身仍拒写基线，真实Automator Intel11.998秒/ARM7.521秒。114次交互全局P95 Windows48ms、Intel133.7/134.8ms、ARM81.3/69.6ms、Linux50.5/50.5ms。[Windows](https://github.com/nendors/ShiNian/actions/runs/51874258903)、[升级](https://github.com/nendors/ShiNian/actions/runs/51874258925)、[原生](https://github.com/nendors/ShiNian/actions/runs/51874258899)。仍为候选。
+- 本机新增Finder原生标签、颜色、注释规则只读，保留缺失和未知条件阻断、不直接回收。专项18项14通过/4平台跳过、全量双卷484项466通过/18跳过/0失败（155793ms）。需双Mac真实合成xattr原生验收，原生写入未完成。

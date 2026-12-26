@@ -15,6 +15,7 @@ module.exports=process.env.SHI_NIAN_SERVICE_WORKER==='1'?{...native,lstat:requir
   countChildren:(folder,hidden)=>service.call('countChildren',[folder,hidden]),
   countDescendants:(folder,hidden)=>service.call('countDescendants',[folder,hidden]),
   downloadOrigin:(file,pathRule=null)=>service.call('downloadOrigin',[file,pathRule]),
+  macFinderMetadata:(file,key,value)=>service.call('macFinderMetadata',[file,key,value]),
   macDownloadOrigin:(file,value,withPath)=>service.call('macDownloadOrigin',[file,value,withPath]),
   sniffKind:file=>service.call('sniffKind',[file]),
   zipArtifact:(type,input,output,progress)=>service.call('zipArtifact',[type,input,output],{timeout:120000,progress}),

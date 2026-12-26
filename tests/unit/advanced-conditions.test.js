@@ -177,3 +177,42 @@ test('actual macOS binary where-from attribute is evaluated through filesystem w
  assert.equal(await fs.readFile(file,'utf8'),'local fixture');assert.deepEqual(attrs.get(file,origin.ATTR),bytes);
  const link=path.join(root,'linked.txt');await fs.symlink(file,link);await assert.rejects(backend.macDownloadOrigin(link,v,true),{code:'RULE_METADATA_UNAVAILABLE'});
 });
+
+test('Finder tag, color and comment conditions are bounded, fail closed, separate from local tags and reject direct recycle',async()=>{
+ const finder=require('../../src/main/mac-finder-metadata');
+ const tags=['Archive\n6','合同\n4','private-label\n0','No color'];
+ assert.equal(finder.matches('macFinderTag','Archive',tags),true);
+ assert.equal(finder.matches('macFinderTag','archive',tags),false);
+ assert.equal(finder.matches('macFinderTag','合同',tags),true);
+ assert.equal(finder.matches('macFinderColor','red',tags),true);
+ assert.equal(finder.matches('macFinderColor','blue',tags),true);
+ assert.equal(finder.matches('macFinderColor','green',tags),false);
+ assert.equal(finder.matches('macFinderCommentContains','合同','Private comment: 合同 2026'),true);
+ assert.equal(finder.matches('macFinderCommentContains','private','Private comment'),true);
+ for(const data of [['Archive\n9'],['Archive\n'],['Archive\n6',{}],['\0bad'],Array(129).fill('x'),{}])assert.throws(()=>finder.matches('macFinderTag','Archive',data),{code:'RULE_METADATA_UNAVAILABLE'});
+ assert.throws(()=>finder.matches('macFinderCommentContains','hello','binary\0comment'),{code:'RULE_METADATA_UNAVAILABLE'});
+ assert.equal(finder.validRule('macFinderColor','none'),false);
+ assert.equal(finder.validRule('macFinderTag','bad\n6'),false);
+ for(const [key,value] of [['macFinderTag','Archive'],['macFinderColor','red'],['macFinderCommentContains','合同']]){
+  assert.throws(()=>validateRuleConditions({...rule(leaf(key,value)),action:'trash'}),{code:'RULE_SCHEMA_INVALID'});
+  assert.equal(metadataDecision(rule(leaf(key,value)),'report.txt',stat),'regex');
+ }
+ if(process.platform!=='darwin')await assert.rejects(finder.matchFinder(path.resolve('nonexistent.txt'),'macFinderTag','Archive'),{code:'RULE_METADATA_UNAVAILABLE'});
+});
+test('real macOS Finder tag and comment xattrs through worker, no raw values in rule evidence',{skip:process.platform!=='darwin'},async t=>{
+ const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'shinian-finder-metadata-'))),file=path.join(root,'plain.txt');
+ t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));await fs.writeFile(file,'local fixture');
+ const backend=require('../../src/main/filesystem'),attrs=require('../../src/main/posix-xattrs'),finder=require('../../src/main/mac-finder-metadata');
+ await assert.rejects(evaluate(rule(leaf('macFinderTag','Archive')),file,await backend.lstat(file)),{code:'RULE_METADATA_UNAVAILABLE'});
+ const tags=Buffer.from('YnBsaXN0MDCjAQIDWUFyY2hpdmUKNmRUCFQMAAoANF8QD3ByaXZhdGUtbGFiZWwKMAgMFh8AAAAAAAABAQAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAMQ==','base64');
+ const comment=Buffer.from('YnBsaXN0MDBvEBgAUAByAGkAdgBhAHQAZQAgAGMAbwBtAG0AZQBuAHQAOgAgVAhUDAAgADIAMAAyADYIAAAAAAAAAQEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAADs=','base64');
+ attrs.set(file,finder.ATTRS.macFinderTag,tags);attrs.set(file,finder.ATTRS.macFinderCommentContains,comment);
+ for(const [key,value,expected]of [['macFinderTag','Archive',true],['macFinderTag','absent',false],['macFinderColor','red',true],['macFinderColor','green',false],['macFinderCommentContains','合同',true],['macFinderCommentContains','absent',false]]){
+  const result=await evaluate(rule(leaf(key,value)),file,await backend.lstat(file));assert.equal(result.matched,expected);assert.equal(JSON.stringify(result).includes('private-label'),false);assert.equal(JSON.stringify(result).includes('Private comment'),false);
+  assert.deepEqual(await backend.macFinderMetadata(file,key,value),{matched:expected});
+ }
+ const link=path.join(root,'linked.txt');await fs.symlink(file,link);await assert.rejects(backend.macFinderMetadata(link,'macFinderTag','Archive'),{code:'RULE_METADATA_UNAVAILABLE'});
+ assert.deepEqual(attrs.get(file,finder.ATTRS.macFinderTag),tags);assert.deepEqual(attrs.get(file,finder.ATTRS.macFinderCommentContains),comment);assert.equal(await fs.readFile(file,'utf8'),'local fixture');
+ attrs.set(file,finder.ATTRS.macFinderTag,Buffer.from('YnBsaXN0MDChAVViYWQKOQgKAAAAAAAAAQEAAAAAAAAAAgAAAAAAAAAAAAAAAAAAABA=','base64'));
+ await assert.rejects(backend.macFinderMetadata(file,'macFinderTag','bad'),{code:'RULE_METADATA_UNAVAILABLE'});
+});
