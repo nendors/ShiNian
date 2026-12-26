@@ -30,7 +30,31 @@ async function runRealUiPerf(main,fixture,artifactDir){
   for(const [width,height] of targets){
    const view=await setViewport(width,height);
    for(const theme of ['light','dark']){
-    await wc.executeJavaScript('api.preferences({theme:'+JSON.stringify(theme)+',startup:false})');await delay(60);
+    // Exercise the real preference control and IPC, not a fixed 60ms
+    // assumption about React scheduling on loaded Intel/VM runners.
+    // Readiness uses a fixed failure deadline and two actual painted frames;
+    // retain theme-switch latency separately from the interaction P95 sample.
+    const themeEvidence=await wc.executeJavaScript(`(async()=>{
+     const wanted=${JSON.stringify(theme)},expectedBackground=wanted==='dark'?'rgb(19, 27, 28)':'rgb(245, 247, 246)';
+     const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve)),deadline=performance.now()+5000;
+     document.querySelector('[data-tab=settings]').click();
+     const select=document.getElementById('themeMode');
+     if(!select)throw Error('Real settings theme control missing');
+     while(document.getElementById('settings').classList.contains('hidden')){if(performance.now()>deadline)throw Error('Real settings did not open');await frame();}
+     const start=performance.now();Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,wanted);
+     select.dispatchEvent(new Event('change',{bubbles:true}));
+     let observed=null,consecutive=0;
+     const until=performance.now()+5000;
+     while(performance.now()<until){
+      await frame();
+      observed={applied:document.documentElement.dataset.theme,selected:select.value,background:getComputedStyle(document.body).backgroundColor};
+      if(observed.applied===wanted&&observed.selected===wanted&&observed.background===expectedBackground){
+       if(++consecutive>=2){const saved=await api.state();if(saved.theme===wanted)return {...observed,saved:saved.theme,themeLatencyMs:performance.now()-start};consecutive=0;}
+      }else consecutive=0;
+     }
+     throw Error('Real theme was not applied and saved: '+JSON.stringify({wanted,observed}));
+    })()`);
+    console.log('REAL THEME SWITCH',JSON.stringify({width,height,theme,...themeEvidence}));
     const r=await wc.executeJavaScript(`(async()=>{
      const tabs=${JSON.stringify(tabs)},samples=[],frame=()=>new Promise(r=>requestAnimationFrame(()=>r())),settle=async()=>{await frame();await frame();};
      const ready=async(test,description)=>{for(let n=0;n<120;n++){if(test())return;await frame();}throw Error('Renderer did not reach '+description);};
@@ -74,12 +98,12 @@ async function runRealUiPerf(main,fixture,artifactDir){
     console.log('REAL UI VIEW',JSON.stringify({width,height,theme,mode:view.mode,p95Ms:p95(r.samples.map(x=>x.ms)),ipcMs:r.ipcMs,keyEvidence,slowest:r.samples.slice().sort((a,b)=>b.ms-a.ms).slice(0,4)}));
     assert.equal(keyEvidence.current,'page','actual Chromium keyboard navigation '+JSON.stringify(keyEvidence));
     assert.ok(keyEvidence.events.some(e=>e.type==='keydown'&&e.key==='Enter'&&e.trusted&&e.target==='overview'),'trusted keyboard event not observed');
-    measurements.push({width,height,theme,...view,...r,p95Ms:p95(r.samples.map(x=>x.ms))});
+    measurements.push({width,height,theme,...view,...r,themeEvidence,p95Ms:p95(r.samples.map(x=>x.ms))});
    }
   }
   const values=measurements.flatMap(x=>x.samples.map(s=>s.ms)),report={actualElectron:true,liveBackend:true,samples:values.length,p95Ms:p95(values),targetMs:200,measurements};
   await fs.mkdir(artifactDir,{recursive:true});await fs.writeFile(path.join(artifactDir,'real-ui-performance.json'),JSON.stringify(report,null,2));
-  console.log('REAL UI PERF',JSON.stringify({samples:report.samples,p95Ms:report.p95Ms,views:measurements.map(x=>({width:x.width,height:x.height,theme:x.theme,mode:x.mode,p95Ms:x.p95Ms,ipcMs:x.ipcMs,historyCount:x.historyCount}))}));
+  console.log('REAL UI PERF',JSON.stringify({samples:report.samples,p95Ms:report.p95Ms,views:measurements.map(x=>({width:x.width,height:x.height,theme:x.theme,mode:x.mode,p95Ms:x.p95Ms,ipcMs:x.ipcMs,themeLatencyMs:x.themeEvidence.themeLatencyMs,historyCount:x.historyCount}))}));
   assert.ok(report.p95Ms<=200,'Actual renderer interaction P95 exceeds 200ms: '+report.p95Ms.toFixed(1));
   return report;
  }finally{

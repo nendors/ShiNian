@@ -206,7 +206,7 @@ async function runWorkflow(item,{executePrimary,protectedRoots=[],watchRoots=[],
    }else if(step.type==='automator'){
     await checkJavaScriptPath(step.automator.path,protectedRoots);await checkedActive(active,activeStat,activeFingerprint);
     const plan=expected[i-startIndex]?.scriptPreview;row.scriptIntent={sha256:plan?.sha256,bytes:plan?.bytes,mode:plan?.mode};journal.update(attempt.id,'running',stepIndex,evidence);
-    const result=await require('./automator-action').runAutomator(step.automator,plan,active);
+    const result=await require('./automator-action').runAutomator(step.automator,plan,active,file=>checkedActive(file,activeStat,activeFingerprint));
     activeStat=await fs.lstat(active);if(activeStat.isSymbolicLink()||(!activeStat.isFile()&&!activeStat.isDirectory()))throw changedError(active);
     activeFingerprint=await fingerprint(active);complete(row,active,{automatorEvidence:result,externalEffects:true,fingerprint:activeFingerprint});
    }else if(step.type==='macShortcut'){

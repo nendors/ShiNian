@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useBackend } from './backend.jsx';
 import HistoryModel from '../shared/task-history.js';
 import { OverviewTab } from './components/OverviewTab.jsx';
@@ -95,15 +95,20 @@ export function App() {
     if (duplicate) setDuplicateItem(duplicate);
   }, []);
 
-  useEffect(() => {
+  // Apply an acknowledged preference before the next paint. Only system
+  // mode listens for OS changes; explicit themes cannot be overwritten by an
+  // older media-query notification while the renderer is switching modes.
+  useLayoutEffect(() => {
     const mode = state?.theme || 'system';
+    if (mode !== 'system') {
+      document.documentElement.dataset.theme = mode;
+      return;
+    }
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
     const applyTheme = () => {
-      document.documentElement.dataset.theme = mode === 'system'
-        ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-        : mode;
+      document.documentElement.dataset.theme = media.matches ? 'dark' : 'light';
     };
     applyTheme();
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
     media.addEventListener('change', applyTheme);
     return () => media.removeEventListener('change', applyTheme);
   }, [state?.theme]);

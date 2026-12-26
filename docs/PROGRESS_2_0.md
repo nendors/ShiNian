@@ -129,3 +129,9 @@
 - Linux 真实本机挂载两种 FreeDesktop 回收站只读格式及安装包独立卷入口测试通过；受保护同步归档使用隔离合成文件校验，不替代真实群晖或第二设备。
 - [Windows](https://github.com/nendors/ShiNian/actions/runs/51990284246/artifacts/17928223435)｜[Intel](https://github.com/nendors/ShiNian/actions/runs/51990284218/artifacts/17929407198)｜[ARM](https://github.com/nendors/ShiNian/actions/runs/51990284218/artifacts/17927719990)｜[Linux](https://github.com/nendors/ShiNian/actions/runs/51990284218/artifacts/17928817583)。实际原生候选和四架构 A03 的61项逐项日志均通过，非正式发布。
 - 独立历史候选7f5d2c5真实[两小时长测](https://github.com/nendors/ShiNian/actions/runs/51959989726/artifacts/17927502521)：7202秒，10000初始/10120监控，2376轮询、480真实事务、960输出、11重启、0错误/0修正，最长轮询365ms，正式候选仍需同SHA重新验收。
+
+## 2026-12-27 04:00（北京时间）：568 项候选及主题复验
+
+- 52cdf0e4dfc15d404f4b2031aa4c0bd666fa2182：Windows 568/534/0/34；Linux、ARM、Intel 各568/544/0/24（总项/通过/失败/平台跳过；Intel 3项独立执行加565项主套件）。[Windows源版](https://github.com/nendors/ShiNian/actions/runs/51997892115)、[实际覆盖升级、卸载重装](https://github.com/nendors/ShiNian/actions/runs/51997891982)、[三架构原生复验](https://github.com/nendors/ShiNian/actions/runs/51997892036)。Windows、Linux、ARM 整体通过；Intel 单元零失败，但真实桌面在1440×900深色切换时报告 Real theme was not applied，未完成源码烟测和打包，不属于完整四架构候选。
+- 实际界面总P95：Windows48.1ms，Linux源/包50.5/50.5ms，ARM67.9/71.4ms；Intel 未完成整组，1280×720深色视口P95 232.8ms，不补造总值。此前完整565项候选链接仍有效。
+- 修复方向：明确主题在 React 布局阶段应用，只有「跟随系统」订阅媒体查询；实际烟测通过设置控件发起并核验持久状态、DOM与真实背景色，等待连续两帧正确状态，5秒明确失败期限，不依赖60ms固定延迟。主题切换耗时单列，不替代或降低既有114个交互样本 P95≤200ms 门槛。实际构建后的 Chromium 夹具（非真实IPC）使用180ms延迟偏好保存及系统外观切换，1280×720、1440×900、1920×1080 三视口、两主题/七视图通过；其含Playwright往返的P95为227.0/180.2/137.5ms，不能作为原生A06通过证据。四架构原生修复复验待运行。

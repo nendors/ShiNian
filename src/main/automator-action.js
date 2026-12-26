@@ -77,11 +77,17 @@ async function cleanupStage(stage){
  if(!sameIdentity(stage.rootStat,await lstatExact(stage.root)))throw fail('私有工作流目录身份变化');
  await disk.rmdir(stage.root);
 }
-async function runAutomator(binding,expected,file){
- if(typeof file!=='string'||!path.isAbsolute(file)||file.includes('\0'))throw fail('输入路径无效');
+async function runAutomator(binding,expected,file,verifyInput){
+ if(typeof file!=='string'||!path.isAbsolute(file)||/[\x00-\x1f]/.test(file)||typeof verifyInput!=='function')throw fail('输入路径或文件证据无效');
  const snap=await preflight(binding);if(!samePlan(snap.proof,expected))throw fail('预检后工作流变化，未运行');
  const helper=path.join(__dirname,'platform/macos/automator-runner'),helperStat=await lstatExact(helper);if(!helperStat.isFile()||helperStat.isSymbolicLink())throw fail('原生辅助程序不可核验');
  const stage=await stagePackage(binding,snap);let output;
+ // Staging and native attribute checks may be slow. The caller's current
+ // file evidence must still match before invoking the trusted workflow.
+ try{await verifyInput(file);}catch(error){
+  try{await cleanupStage(stage);}catch{throw Object.assign(fail('输入复核未通过，未调用原生工作流；私有副本清理未确认'),{retainedTarget:stage.root});}
+  throw fail('输入复核未通过，未调用原生工作流');
+ }
  try{output=(await run(helper,[stage.staged,file],{timeout:MAX_TIME,maxBuffer:MAX_OUTPUT,killSignal:'SIGKILL',env:environment()})).stdout.trim();}
  catch(error){throw Object.assign(fail(nativeFailure(error)+'，外部效果未确认；保留私有工作流，不自动重试'),{retainedTarget:stage.root});}
  const m=/^ok\|(\d+)$/.exec(output);if(!m)throw Object.assign(fail('未获得原生成功证据，保留私有工作流'),{retainedTarget:stage.root});
