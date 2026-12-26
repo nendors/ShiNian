@@ -72,7 +72,7 @@ function recoveryOf(item){
 }
 async function workflowRevision(file){const st=await fs.lstat(file);if(st.isSymbolicLink()||(!st.isFile()&&!st.isDirectory()))throw changedError(file);if(st.isDirectory())await fs.treeSnapshot(file);const content=await fingerprint(file);if(!sameRevision(st,await fs.lstat(file)))throw changedError(file);return {...st,workflowFingerprint:content};}
 async function checkedActive(file,expectedStat,expectedFingerprint){
- if(!sameRevision(expectedStat,await optionalStat(fs,file))||await fingerprint(file)!==expectedFingerprint)throw changedError(file);
+ if(!sameRevision(expectedStat,await optionalStat(fs,file))||await fingerprint(file)!==expectedFingerprint||!sameRevision(expectedStat,await optionalStat(fs,file)))throw changedError(file);
 }
 async function verifyShortcutTarget(file,expected,fingerprintBefore){
  const refreshed=await fs.lstat(file);
@@ -212,7 +212,7 @@ async function runWorkflow(item,{executePrimary,protectedRoots=[],watchRoots=[],
    }else if(step.type==='macShortcut'){
     await checkedActive(active,activeStat,activeFingerprint);const plan=expected[i-startIndex]?.shortcutPreview;
     row.shortcutIntent={id:plan?.id,name:plan?.name,contentRevision:'unavailable'};journal.update(attempt.id,'running',stepIndex,evidence);
-    const result=await require('./mac-shortcuts-action').runShortcut(step.shortcut,plan,active);
+    const result=await require('./mac-shortcuts-action').runShortcut(step.shortcut,plan,active,file=>checkedActive(file,activeStat,activeFingerprint));
     activeStat=await fs.lstat(active);if(activeStat.isSymbolicLink()||(!activeStat.isFile()&&!activeStat.isDirectory()))throw changedError(active);
     activeFingerprint=await fingerprint(active);complete(row,active,{macShortcutEvidence:result,externalEffects:true,fingerprint:activeFingerprint});
    }else if(step.type==='appleScript'){

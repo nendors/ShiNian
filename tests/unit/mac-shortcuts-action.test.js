@@ -17,3 +17,18 @@ test('actual macOS Shortcuts CLI registry read if available, never run an unrela
  try{const rows=await S.listShortcuts();assert.ok(Array.isArray(rows));assert.ok(rows.every(S.validBinding));console.log('SHORTCUTS_REGISTRY_NATIVE_AVAILABLE '+rows.length);}
  catch(e){assert.match(e.message,/清单不可用|未返回可验证标识/);console.log('SHORTCUTS_REGISTRY_NATIVE_UNAVAILABLE');}
 });
+
+test('shortcut submission revalidates actual input after potentially slow registry lookup and refuses changed identity or bytes',async t=>{
+ const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{createHash}=require('node:crypto');
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-shortcut-guard-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'synthetic.txt'),before=Buffer.from('isolated fixture');await fs.writeFile(file,before);
+ const original=await fs.stat(file,{bigint:true}),digest=createHash('sha256').update(before).digest('hex'),calls=[];
+ const guard=async selected=>{calls.push('input');assert.equal(selected,file);const now=await fs.lstat(selected,{bigint:true});if(now.isSymbolicLink()||now.ino!==original.ino||now.dev!==original.dev||createHash('sha256').update(await fs.readFile(selected)).digest('hex')!==digest)throw Error('fixture changed');};
+ const lookup=async()=>{calls.push('lookup');return a};
+ assert.deepEqual(await S.preflightForSubmission(a,a,file,guard,lookup),a);assert.deepEqual(calls,['lookup','input']);
+ calls.length=0;await assert.rejects(S.preflightForSubmission(a,a,file,guard,async()=>{calls.push('lookup');await fs.writeFile(file,'different bytes');return a;}),/fixture changed/);assert.deepEqual(calls,['lookup','input']);
+ await fs.writeFile(file,before);const replacement=path.join(dir,'replacement.txt');await fs.writeFile(replacement,before);await fs.rename(replacement,file);
+ await assert.rejects(S.preflightForSubmission(a,a,file,guard,lookup),/fixture changed/);
+ await assert.rejects(S.preflightForSubmission(a,a,file,undefined,lookup),/有效文件证据/);
+ calls.length=0;await assert.rejects(S.preflightForSubmission(a,a,file,guard,async()=>({...a,name:'changed'})),/身份变化/);assert.deepEqual(calls,[]);
+});

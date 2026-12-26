@@ -28,10 +28,18 @@ async function preflight(binding){
  if(!match)throw fail('本机快捷指令已移除、改名或身份变化，请重新选择授权');return match;
 }
 function samePlan(a,b){return validBinding(a)&&validBinding(b)&&a.id===b.id&&a.name===b.name;}
-async function runShortcut(binding,expected,file){
- if(typeof file!=='string'||!path.isAbsolute(file)||file.includes('\0'))throw fail('输入须为明确的本机绝对路径');
- const match=await preflight(binding);if(!samePlan(match,expected))throw fail('预检后身份变化，未调用');
+// The registry lookup can wait several seconds. Recheck the caller's exact
+// file identity and bytes *after* the lookup, directly before the OS call.
+// This narrows a race but does not lock an arbitrary external Shortcuts process.
+async function preflightForSubmission(binding,expected,file,verifyInput,lookup=preflight){
+ if(typeof file!=='string'||!path.isAbsolute(file)||file.includes('\0')||typeof verifyInput!=='function')throw fail('输入须为明确的本机绝对路径及有效文件证据');
+ const match=await lookup(binding);if(!samePlan(match,expected))throw fail('预检后身份变化，未调用');
+ await verifyInput(file);
+ return match;
+}
+async function runShortcut(binding,expected,file,verifyInput){
+ const match=await preflightForSubmission(binding,expected,file,verifyInput);
  try{const value=await run('/usr/bin/shortcuts',['run',match.id,'--input-path',file],{timeout:MAX_TIME,maxBuffer:MAX_OUTPUT,killSignal:'SIGKILL',env:environment()});return {shortcutId:match.id,shortcutName:match.name,exitCode:0,stdoutBytes:Buffer.byteLength(value.stdout),stderrBytes:Buffer.byteLength(value.stderr),contentRevision:'unavailable',externalEffects:true};}
  catch{throw fail('系统调用失败、超时或输出超限；外部效果未确认，不自动重试');}
 }
-module.exports={validBinding,parseList,listShortcuts,preflight,samePlan,runShortcut};
+module.exports={validBinding,parseList,listShortcuts,preflight,samePlan,preflightForSubmission,runShortcut};
