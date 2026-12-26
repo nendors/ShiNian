@@ -6,6 +6,8 @@ on:
       - 'electron-builder.config.cjs'
       - 'scripts/pack.cjs'
       - 'scripts/build-native.cjs'
+      - 'src/main/app-sweep-archive.js'
+      - 'tests/unit/app-sweep-archive.test.js'
       - 'src/main/smart-folders.js'
       - 'src/main/name-scan.js'
       - 'src/main/filesystem.js'

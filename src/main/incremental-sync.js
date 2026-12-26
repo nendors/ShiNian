@@ -104,18 +104,57 @@ function summarize(plan){
 }
 class IncrementalSync{
  constructor({settings,history,save,broadcast=()=>{},trash,cloudCheck,progress=()=>{},guard=null}){
-  this.settings=settings;this.history=history;this.save=save;this.broadcast=broadcast;this.trash=trash;this.cloudCheck=cloudCheck;this.progress=progress;this.guard=guard;this.plan=null;
+  this.settings=settings;this.history=history;this.save=save;this.broadcast=broadcast;this.trash=trash;this.cloudCheck=cloudCheck;this.progress=progress;this.guard=guard;this.plan=null;this.conflictPlan=null;
  }
  options(overwriteManaged,includeEmptyFolders=false){const cfg=this.settings();return{history:this.history(),overwriteManaged,includeEmptyFolders,protectedRoots:cfg.syncProtectedRoots||[],watchRoots:cfg.watches||[],cloudCheck:this.cloudCheck,progress:this.progress,guard:this.guard};}
  async preview(source,target,overwriteManaged=false,includeEmptyFolders=false,reviewExtras=!this.guard){
-  const plan=await buildSyncPlan(source,target,{...this.options(overwriteManaged===true,includeEmptyFolders===true),reviewExtras:reviewExtras===true});this.plan={...plan,token:randomUUID(),expires:Date.now()+600000};return this.page(this.plan.token,0);
+  this.conflictPlan=null;const plan=await buildSyncPlan(source,target,{...this.options(overwriteManaged===true,includeEmptyFolders===true),reviewExtras:reviewExtras===true});this.plan={...plan,token:randomUUID(),expires:Date.now()+600000};return this.page(this.plan.token,0);
  }
  page(token,offset=0){
   const plan=this.plan;if(!plan||plan.token!==token||Date.now()>plan.expires)throw fail('预览已失效');
-  offset=Math.max(0,Math.min(plan.rows.length,Math.floor(Number(offset)||0)));return{token,source:plan.source,target:plan.target,counts:summarize(plan),extraBreakdown:plan.extraBreakdown,total:plan.rows.length,offset,rows:plan.rows.slice(offset,offset+25).map(({relative,status,reason,directory})=>({relative,status,reason,directory})),nextOffset:offset+25<plan.rows.length?offset+25:null};
+  offset=Math.max(0,Math.min(plan.rows.length,Math.floor(Number(offset)||0)));return{token,source:plan.source,target:plan.target,counts:summarize(plan),extraBreakdown:plan.extraBreakdown,total:plan.rows.length,offset,rows:plan.rows.slice(offset,offset+25).map(({relative,status,reason,directory,actual,destination})=>({relative,status,reason,directory,canKeepBoth:!this.guard&&status==='conflict'&&!directory&&!!actual&&!!destination&&actual.fingerprint!==destination.fingerprint})),nextOffset:offset+25<plan.rows.length?offset+25:null};
+ }
+ async prepareConflict(token,relative){
+  this.conflictPlan=null;const plan=this.plan;
+  if(this.guard||!plan||plan.token!==token||Date.now()>plan.expires)throw fail('手动冲突预览已失效');
+  const row=plan.rows.find(r=>r.relative===relative&&r.status==='conflict'&&!r.directory&&r.actual&&r.destination&&r.actual.fingerprint!==r.destination.fingerprint);
+  if(!row)throw fail('仅支持已核验的同名不同内容普通文件，不处理路径或类型冲突');
+  const cfg=this.options(false);eligibleRoots(plan.source,plan.target,cfg.protectedRoots,cfg.watchRoots);await checkedRoots(plan.source,plan.target,plan.roots);
+  const parsed=path.parse(row.target),leaf=parsed.name+' (来源副本 '+row.actual.fingerprint.slice(0,12)+')'+parsed.ext,target=path.join(parsed.dir,leaf);
+  if(leaf.length>240||target.length>32760||!targetRelativeSafe(path.relative(plan.target,target))||!contains(plan.target,target))throw fail('副本名称过长或不兼容，请人工处理');
+  const p={plan,row,target,expires:Math.min(plan.expires,Date.now()+120000),token:randomUUID()};
+  await this.validateConflict(p);
+  const siblings=await fs.readdir(parsed.dir),existing=siblings.find(n=>key(n)===key(leaf));
+  if(existing){
+   if(existing!==leaf)throw fail('副本存在大小写或Unicode冲突，保留所有文件');
+   const prior=await inspectFile(target);if(prior.fingerprint!==row.actual.fingerprint)throw fail('副本同名且内容不同，不覆盖');
+   await this.validateConflict(p);return{alreadyPresent:true,source:row.source,originalTarget:row.target,target};
+  }
+  this.conflictPlan=p;return{token:p.token,source:row.source,originalTarget:row.target,target,alreadyPresent:false};
+ }
+ async validateConflict(p){
+  const {plan,row,target}=p,cfg=this.options(false);eligibleRoots(plan.source,plan.target,cfg.protectedRoots,cfg.watchRoots);await checkedRoots(plan.source,plan.target,plan.roots);
+  if(this.cloudCheck&&(await this.cloudCheck([row.source,row.target],{strictRoots:cfg.protectedRoots})).size)throw fail('文件当前状态未知');
+  const parents=await checkedParent(row.target),sourceParents=await checkedParent(row.source);
+  const [source,original]=await Promise.all([inspectFile(row.source,row.actual.stat),inspectFile(row.target,row.destination.stat)]);
+  if(source.fingerprint!==row.actual.fingerprint||original.fingerprint!==row.destination.fingerprint||!samePath(path.dirname(target),path.dirname(row.target)))throw fail('冲突来源或原目标已变化，保留所有文件');
+  await recheck(parents);await recheck(sourceParents);
+ }
+ async confirmConflict(token,task,confirmed){
+  const p=this.conflictPlan;this.conflictPlan=null;this.plan=null;
+  if(this.guard||confirmed!==true||!p||p.token!==token||Date.now()>p.expires)throw fail('冲突另存计划无效，请重新预览');
+  await this.validateConflict(p);
+  const {row,target,plan}=p,leaf=path.basename(target),validate=async()=>{await this.validateConflict(p);if((await fs.readdir(path.dirname(target))).some(n=>key(n)===key(leaf))||await optionalStat(fs,target))throw fail('副本名称刚被占用，不覆盖');};
+  const item=await execute({source:row.source,target,action:'copy',directory:false,conflictPolicy:'skip'},validate);
+  if(item.skipped||item.undoFingerprint!==row.actual.fingerprint||item.target!==target)throw fail('另存未通过核验，请检查恢复中心');
+  item.id=randomUUID();item.time=new Date().toISOString();item.ruleName='手动同步冲突双方保留';item.localSyncConflict={pair:plan.pair,relative:row.relative,originalTarget:row.target,sourceFingerprint:row.actual.fingerprint,originalTargetFingerprint:row.destination.fingerprint};
+  // Do not assign localSync managed history: the occupied target is never
+  // authorized for a future managed overwrite by this independent copy.
+  this.history().unshift(...taskHistory.stamp([item],task));await this.save();const cleanup=await finalizeVerifiedCopy(item);this.broadcast();
+  return {record:item,warning:cleanup?.complete===false?'已另存，恢复中心仍有待核验暂存：'+cleanup.reason:''};
  }
  async confirm(token,task){
-  const plan=this.plan;this.plan=null;if(!plan||plan.token!==token||Date.now()>plan.expires)throw fail('预览已失效');
+  const plan=this.plan;this.plan=null;this.conflictPlan=null;if(!plan||plan.token!==token||Date.now()>plan.expires)throw fail('预览已失效');
   if(this.guard)await this.guard();const options=this.options(plan.overwriteManaged);eligibleRoots(plan.source,plan.target,options.protectedRoots,options.watchRoots);await checkedRoots(plan.source,plan.target,plan.roots);
   const result={counts:summarize(plan),extraBreakdown:plan.extraBreakdown,copied:0,copiedFolders:0,updated:0,blocked:0,failures:[]};let completed=[];
   const saveBatch=async()=>{

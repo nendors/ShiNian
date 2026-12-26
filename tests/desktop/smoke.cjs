@@ -533,6 +533,18 @@ app.whenReady().then(async()=>{
       result=await main.webContents.executeJavaScript('api.incrementalSyncConfirm('+JSON.stringify(plan.token)+')');
       if(result.copied!==1||await fs.readFile(incrementalDest,'utf8')!=='version two'||await fs.readFile(path.join(incrementalTarget,'renamed.txt'),'utf8')!=='version two')throw Error('Extra review unexpectedly removed old target');
       console.log('INCREMENTAL EXTRA TARGET REVIEW RETAIN ALL PASS');
+      const conflictSource=path.join(incrementalSource,'both.txt'),conflictTarget=path.join(incrementalTarget,'both.txt');await fs.writeFile(conflictSource,'source independent');await fs.writeFile(conflictTarget,'target independent');
+      plan=await main.webContents.executeJavaScript('api.incrementalSyncPreview(true)');
+      if(!plan.rows.some(r=>r.relative==='both.txt'&&r.canKeepBoth))throw Error('Actual conflict keep-both action missing');
+      const alternate=await main.webContents.executeJavaScript('api.incrementalConflictPrepare('+JSON.stringify(plan.token)+',"both.txt")');
+      if(alternate.alreadyPresent)throw Error('Unexpected existing conflict alternate');
+      const saved=await main.webContents.executeJavaScript('api.incrementalConflictConfirm('+JSON.stringify(alternate.token)+',true)');
+      if(!saved.record.localSyncConflict||saved.record.localSync||await fs.readFile(alternate.target,'utf8')!=='source independent'||await fs.readFile(conflictSource,'utf8')!=='source independent'||await fs.readFile(conflictTarget,'utf8')!=='target independent')throw Error('Keep-both conflict copied wrong bytes or overwrote original');
+      plan=await main.webContents.executeJavaScript('api.incrementalSyncPreview(true)');
+      const repeated=await main.webContents.executeJavaScript('api.incrementalConflictPrepare('+JSON.stringify(plan.token)+',"both.txt")');
+      if(!repeated.alreadyPresent||repeated.target!==alternate.target)throw Error('Existing verified conflict alternate not recognized');
+      console.log('INCREMENTAL CONFLICT KEEP BOTH ACTUAL PASS');
+
 
     }finally{dialog.showOpenDialog=previousDialog;}
     // Explicitly authorized automatic additive sync stays paused globally;

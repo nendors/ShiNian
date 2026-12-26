@@ -360,6 +360,24 @@ function registerIpc({
   ipcMain.handle('appSweepCapture',()=>appSweep.capture());
   ipcMain.handle('appSweepReview',()=>appSweep.review());
   ipcMain.handle('appSweepLocate',async(_,token)=>{const file=await appSweep.locate(token);shell.showItemInFolder(file);return true;});
+  const appSweepArchive=new(require('./app-sweep-archive').AppSweepArchive)({
+    review:appSweep,history:()=>configStore.config.history,saveHistory:()=>configStore.save(),broadcast,progress:reportProgress,
+    protectedRoots:()=>syncSettings().syncProtectedRoots,
+    privateRoots:()=>[app.getPath('userData'),...(process.platform==='win32'?[process.env.SystemRoot,process.env.ProgramFiles,process.env['ProgramFiles(x86)'],process.env.ProgramData]:process.platform==='darwin'?['/System','/Library']:[]).filter(Boolean)],
+    watchRoots:()=>[...(configStore.config.rules||[]).flatMap(r=>r.sources||[]),...require('./organizer').archiveRootsForConfig(configStore.config)]
+  });
+  ipcMain.handle('appSweepArchivePrepare',async(_,token,confirmed)=>{
+    if(confirmed!==true||isQuitting()||configStore.recoveryBlocked)throw Error('必须先明确确认，且恢复中心没有未确认事务');
+    await appSweep.assertCandidate(String(token));
+    const result=await dialog.showOpenDialog({title:'选择独立同卷的本机应用残留归档目录',properties:['openDirectory']});
+    if(result.canceled||!result.filePaths[0])return null;
+    return fileTasks.run(()=>appSweepArchive.prepare(String(token),result.filePaths[0],true),'应用残留只读归档预览');
+  });
+  ipcMain.handle('appSweepArchiveConfirm',(_,planId,confirmed)=>{
+    if(confirmed!==true||isQuitting()||configStore.recoveryBlocked)throw Error('必须明确确认，且恢复中心没有未确认事务');
+    return fileTasks.run(()=>appSweepArchive.confirm(String(planId),true),'手动应用残留归档');
+  });
+
   ipcMain.handle('reviewRecycle',(_,options)=>require('./recycle-review').reviewRecycle(options));
   ipcMain.handle('openRecycle',()=>require('./recycle-review').openRecycle());
   ipcMain.handle('undoFinderMetadata',(_,id,index,confirmed)=>{
@@ -556,13 +574,21 @@ function registerIpc({
     if(!['source','target'].includes(kind))throw Error('无效的增量同步目录类型');
     const pick=await dialog.showOpenDialog({title:kind==='source'?'选择增量同步来源（保留全部源件）':'选择增量同步目标',properties:['openDirectory']});
     if(pick.canceled||!pick.filePaths[0])return null;
-    syncChoices[kind]=pick.filePaths[0];incrementalSync.plan=null;return syncChoices[kind];
+    syncChoices[kind]=pick.filePaths[0];incrementalSync.plan=null;incrementalSync.conflictPlan=null;return syncChoices[kind];
   });
   ipcMain.handle('incrementalSyncPreview',(_,overwriteManaged,includeEmptyFolders=false)=>{
     if(!syncChoices.source||!syncChoices.target)throw Error('请先选择来源和目标目录');
     return fileTasks.run(()=>incrementalSync.preview(syncChoices.source,syncChoices.target,overwriteManaged===true,includeEmptyFolders===true),'增量同步预览');
   });
   ipcMain.handle('incrementalSyncPage',(_,token,offset)=>incrementalSync.page(String(token),offset));
+  ipcMain.handle('incrementalConflictPrepare',(_,token,relative)=>{
+    if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止执行文件整理');
+    return fileTasks.run(()=>incrementalSync.prepareConflict(String(token),String(relative)),'同步冲突另存预览');
+  });
+  ipcMain.handle('incrementalConflictConfirm',(_,token,confirmed)=>{
+    if(confirmed!==true||isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止执行文件整理，须明确确认');
+    return fileTasks.run(()=>incrementalSync.confirmConflict(String(token),fileTasks.current,true),'手动保留同步冲突双方');
+  });
   ipcMain.handle('incrementalSyncConfirm',(_,token)=>{
     if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止执行文件整理');
     return fileTasks.run(()=>incrementalSync.confirm(String(token),fileTasks.current),'确认本地增量同步');

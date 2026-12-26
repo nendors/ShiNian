@@ -6,6 +6,7 @@ export function IncrementalSyncPanel({onMessage}){
  useEffect(()=>{let alive=true;const refresh=()=>backend.autoSyncList?.().then(rows=>{if(alive)setJobs(rows);}).catch(()=>{});refresh();const timer=setInterval(refresh,30000);return()=>{alive=false;clearInterval(timer);};},[backend]);
  async function perform(fn){if(busy)return;setBusy(true);setError('');try{await fn();}catch(e){setError(e.message||String(e));}finally{setBusy(false);}}
  const select=(kind,setter)=>perform(async()=>{const folder=await backend.incrementalSyncChoose(kind);if(folder){setter(folder);setPlan(null);setResult(null);}});
+ async function keepBoth(row){await perform(async()=>{const p=await backend.incrementalConflictPrepare(plan.token,row.relative);if(p.alreadyPresent){onMessage?.('相同来源副本已存在，保留所有文件。');return;}if(!window.confirm('来源：'+p.source+'\n原目标：'+p.originalTarget+'\n另存为：'+p.target+'\n不覆盖、不删除任何原件。确认另存？'))return;const r=await backend.incrementalConflictConfirm(p.token,true);setPlan(null);setResult(null);onMessage?.('同步冲突已保留双方；请重新预览。'+(r.warning||''));});}
  return <article className="panel"><div className="row"><div><h3>本地单向增量同步</h3><p>保留来源，不传播删除；只处理普通文件。可显式包含空目录；先逐字节对比并核验冲突，再确认。</p></div></div>
   <div className="actions"><button disabled={busy} onClick={()=>select('source',setSource)}>选择来源</button><span className="path">{source||'未选择'}</span></div>
   <div className="actions"><button disabled={busy} onClick={()=>select('target',setTarget)}>选择目标</button><span className="path">{target||'未选择'}</span></div>
@@ -18,7 +19,7 @@ export function IncrementalSyncPanel({onMessage}){
   {busy&&<p role="status">本机核验或事务正在处理，详情见进行中任务。</p>}{error&&<p className="recovery-warning" role="alert">{error}</p>}
   {plan&&<><p>新增 {plan.counts.add}（空目录 {plan.counts.emptyFolders||0}） · 临时项忽略 {plan.counts.ignored||0} · 更新 {plan.counts.update} · 一致 {plan.counts.same} · 冲突 {plan.counts.conflict} · 目标额外文件保留 {plan.counts.extra}</p>
    {plan.extraBreakdown&&<small>额外目标：受管未变化 {plan.extraBreakdown.managedUnchanged} · 已变/无法核实 {plan.extraBreakdown.changedOrUnverified} · 未受管 {plan.extraBreakdown.unmanaged}。全部保留，绝不因来源缺失自动删除。</small>}
-   {plan.rows.map(row=><p key={row.relative} className="path">{labels[row.status]}{row.directory?'（空目录）':''}：{row.relative}{row.reason?' · '+row.reason:''}</p>)}
+   {plan.rows.map(row=><p key={row.relative} className="path">{labels[row.status]}{row.directory?'（空目录）':''}：{row.relative}{row.reason?' · '+row.reason:''}{row.canKeepBoth&&<button disabled={busy} onClick={()=>keepBoth(row)}>保留双方并另存来源</button>}</p>)}
    <div className="preview-pager"><button disabled={busy||!plan.offset} onClick={()=>perform(async()=>setPlan(await backend.incrementalSyncPage(plan.token,Math.max(0,plan.offset-25))))}>上一页</button><span>{Math.floor(plan.offset/25)+1} / {Math.max(1,Math.ceil(plan.total/25))}</span><button disabled={busy||plan.nextOffset==null} onClick={()=>perform(async()=>setPlan(await backend.incrementalSyncPage(plan.token,plan.nextOffset)))}>下一页</button></div></>}
   {result&&<><p>成功新增 {result.copied}（空目录 {result.copiedFolders||0}） · 更新 {result.updated} · 执行受阻 {result.blocked} · 原有冲突 {result.counts.conflict} · 保留目标额外文件 {result.counts.extra}</p>{result.failures.slice(0,20).map((f,i)=><p key={i} className="path">{f.relative} · {f.reason}</p>)}{result.failures.length>20&&<small>其余受阻项目见历史记录。</small>}</>}
  </article>;

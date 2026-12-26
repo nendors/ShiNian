@@ -58,7 +58,7 @@ async function candidatesFor(app,roots){
  const leaf=safeLeaf(app.name);if(!leaf)return[];const vendor=safeLeaf(app.publisher),result=[];
  for(const originalRoot of roots){if(!path.isAbsolute(originalRoot))continue;const root=await canonicalRoot(originalRoot);if(!root)continue;
   const paths=[path.join(root,leaf)];if(vendor&&vendor.toLowerCase()!==leaf.toLowerCase()){const vendorPath=path.join(root,vendor);if(await exactDirectory(vendorPath))paths.push(path.join(vendorPath,leaf));}
-  for(const file of paths){const st=await exactDirectory(file);if(st)result.push({file,identity:{kind:'directory',devExact:st.devExact,inoExact:st.inoExact},name:app.name,publisher:app.publisher,modified:new Date(st.mtimeMs).toISOString()});}
+  for(const file of paths){const st=await exactDirectory(file);if(st)result.push({file,identity:{kind:'directory',devExact:st.devExact,inoExact:st.inoExact,birthtimeNsExact:st.birthtimeNsExact},name:app.name,publisher:app.publisher,modified:new Date(st.mtimeMs).toISOString()});}
  }
  return result;
 }
@@ -69,7 +69,7 @@ async function candidatesForMac(app,roots){
   if(!path.isAbsolute(originalRoot))continue;const root=await canonicalRoot(originalRoot);if(!root)continue;
   const leaf=app.publisher+(path.basename(root)==='Saved Application State'?'.savedState':'');
   const file=path.join(root,leaf),st=await exactDirectory(file);
-  if(st)result.push({file,identity:{kind:'directory',devExact:st.devExact,inoExact:st.inoExact},name:app.name,publisher:app.publisher,modified:new Date(st.mtimeMs).toISOString()});
+  if(st)result.push({file,identity:{kind:'directory',devExact:st.devExact,inoExact:st.inoExact,birthtimeNsExact:st.birthtimeNsExact},name:app.name,publisher:app.publisher,modified:new Date(st.mtimeMs).toISOString()});
  }
  return result;
 }
@@ -84,9 +84,17 @@ class AppSweepReview{
  async capture(){this.tokens.clear();if(!['win32','darwin'].includes(this.platform))return{supported:false};const current=await this.probe();if(!current.complete)throw fail('当前卸载登记不完整，不保存基线');const db=this.open(true),now=new Date().toISOString();try{db.exec('BEGIN IMMEDIATE');const stmt=db.prepare('INSERT INTO known_apps VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,publisher=excluded.publisher,last_seen=excluded.last_seen');for(const a of current.apps)stmt.run(a.id,a.name,a.publisher,now);db.exec('COMMIT');return{supported:true,currentCount:current.apps.length,knownCount:db.prepare('SELECT COUNT(*) AS n FROM known_apps').get().n,capturedAt:now};}catch(e){try{db.exec('ROLLBACK');}catch{}throw e;}finally{db.close();}}
  async review(){this.tokens.clear();if(!['win32','darwin'].includes(this.platform))return{supported:false,reason:'当前仅提供Windows卸载登记及macOS直接应用目录的只读检查。'};const current=await this.probe(),db=this.open();let previous=[];if(db)try{previous=db.prepare('SELECT id,name,publisher,last_seen FROM known_apps ORDER BY name,id LIMIT 10001').all();}finally{db.close();}
   if(!current.complete||previous.length>10000)return{supported:true,complete:false,currentCount:current.apps.length,knownCount:previous.length,candidates:[],...(current.diagnostics?{diagnostics:current.diagnostics}:{}),reason:'应用登记或历史规模不完整，不推断残留。'};
-  const absent=missingApps(previous,current),results=[];let bounded=false;outer:for(const a of absent){for(const row of await (this.platform==='darwin'?candidatesForMac(a,this.roots):candidatesFor(a,this.roots))){if(results.length>=500){bounded=true;break outer;}if(results.some(x=>samePath(x.file,row.file)))continue;const token=randomUUID();this.tokens.set(token,{...row,expires:Date.now()+300000});results.push({token,name:row.name,publisher:row.publisher,file:row.file,modified:row.modified,lastSeen:a.last_seen});}}
+  const absent=missingApps(previous,current),results=[];let bounded=false;outer:for(const a of absent){for(const row of await (this.platform==='darwin'?candidatesForMac(a,this.roots):candidatesFor(a,this.roots))){if(results.length>=500){bounded=true;break outer;}if(results.some(x=>samePath(x.file,row.file)))continue;const token=randomUUID();this.tokens.set(token,{...row,app:a,expires:Date.now()+300000});results.push({token,name:row.name,publisher:row.publisher,file:row.file,modified:row.modified,lastSeen:a.last_seen});}}
   return{supported:true,complete:!bounded,currentCount:current.apps.length,knownCount:previous.length,missingCount:absent.length,candidates:results,reason:this.platform==='darwin'?(db?'仅比较 /Applications 与用户 Applications 的直接App包；精确Bundle ID用户目录是人工核对候选，不证明已卸载或可删除。':'尚未记录本机App包基线。先记录当前直接应用目录，未来再比较。'):(db?'仅显示曾有卸载登记、当前无同名登记的精确用户目录候选；不是确认已卸载或可以删除。':'尚未记录本机应用基线。先记录当前正式卸载登记，未来再比较。')};
  }
- async locate(token){const row=this.tokens.get(String(token));if(!row||row.expires<Date.now())throw fail('候选已过期，请重新检查');const current=await exactDirectory(row.file);if(!current||!sameIdentity(row.identity,current))throw fail('候选身份发生变化，请重新检查');return row.file;}
+ async assertCandidate(token){
+  const row=this.tokens.get(String(token));if(!row||row.expires<Date.now())throw fail('候选已过期，请重新检查');
+  const current=await this.probe();if(!missingApps([row.app],current).length)throw fail('应用已重新出现或有同名版本，保留目录');
+  const candidates=await (this.platform==='darwin'?candidatesForMac(row.app,this.roots):candidatesFor(row.app,this.roots));
+  const match=candidates.find(x=>samePath(x.file,row.file)&&sameIdentity(x.identity,row.identity)&&x.identity.birthtimeNsExact===row.identity.birthtimeNsExact);
+  if(!match)throw fail('候选身份或归属已变化，请重新检查');
+  return {file:row.file,identity:row.identity,name:row.name,publisher:row.publisher};
+ }
+ async locate(token){const row=this.tokens.get(String(token));if(!row||row.expires<Date.now())throw fail('候选已过期，请重新检查');const current=await exactDirectory(row.file);if(!current||!sameIdentity(row.identity,current)||current.birthtimeNsExact!==row.identity.birthtimeNsExact)throw fail('候选身份发生变化，请重新检查');return row.file;}
 }
 module.exports={normalizeInventory,missingApps,safeLeaf,candidatesFor,candidatesForMac,AppSweepReview};

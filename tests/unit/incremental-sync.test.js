@@ -63,3 +63,19 @@ test('manual review reports unique byte-identical source rename as a possibility
  p=await f.sync.preview(f.source,f.target,true);assert.equal(p.counts.add,1);assert.match(p.rows.find(r=>r.relative==='old.txt').reason,/new\.txt 内容相同，可能是改名或移动/);assert.equal(await fs.readFile(path.join(f.target,'old.txt'),'utf8'),'identical unique payload');
  await f.sync.confirm(p.token,task);assert.equal(await fs.readFile(path.join(f.target,'old.txt'),'utf8'),'identical unique payload');assert.equal(await fs.readFile(path.join(f.target,'new.txt'),'utf8'),'identical unique payload');assert.equal(f.recycled.length,0);
 });
+
+test('manual same-name conflict retains original source, differing target, and verified deterministic alternate; never grants managed overwrite',async t=>{
+ const f=await fixture(t),source=path.join(f.source,'both.txt'),target=path.join(f.target,'both.txt');await fs.writeFile(source,'source revision');await fs.writeFile(target,'target revision');
+ let p=await f.sync.preview(f.source,f.target,true);assert.equal(p.rows[0].canKeepBoth,true);
+ const alt=await f.sync.prepareConflict(p.token,'both.txt');assert.equal(alt.alreadyPresent,false);await assert.rejects(fs.access(alt.target));assert.equal(f.saves(),0);
+ const result=await f.sync.confirmConflict(alt.token,task,true);assert.equal(await fs.readFile(alt.target,'utf8'),'source revision');assert.equal(await fs.readFile(source,'utf8'),'source revision');assert.equal(await fs.readFile(target,'utf8'),'target revision');
+ assert.equal(result.record.localSync,undefined);assert.equal(result.record.localSyncConflict.originalTarget,target);assert.equal(f.recycled.length,0);
+ p=await f.sync.preview(f.source,f.target,true);assert.equal(p.counts.update,0);const repeat=await f.sync.prepareConflict(p.token,'both.txt');assert.equal(repeat.alreadyPresent,true);assert.equal(repeat.target,alt.target);
+});
+test('manual alternate copy refuses stale proof, competing alternate, case/type conflict or unconfirmed execution',async t=>{
+ const f=await fixture(t),src=path.join(f.source,'both.txt'),dest=path.join(f.target,'both.txt');await fs.writeFile(src,'source revision');await fs.writeFile(dest,'target revision');
+ let p=await f.sync.preview(f.source,f.target);let alt=await f.sync.prepareConflict(p.token,'both.txt');await fs.writeFile(dest,'user modified');await assert.rejects(f.sync.confirmConflict(alt.token,task,true),/变化|changed/i);await assert.rejects(fs.access(alt.target));assert.equal(await fs.readFile(dest,'utf8'),'user modified');
+ p=await f.sync.preview(f.source,f.target);alt=await f.sync.prepareConflict(p.token,'both.txt');await fs.writeFile(alt.target,'competing file');await assert.rejects(f.sync.confirmConflict(alt.token,task,true),/占用/);assert.equal(await fs.readFile(alt.target,'utf8'),'competing file');
+ await fs.unlink(alt.target);p=await f.sync.preview(f.source,f.target);alt=await f.sync.prepareConflict(p.token,'both.txt');await assert.rejects(f.sync.confirmConflict(alt.token,task,false),/无效/);await assert.rejects(fs.access(alt.target));
+ await fs.mkdir(path.join(f.target,'type.txt'));await fs.writeFile(path.join(f.source,'type.txt'),'file');p=await f.sync.preview(f.source,f.target);assert.equal(p.rows.find(x=>x.relative==='type.txt').canKeepBoth,false);await assert.rejects(f.sync.prepareConflict(p.token,'type.txt'),/普通文件/);
+});
