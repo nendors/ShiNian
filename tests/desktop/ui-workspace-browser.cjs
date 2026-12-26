@@ -106,6 +106,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await dialog.getByRole('button',{name:'条件',exact:true}).click();await dialog.getByLabel('条件 1 类型').selectOption('imageDimension');
    await dialog.getByLabel('图片尺寸轴').selectOption('height');await dialog.getByLabel('图片尺寸比较',{exact:true}).selectOption('lte');await dialog.getByLabel('图片像素',{exact:true}).fill('1080');
    assert.equal(await dialog.getByLabel('图片像素',{exact:true}).inputValue(),'1080');assert.equal(await dialog.getByLabel('图片尺寸轴').inputValue(),'height');
+   await dialog.getByLabel('条件 1 类型').selectOption('fileKind');await dialog.getByLabel('文件头签名').selectOption('gzip');assert.equal(await dialog.getByLabel('文件头签名').inputValue(),'gzip');
    await page.locator('#cancelEdit').click();await dialog.waitFor({state:'hidden'});
    const nav=page.locator('[data-tab="overview"]');await nav.focus();assert.equal(await nav.evaluate(el=>document.activeElement===el),true);await page.keyboard.press('Enter');await page.locator('#overview').waitFor();
    assert.deepEqual(errors,[]);latencies.sort((a,b)=>a-b);console.log('PASS',viewport.width+'x'+viewport.height,'light/dark, all seven views, 26 rules, filtering, pagination and keyboard; fixture Playwright round-trip navigation P95 ms',latencies[Math.ceil(latencies.length*.95)-1].toFixed(1));

@@ -37,6 +37,7 @@ function validateConditionTree(rule,{validateRegex=null}={}){
     if(rule.action==='trash'&&['downloadPath','macDownloadHost','macDownloadPath'].includes(key))throw schemaError('来源标记可由外部程序改变，不允许直接用来源路径触发回收站',nodePath);
     if(rule.action==='trash'&&key==='childCount'&&value?.scope==='recursive')throw schemaError('递归计数条件不允许直接触发回收站，先使用安全复制或移动核对',nodePath);
     if(rule.action==='trash'&&key.startsWith('macFinder'))throw schemaError('Finder可变属性不能直接触发回收站，先使用安全复制或移动核对',nodePath);
+    if(rule.action==='trash'&&key==='fileKind')throw schemaError('文件头签名不代表完整内容，不允许直接触发回收站',nodePath);
     if(rule.action==='trash'&&key==='imageDimension')throw schemaError('图片头部尺寸不代表完整内容，不允许直接触发回收站',nodePath);
     if(rule.action==='trash'&&key==='customPredicate')throw schemaError('自定义表达式不允许直接触发回收站，先使用安全复制或移动核对',nodePath);
     if(key==='customPredicate'){try{require('./custom-predicate').compile(value);}catch(error){throw schemaError(error.message,nodePath);}}

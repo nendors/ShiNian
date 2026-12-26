@@ -69,7 +69,7 @@ test('actual pipeline evaluates advanced text and prevents fallback trash for un
 
 test('basename and no-extension are distinct from entire name, true header does not trust extension',async t=>{
  const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{evaluateRuleConditions}=require('../../src/main/rule-sources'),filesystem=require('../../src/main/filesystem');
- const root=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-file-kind-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));const file=path.join(root,'报告.txt'),dot=path.join(root,'.env'),dir=path.join(root,'folder.txt');
+ const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'shinian-file-kind-')));t.after(()=>fs.rm(root,{recursive:true,force:true}));const file=path.join(root,'报告.txt'),dot=path.join(root,'.env'),dir=path.join(root,'folder.txt');
  await fs.writeFile(file,Buffer.from('%PDF-1.7\nbody'));await fs.writeFile(dot,'value');await fs.mkdir(dir);
  const r=(key,value)=>({id:'advanced-kind',kind:'any',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key,value}]}});
  assert.equal((await evaluateRuleConditions(r('baseNameEquals','报告'),file,await filesystem.lstat(file))).matched,true);

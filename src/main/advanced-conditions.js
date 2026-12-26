@@ -102,7 +102,16 @@ async function evaluateStructure(node,file,stat,rule,now=Date.now()){
   const image=await filesystem.imageDimensions(file,require('./recovery-format').proofOf(actual)),passed=cmp(image[node.value.axis],node.value.op,node.value.value);
   return check(node.key,passed,'已核验 '+image.format.toUpperCase()+' 头部原始像素 '+image.width+' × '+image.height+'；不解码，未应用EXIF方向','structure');
  }
- if(node.key==='fileKind'){if(!type(stat,'file'))return check(node.key,false,'仅普通文件有文件头','structure');const actual=await filesystem.sniffKind(file);return check(node.key,actual===node.value,'实际文件头：'+actual+'；仅识别已支持的签名，不把ZIP当作具体Office格式','structure');}
+ if(node.key==='fileKind'){
+  if(!type(stat,'file'))return check(node.key,false,'仅普通文件有文件头','structure');
+  const statNow=await filesystem.lstat(file),expected=stat.ruleSourceRevision||stat,safety=require('./safe-install');
+  if(!safety.hasExactIdentity(expected)||!safety.hasExactIdentity(statNow)||!['sizeExact','mtimeNsExact','ctimeNsExact'].every(k=>typeof expected[k]==='string'&&typeof statNow[k]==='string')||!safety.sameRevision(expected,statNow))unknown('读取文件头之前文件身份或版本变化');
+  const cloud=require('./cloud-files'),roots=cloud.syncRoots();
+  if(require('./sync-protection').intersectsProtected(file,roots)||(await cloud.findOnlineOnly([file],{strictRoots:roots})).has(file))unknown('同步保护或仅在线文件不读取文件头');
+  const actual=await filesystem.sniffKind(file,require('./recovery-format').proofOf(statNow));
+  if(actual==='unknown')unknown('未知或不支持的文件头，不能证明不是指定类型');
+  return check(node.key,actual===node.value,'实际文件头：'+actual+'；仅支持签名证据，非完整验证，不把ZIP当作具体Office格式','structure');
+ }
  if(['firstSeenWithinDays','firstSeenAge','lastSuccessWithinDays','lastSuccessNever'].includes(node.key)){const actual=await filesystem.lstat(file);if(Number.isFinite(stat.dev)&&Number.isFinite(stat.ino)&&!require('./safe-install').sameObjectId(actual,stat))unknown('状态读取前文件身份变化');const state=require('./rule-state');if(node.key.startsWith('firstSeen')){const observed=state.arrival(file,actual);if(!observed)unknown('尚未记录当前目录的实际首次监控时间');const age=(now-observed.first_seen)/86400000;return check(node.key,node.key==='firstSeenAge'?age>=node.value:age>=0&&age<=node.value,'首次实际监控时间 '+new Date(observed.first_seen).toLocaleString()+'；不冒充文件创建时间','structure');}const success=state.lastSuccess(rule,actual);if(node.key==='lastSuccessNever')return check(node.key,!success,success?'当前规则版本存在成功执行':'当前规则版本暂无已记录成功（旧版本未知）','structure');const age=success?(now-success.last_success)/86400000:Infinity;return check(node.key,age>=0&&age<=node.value,success?'当前规则版本最近成功 '+new Date(success.last_success).toLocaleString():'该规则版本暂无已记录成功','structure');}
  if(node.key.startsWith('local')){const actual=await filesystem.lstat(file);if(Number.isFinite(stat.dev)&&Number.isFinite(stat.ino)&&!require('./safe-install').sameObjectId(actual,stat))unknown('文件身份在元数据读取前变化');const data=await require('./local-metadata').readLocalMetadata(file,actual);let passed;switch(node.key){case 'localTag':passed=data.tags.includes(node.value.trim());break;case 'localTagMissing':passed=!data.tags.includes(node.value.trim());break;case 'localColor':passed=data.color===node.value;break;case 'localCommentContains':passed=data.comment.toLocaleLowerCase().includes(node.value.toLocaleLowerCase());break;}return check(node.key,passed,'本机拾年数据库属性；非Finder或资源管理器系统属性','structure');}
  if(!type(stat,'directory'))return check(node.key,false,'仅对真实文件夹统计直接子项','structure');

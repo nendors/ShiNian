@@ -315,6 +315,17 @@ app.whenReady().then(async()=>{
     const dimensionResults=await main.webContents.executeJavaScript("api.scan(false,'desktop-image-dimension')"),dimensionResult=dimensionResults.find(r=>r.source===dimensionGood);
     if(!dimensionResult?.target||dimensionResult.error||dimensionResult.skipped||!(await fs.readFile(dimensionResult.target)).equals(dimensionBytes)||!(await fs.readFile(dimensionGood)).equals(dimensionBytes)||!dimensionResults.some(r=>r.source===dimensionBad&&r.error)||await fs.readFile(dimensionBad,'utf8')!=='synthetic-invalid-image')throw Error('Actual image dimension rule did not safely copy the verified image');
     console.log('LOCAL IMAGE DIMENSION CONDITION PREVIEW COPY AND UNKNOWN REFUSAL PASS');
+    const kindSource=path.join(folder,'kind-proof-source'),kindDest=path.join(folder,'kind-proof-archive');await fs.mkdir(kindSource);
+    const kindGood=path.join(kindSource,'valid.bin'),kindBad=path.join(kindSource,'unknown.gz'),kindBytes=require('node:zlib').gzipSync(Buffer.from('synthetic fixture only'));
+    await fs.writeFile(kindGood,kindBytes);await fs.writeFile(kindBad,'synthetic unknown bytes');
+    const kindRule={id:'desktop-file-kind-proof',name:'原始签名真实验收',enabled:true,kind:'any',sources:[kindSource],destination:kindDest,grouping:'year',action:'copy',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'fileKind',value:'gzip'}]}};
+    await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(kindRule)+'],paused:true})');
+    const kindPreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-file-kind-proof')");
+    if(!kindPreview.some(r=>r.source===kindGood&&r.ruleEvidence?.rules?.[0]?.checks?.some(c=>c.key==='fileKind'&&c.passed===true))||!kindPreview.some(r=>r.source===kindBad&&r.error)||await fs.stat(kindDest).then(()=>true,()=>false))throw Error('Actual file kind preview did not preserve unknown boundary');
+    const kindResults=await main.webContents.executeJavaScript("api.scan(false,'desktop-file-kind-proof')"),kindResult=kindResults.find(r=>r.source===kindGood);
+    if(!kindResult?.target||kindResult.error||kindResult.skipped||!(await fs.readFile(kindResult.target)).equals(kindBytes)||!(await fs.readFile(kindGood)).equals(kindBytes)||!kindResults.some(r=>r.source===kindBad&&r.error)||await fs.readFile(kindBad,'utf8')!=='synthetic unknown bytes')throw Error('Actual file kind rule did not leave verified sources');
+    console.log('LOCAL FILE KIND SIGNATURE PREVIEW COPY AND UNKNOWN REFUSAL PASS');
+
     const descSource=path.join(folder,'recursive-count-source'),descInput=path.join(descSource,'packet'),descDest=path.join(folder,'recursive-count-archive');
     await fs.mkdir(path.join(descInput,'nested'),{recursive:true});await fs.writeFile(path.join(descInput,'a.txt'),'recursive one');await fs.writeFile(path.join(descInput,'nested','b.txt'),'recursive two');
     const descRule={id:'desktop-descendants',name:'递归目录计数真实验收',enabled:true,kind:'any',sources:[descSource],destination:descDest,grouping:'year',action:'copy',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'kind',value:'folder'},{type:'condition',key:'childCount',value:{scope:'recursive',op:'eq',kind:'file',value:2,includeHidden:true}}]}};
