@@ -68,6 +68,14 @@ async function launch(){
  assert.ok(result?.target&&result.undoFingerprint&&!result.error&&!result.skipped);assert.equal(await fs.readFile(result.target,'utf8'),'native installed package fixture');assert.equal(await fs.readFile(fixture,'utf8'),'native installed package fixture');
  const saved=await c.eval('api.state()');assert.equal(saved.history.length,1);assert.equal((await c.eval('api.historyArchiveStatus()')).committed.count,1);mark('actual native package launch, preload, safe file copy and independent history',{history:1});
  assert.equal(saved.startupPlatform,platform);assert.equal(saved.startupAvailable,true);
+ // Verify actual installed preload and rendered settings entry, plus
+ // denial without an authorized candidate; never open a real user picker.
+ assert.equal(await c.eval(`Boolean(typeof api.temporaryReviewScan==='function'&&typeof api.temporaryArchivePrepare==='function'&&typeof api.temporaryArchiveConfirm==='function'&&Array.from(document.querySelectorAll('#settings h3')).some(x=>x.textContent==='未完成下载检查'))`),true);
+ assert.equal(await c.eval('api.temporaryArchivePrepare("invalid","invalid",false).then(()=>false,()=>true)'),true);
+ assert.equal(await c.eval('api.temporaryArchiveConfirm("invalid",true).then(()=>false,()=>true)'),true);
+ assert.deepEqual((await c.eval('api.state()')).history.map(h=>h.id),saved.history.map(h=>h.id));
+ mark('actual package unfinished download review and authorization denial without history mutation');
+
  let macBaseline=null;
  if(platform==='linux'){
   // Isolated genuine desktop trash directory: test the installed package's

@@ -512,8 +512,10 @@ app.whenReady().then(async()=>{
       const result=await main.webContents.executeJavaScript('api.temporaryReviewScan(7)');
       if(result.root!==downloadRoot||result.count!==0||result.visited!==1||result.truncated)throw Error('Actual temporary download review incorrectly lists a fresh file '+JSON.stringify(result));
       const unknown=await main.webContents.executeJavaScript('api.temporaryReviewLocate('+JSON.stringify(result.token)+',"invalid").then(()=>false,()=>true)');
-      if(!unknown||await fs.readFile(fragment,'utf8')!=='active download fixture'||JSON.stringify((await main.webContents.executeJavaScript('api.state()')).history)!==historyBefore)throw Error('Download review changed content/history or accepted forged candidate');
-      console.log('ACTUAL TEMPORARY DOWNLOAD REVIEW READ ONLY PASS');
+      const deniedArchive=await main.webContents.executeJavaScript('api.temporaryArchivePrepare('+JSON.stringify(result.token)+',"invalid",false).then(()=>false,()=>true)');
+      const deniedConfirm=await main.webContents.executeJavaScript('api.temporaryArchiveConfirm("invalid",true).then(()=>false,()=>true)');
+      if(!unknown||!deniedArchive||!deniedConfirm||await fs.readFile(fragment,'utf8')!=='active download fixture'||JSON.stringify((await main.webContents.executeJavaScript('api.state()')).history)!==historyBefore)throw Error('Download review changed content/history or accepted forged candidate');
+      console.log('ACTUAL TEMPORARY DOWNLOAD REVIEW READ ONLY AND ARCHIVE DENIAL PASS');
     }finally{dialog.showOpenDialog=downloadPick;}
     // Smart folders use actual local metadata scans and persistent queries,
     // with only the directory picker replaced by an isolated fixture.

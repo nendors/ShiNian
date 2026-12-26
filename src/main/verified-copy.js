@@ -41,9 +41,9 @@ async function cleanupPrivate(info){
  await fs.rmdir(info.root);
 }
 
-async function executeVerifiedCopy(item,sourceStat,validateSource,restoreDates,progress,verifyCopy,{fast=false}={}){
+async function executeVerifiedCopy(item,sourceStat,validateSource,restoreDates,progress,verifyCopy,{fast=false,requireExistingParent=false}={}){
  const {source,target}=item,parent=path.dirname(target),moving=item.action==='move',operation=moving?'verified-move':'verified-copy';
- const parents=await checkedParent(target,true),sourceParents=moving?await checkedParent(source):null;
+ const parents=await checkedParent(target,!requireExistingParent),sourceParents=moving?await checkedParent(source):null;
  if(await optionalStat(fs,target))throw existsError(target);
  if(validateSource)await validateSource();
  if(!sameRevision(sourceStat,await optionalStat(fs,source)))throw changedError(source);

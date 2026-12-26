@@ -392,6 +392,21 @@ function registerIpc({
   ipcMain.handle('temporaryReviewLocate',async(_,token,rowToken)=>{
     const file=await temporaryReview.locate(String(token),String(rowToken));shell.showItemInFolder(file);return true;
   });
+  const temporaryArchive=new(require('./temporary-archive').TemporaryArchive)({
+    review:temporaryReview,history:()=>configStore.config.history,saveHistory:()=>configStore.save(),broadcast,progress:reportProgress,
+    watchRoots:()=>[...(configStore.config.watches||[]),...(configStore.config.rules||[]).flatMap(r=>r.sources||[]),...require('./organizer').archiveRootsForConfig(configStore.config)]
+  });
+  ipcMain.handle('temporaryArchivePrepare',async(_,token,rowToken,confirmed)=>{
+    if(confirmed!==true||isQuitting()||configStore.recoveryBlocked)throw Error('必须明确确认且恢复中心没有阻塞事务');
+    await temporaryReview.locate(String(token),String(rowToken));
+    const picked=await dialog.showOpenDialog({title:'选择独立同卷的本机下载碎片归档目录（仅预览）',properties:['openDirectory']});
+    if(picked.canceled||!picked.filePaths[0])return null;
+    return fileTasks.run(()=>temporaryArchive.prepare(String(token),String(rowToken),picked.filePaths[0],true),'下载碎片手动归档预览');
+  });
+  ipcMain.handle('temporaryArchiveConfirm',(_,planId,confirmed)=>{
+    if(confirmed!==true||isQuitting()||configStore.recoveryBlocked)throw Error('必须明确确认且恢复中心没有阻塞事务');
+    return fileTasks.run(()=>temporaryArchive.confirm(String(planId),true),'手动归档下载碎片');
+  });
   ipcMain.handle('reviewRecycle',(_,options)=>require('./recycle-review').reviewRecycle(options));
   ipcMain.handle('openRecycle',()=>require('./recycle-review').openRecycle());
   ipcMain.handle('undoFinderMetadata',(_,id,index,confirmed)=>{

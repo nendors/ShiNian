@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('api', {
   appSweepLocate:token=>ipcRenderer.invoke('appSweepLocate',token),
   appSweepArchivePrepare:(token,confirmed)=>ipcRenderer.invoke('appSweepArchivePrepare',token,confirmed),
   appSweepArchiveConfirm:(planId,confirmed)=>ipcRenderer.invoke('appSweepArchiveConfirm',planId,confirmed),
+  temporaryArchivePrepare:(token,rowToken,confirmed)=>ipcRenderer.invoke('temporaryArchivePrepare',token,rowToken,confirmed),
+  temporaryArchiveConfirm:(planId,confirmed)=>ipcRenderer.invoke('temporaryArchiveConfirm',planId,confirmed),
   temporaryReviewScan:days=>ipcRenderer.invoke('temporaryReviewScan',days),
   temporaryReviewPage:(token,offset)=>ipcRenderer.invoke('temporaryReviewPage',token,offset),
   temporaryReviewLocate:(token,rowToken)=>ipcRenderer.invoke('temporaryReviewLocate',token,rowToken),
