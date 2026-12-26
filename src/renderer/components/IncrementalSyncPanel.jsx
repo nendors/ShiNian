@@ -7,7 +7,7 @@ export function IncrementalSyncPanel({onMessage}){
  async function perform(fn){if(busy)return;setBusy(true);setError('');try{await fn();}catch(e){setError(e.message||String(e));}finally{setBusy(false);}}
  const select=(kind,setter)=>perform(async()=>{const folder=await backend.incrementalSyncChoose(kind);if(folder){setter(folder);setPlan(null);setResult(null);}});
  async function keepBoth(row){await perform(async()=>{const p=await backend.incrementalConflictPrepare(plan.token,row.relative);if(p.alreadyPresent){onMessage?.('相同来源副本已存在，保留所有文件。');return;}if(!window.confirm('来源：'+p.source+'\n原目标：'+p.originalTarget+'\n另存为：'+p.target+'\n不覆盖、不删除任何原件。确认另存？'))return;const r=await backend.incrementalConflictConfirm(p.token,true);setPlan(null);setResult(null);onMessage?.('同步冲突已保留双方；请重新预览。'+(r.warning||''));});}
- return <article className="panel"><div className="row"><div><h3>本地单向增量同步</h3><p>保留来源，不传播删除；只处理普通文件。可显式包含空目录；先逐字节对比并核验冲突，再确认。</p></div></div>
+ return <article className="panel"><div className="row"><div><h3>本地单向增量同步</h3><p>仅适用于独立的普通本机目录，不是同步客户端（NAS）远端同步确认。保留来源，不传播删除；可显式包含空目录；先核验冲突，再确认。</p></div></div>
   <div className="actions"><button disabled={busy} onClick={()=>select('source',setSource)}>选择来源</button><span className="path">{source||'未选择'}</span></div>
   <div className="actions"><button disabled={busy} onClick={()=>select('target',setTarget)}>选择目标</button><span className="path">{target||'未选择'}</span></div>
   <label className="check"><input type="checkbox" checked={overwrite} disabled={busy} onChange={e=>{setOverwrite(e.target.checked);setPlan(null);}}/>允许替换拾年上次同步、身份及字节仍未改变的旧目标（旧版进入系统回收站）</label>

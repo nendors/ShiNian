@@ -4,7 +4,7 @@
 
 ## 选包
 - Windows x64：NSIS EXE，当前未签名；不能把未知发布者提示视为官方签名。
-- Mac Intel（x64）与 Apple Silicon（arm64）：选择对应 DMG 或 ZIP。不要混用架构；本机临时签名不等于 Apple 开发者签名或公证。实际验收 runner 是 macOS 15，未核验所有旧版本或特殊系统安装方式。
+- Mac Intel（x64）与 Apple Silicon（arm64）：选择对应 DMG 或 ZIP。不要混用架构；本机临时签名不等于 Apple 开发者签名或公证。Electron 45 的上游最低系统要求为 macOS 13 Ventura（[上游说明](https://www.electronjs.org/blog/electron-44-0)）；实际验收 runner 是 macOS 15，未核验所有旧版本或特殊系统安装方式。低于 macOS 13 不建议尝试；13+ 的旧款或补丁系统仍须以隔离文件实际验证。
 - Linux x64：AppImage 或 tar.gz，原生验收环境 Ubuntu 24.04，不保证其他系统的 FUSE/图形库兼容。
 - 不要求关闭系统安全防护。不确定文件来源或校验不一致时不要运行。
 

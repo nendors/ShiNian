@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ModalDialog } from './ModalDialog.jsx';
 import PinyinSearch from '../../shared/pinyin-search.js';
 
@@ -16,7 +16,9 @@ export function KeywordEditorDialog({ open, savedKeywords, onSave, onClose }) {
   const rowsRef = useRef(null);
   const focusLastRef = useRef(false);
 
-  useEffect(() => {
+  // Initialize before the modal is painted; background state refreshes must
+  // not reset an already-open user's draft. Reopening uses the latest values.
+  useLayoutEffect(() => {
     if (!open) return;
     const initial = (savedKeywords || []).map(k => (
       typeof k === 'string' ? { name: k, aliases: '' } : { name: k.name, aliases: k.aliases.join('，') }
@@ -27,7 +29,7 @@ export function KeywordEditorDialog({ open, savedKeywords, onSave, onClose }) {
     setError('');
     setStatus(`共 ${initial.length} 个分类 · 保存后生效`);
     setBulkOpen(false);
-  }, [open, savedKeywords]);
+  }, [open]);
 
   useEffect(() => {
     if (focusLastRef.current && rowsRef.current?.lastElementChild) {

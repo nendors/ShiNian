@@ -14,6 +14,7 @@ module.exports=process.env.SHI_NIAN_SERVICE_WORKER==='1'?{...native,lstat:requir
   previewExclusions:(...args)=>service.call('previewExclusions',args),watchDirectory,
   countChildren:(folder,hidden)=>service.call('countChildren',[folder,hidden]),
   countDescendants:(folder,hidden)=>service.call('countDescendants',[folder,hidden]),
+  mailHeaderFrom:(file,address)=>service.call('mailHeaderFrom',[file,address]),
   downloadOrigin:(file,pathRule=null)=>service.call('downloadOrigin',[file,pathRule]),
   macFinderMetadata:(file,key,value)=>service.call('macFinderMetadata',[file,key,value]),
   macDownloadOrigin:(file,value,withPath)=>service.call('macDownloadOrigin',[file,value,withPath]),
