@@ -1,0 +1,246 @@
+[
+  {
+    "file": "tests/unit/verified-copy.test.js",
+    "name": "a rival final filename arriving during install is preserved, never truncated"
+  },
+  {
+    "file": "tests/unit/verified-copy.test.js",
+    "name": "a rival incoming stage before copy receives no bytes and recovery is retained"
+  },
+  {
+    "file": "tests/unit/verified-copy.test.js",
+    "name": "a target changed just after install is not removed and recovery remains visible"
+  },
+  {
+    "file": "tests/unit/verified-copy.test.js",
+    "name": "an existing linked destination parent is blocked before writing outside the intended path"
+  },
+  {
+    "file": "tests/unit/verified-copy.test.js",
+    "name": "source changed during proof validation leaves the public target absent"
+  },
+  {
+    "file": "tests/unit/verified-directory.test.js",
+    "name": "empty competing directory arriving at publish cannot be overwritten or populated"
+  },
+  {
+    "file": "tests/unit/verified-directory.test.js",
+    "name": "competing private stage is not populated or deleted"
+  },
+  {
+    "file": "tests/unit/verified-directory.test.js",
+    "name": "source child added during isolation is preserved, not blindly removed"
+  },
+  {
+    "file": "tests/unit/verified-directory.test.js",
+    "name": "target changed after successful move: full original kept for manual recovery"
+  },
+  {
+    "file": "tests/unit/verified-directory.test.js",
+    "name": "new child in quarantined original after source isolation prevents unsafe cleanup"
+  },
+  {
+    "file": "tests/unit/verified-directory.test.js",
+    "name": "nested symlink or junction stops directory copy before any target is installed"
+  },
+  {
+    "file": "tests/unit/verified-directory.test.js",
+    "name": "actual pipeline directory move failed history persistence retains complete private original and target"
+  },
+  {
+    "file": "tests/unit/verified-move.test.js",
+    "name": "destination competitor causes no source isolation and survives without overwrite"
+  },
+  {
+    "file": "tests/unit/verified-move.test.js",
+    "name": "source path replaced during isolation: original copied, unexpected new source preserved and transaction not completed"
+  },
+  {
+    "file": "tests/unit/verified-move.test.js",
+    "name": "private quarantine name conflict preserves competitor and source; no blind retry or deletion"
+  },
+  {
+    "file": "tests/unit/verified-move.test.js",
+    "name": "existing hard link in quarantine is not evidence the source was moved"
+  },
+  {
+    "file": "tests/unit/verified-move.test.js",
+    "name": "history persisted but destination edited: source isolation and original exact bytes remain recoverable"
+  },
+  {
+    "file": "tests/unit/verified-move.test.js",
+    "name": "new source name arrives after isolated original: preserve new file and remove only old private artifact"
+  },
+  {
+    "file": "tests/unit/verified-move.test.js",
+    "name": "same-volume stage must retain original bytes when public source is replaced before final publication"
+  },
+  {
+    "file": "tests/unit/verified-move.test.js",
+    "name": "same-volume fast move with real index snapshot and failed history write retains durable private original"
+  },
+  {
+    "file": "tests/unit/overwrite-transactions.test.js",
+    "name": "overwrite history failure retains verified old and new bytes, no system recycling"
+  },
+  {
+    "file": "tests/unit/overwrite-transactions.test.js",
+    "name": "same-byte replacement after publish does not authorize isolation or removal of competing public target"
+  },
+  {
+    "file": "tests/unit/overwrite-transactions.test.js",
+    "name": "competing private overwrite stage is not truncated and old public target remains intact"
+  },
+  {
+    "file": "tests/unit/overwrite-transactions.test.js",
+    "name": "changed target before cleanup preserves old backup and isolated source after history"
+  },
+  {
+    "file": "tests/unit/replace-duplicates.test.js",
+    "name": "旧文件或新副本变化时不删除旧归档，保留两边并记录原因"
+  },
+  {
+    "file": "tests/unit/replace-duplicates.test.js",
+    "name": "回收同名旧副本后恢复原名，原名被抢占时保留两份"
+  },
+  {
+    "file": "tests/unit/replace-duplicates.test.js",
+    "name": "恢复原名时真实链接创建前被另一进程抢占，保留不同内容的竞争文件"
+  },
+  {
+    "file": "tests/unit/recycle-transactions.test.js",
+    "name": "duplicate history disk failure never invokes recycle; old bytes remain independently isolated"
+  },
+  {
+    "file": "tests/unit/recycle-transactions.test.js",
+    "name": "a changed witness or failed system recycling preserves old content and does not claim recycled"
+  },
+  {
+    "file": "tests/unit/recycle-transactions.test.js",
+    "name": "recycle race preserves untrusted replacement and never passes public candidate to trash"
+  },
+  {
+    "file": "tests/unit/recycle-transactions.test.js",
+    "name": "same inode hardlink is not an independently redundant copy to recycle"
+  },
+  {
+    "file": "tests/unit/undo-transactions.test.js",
+    "name": "copy undo with failed history write retains quarantined archive and good source"
+  },
+  {
+    "file": "tests/unit/undo-transactions.test.js",
+    "name": "copy undo does not delete sole or older version after source removal or editing"
+  },
+  {
+    "file": "tests/unit/undo-transactions.test.js",
+    "name": "public competitor replacing archive during isolation is retained for recovery, never deleted"
+  },
+  {
+    "file": "tests/unit/undo-transactions.test.js",
+    "name": "after undo history save, witness edit preserves isolated bytes and offers real recovery export"
+  },
+  {
+    "file": "tests/unit/recovery-registry.test.js",
+    "name": "overwrite recovery survives failure and is discovered from central registry without disk scan"
+  },
+  {
+    "file": "tests/unit/recovery-registry.test.js",
+    "name": "batch rollback blocked: registered recovery maps real identity candidate, conflict and staging"
+  },
+  {
+    "file": "tests/unit/recovery-registry.test.js",
+    "name": "registration failure prevents overwrite or rename from moving any source or existing target"
+  },
+  {
+    "file": "tests/unit/recovery-registry.test.js",
+    "name": "crash before stage verification shows unverified staging without claiming restored content"
+  },
+  {
+    "file": "tests/unit/recovery-registry.test.js",
+    "name": "symlink or Windows junction replacement of registered recovery folder is blocked"
+  },
+  {
+    "file": "tests/unit/recovery-registry.test.js",
+    "name": "malformed registration and malformed event cannot be treated as a completed transaction"
+  },
+  {
+    "file": "tests/unit/recovery-registry.test.js",
+    "name": "recovery copy rejects a source edited after preview, failure consumes token and no target is created"
+  },
+  {
+    "file": "tests/unit/recovery-registry.test.js",
+    "name": "recovery copy rejects competing target after preview without deleting or overwriting it"
+  },
+  {
+    "file": "tests/unit/recovery-registry.test.js",
+    "name": "recovery copy rejects arbitrary source key, unverified history, original paths, recovery directories and symlinks"
+  },
+  {
+    "file": "tests/unit/recovery-registry.test.js",
+    "name": "target race during actual recovery copy preserves contender and recorded verified stage"
+  },
+  {
+    "file": "tests/unit/recovery-registry.test.js",
+    "name": "worker interruption after durable registration keeps source and inspectable copy stage, never retries"
+  },
+  {
+    "file": "tests/unit/secure-zip.test.js",
+    "name": "unsafe paths, duplicate case, directory parent collisions, symlinks and recovery names fail before extraction"
+  },
+  {
+    "file": "tests/unit/secure-zip.test.js",
+    "name": "compression-ratio and false central/local declared sizes or CRC fail closed; no unsafe public output"
+  },
+  {
+    "file": "tests/unit/secure-zip.test.js",
+    "name": "source link and prior destination are not overwritten; high-ratio genuine input can use safe STORE"
+  },
+  {
+    "file": "tests/unit/name-review.test.js",
+    "name": "changed file and occupied destination after preview both refuse rename, preserve originals"
+  },
+  {
+    "file": "tests/unit/name-review.test.js",
+    "name": "metadata-scanned identity changes fail before content preview; reselecting invalidates detached preview tokens"
+  },
+  {
+    "file": "tests/unit/name-review.test.js",
+    "name": "unrecorded-file rename retains recovery data when durable history save fails, not a silent unrecorded move"
+  },
+  {
+    "file": "tests/unit/name-review.test.js",
+    "name": "local model refuses linked records and external replacements rather than overwriting their bytes"
+  },
+  {
+    "file": "tests/unit/incremental-sync.test.js",
+    "name": "changed source and target after preview cannot be overwritten; unrelated actual eligible file succeeds"
+  },
+  {
+    "file": "tests/unit/incremental-sync.test.js",
+    "name": "unmanaged existing target never overwritten and case-variant intermediate directory conflict remains"
+  },
+  {
+    "file": "tests/unit/incremental-sync.test.js",
+    "name": "protected/overlapping/monitored-output folders fail before reads; failure to save history retains recovery evidence and source bytes"
+  },
+  {
+    "file": "tests/unit/incremental-sync.test.js",
+    "name": "empty-folder preview refuses if directory gains a new file or competing target exists before confirmation"
+  },
+  {
+    "file": "tests/unit/incremental-sync.test.js",
+    "name": "manual same-name conflict retains original source, differing target, and verified deterministic alternate; never grants managed overwrite"
+  },
+  {
+    "file": "tests/unit/incremental-sync.test.js",
+    "name": "manual alternate copy refuses stale proof, competing alternate, case/type conflict or unconfirmed execution"
+  },
+  {
+    "file": "tests/unit/incremental-sync.test.js",
+    "name": "manual sync rejects ambiguous aliases and client-private roots, and unknown local residency before any content work"
+  },
+  {
+    "file": "tests/unit/incremental-sync.test.js",
+    "name": "current residency is rechecked before confirm and before copying each path, preserving files and refusing uncertain state"
+  }
+]

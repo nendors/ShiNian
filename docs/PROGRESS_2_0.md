@@ -122,3 +122,10 @@
 - `99548f74b3b870a077c9018d09a1d845f47f3405` 实际两小时监控（[运行 51956467271](https://github.com/nendors/ShiNian/actions/runs/51956467271)）：7204秒，初始10000文件、10120监控、2338次轮询、480项真实事务/960输出、11次重启、0错误/0校正。不同提交不得引用为本次正式长测。
 - `c0b862fcff84398e40a9a4f53666885b7adc7cbf` 实际 Windows 559项（527通过/32平台跳过）、Intel及Apple Silicon各559项（537通过/22平台跳过）、Linux 559项（535通过/24平台跳过），各零失败。Windows [实际升级](https://github.com/nendors/ShiNian/actions/runs/51975210640)，[三架构实际原生与安装包](https://github.com/nendors/ShiNian/actions/runs/51975210527)；两Mac及Linux的本地离线命名反馈实际重启后仍存一条，Windows实际精确身份通过。Intel源版总P95 184ms、包版133.9ms，部分视口仍超200ms；不得声称所有视口均达标。
 - 最新UI派生结果复用提交 `63c7876c9285cd9e274242e8003335ef0ad883c6` 本机559项零失败；原生新候选待复验。正式版仍1.4.0，真实同步客户端及最终72项与九门槛尚未完成。
+
+## 2026-12-27 03:00（北京时间）最新完整开发候选
+
+- 96e4c68c2925bd8f703c7eb2849aefbb3fa6b091：四架构565项全部零失败（Windows531/34平台跳过，Intel/ARM/Linux各541/24跳过）。四架构实际 Git 索引审核 388 项、28 Markdown、58本地链接、155源码模块零错误和词法疑似未引用项；Windows 覆盖升级与卸载重装、真实 Mac/Linux 双包四件说明/许可原文哈希匹配均通过。实际 UI 源/包全局P95 Windows47.7ms、Intel134.1/133.9ms、ARM74/68.1ms、Linux50.6/50.5ms；本次实测各视口P95均低于200ms（最高Intel195.1ms）。
+- Linux 真实本机挂载两种 FreeDesktop 回收站只读格式及安装包独立卷入口测试通过；受保护同步归档使用隔离合成文件校验，不替代真实群晖或第二设备。
+- [Windows](https://github.com/nendors/ShiNian/actions/runs/51990284246/artifacts/17928223435)｜[Intel](https://github.com/nendors/ShiNian/actions/runs/51990284218/artifacts/17929407198)｜[ARM](https://github.com/nendors/ShiNian/actions/runs/51990284218/artifacts/17927719990)｜[Linux](https://github.com/nendors/ShiNian/actions/runs/51990284218/artifacts/17928817583)。实际原生候选和四架构 A03 的61项逐项日志均通过，非正式发布。
+- 独立历史候选7f5d2c5真实[两小时长测](https://github.com/nendors/ShiNian/actions/runs/51959989726/artifacts/17927502521)：7202秒，10000初始/10120监控，2376轮询、480真实事务、960输出、11重启、0错误/0修正，最长轮询365ms，正式候选仍需同SHA重新验收。

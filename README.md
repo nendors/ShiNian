@@ -22,18 +22,18 @@
 | 同步 | 独立来源暂停、实际监控状态、普通复制持久防重放、显式规则快照交换、独立本机增量同步、指定同步保护目录的保留原件归档 |
 | 可选远端 | 明确配置和授权后的HTTPS WebDAV、主机指纹固定的SFTP及服务器生成唯一文件名的显式FTPS（两者32MiB以内），暂存、完整字节校验和远端无覆盖发布；SFTP历史中断可只读核验，明确失败并人工确认时重新发送一次原文件，旧暂存保留，不自动重放。默认不联网、不自动上传；SFTP断点恢复及FTPS第三方服务器兼容性仍待验证；不支持明文FTP。SFTP实际回环及单次确认重发已通过候选验证 |
 | 恢复与历史 | 文件事务恢复中心、已核验证据、候选另存、待办和撤销、跨启动历史保留、升级前原始配置备份、故障停止与安全重试 |
-| 应用设置 | 深浅色/系统主题、登录启动及托盘/菜单、运行计划、开发者开关、参数与日志、主动检查GitHub正式版本（不后台联网、不自动安装）；Windows回收站原生元数据、Linux用户主回收站只读检查及独立目录缓存占用估算、macOS主废纸篓只读容量核验（删除日期未知，不筛选超龄项）；主动选择单层下载目录，按保留期限只读筛查未完成下载碎片，人工定位或二次确认式同卷归档（512MiB上限、可撤销），不自动删除；Windows卸载登记及macOS App包标识残留候选（不完整清单不推断，匿名原因统计，不自动清理） |
+| 应用设置 | 深浅色/系统主题、登录启动及托盘/菜单、运行计划、开发者开关、参数与日志、主动检查GitHub正式版本（不后台联网、不自动安装）；Windows回收站原生元数据、Linux用户主回收站、用户明确选择的真实本机卷独立回收站只读检查及目录缓存占用估算、macOS主废纸篓只读容量核验（删除日期未知，不筛选超龄项）；主动选择单层下载目录，按保留期限只读筛查未完成下载碎片，人工定位或二次确认式同卷归档（512MiB上限、可撤销），不自动删除；Windows卸载登记及macOS App包标识残留候选（不完整清单不推断，匿名原因统计，不自动清理） |
 
 上述不是72项全部完成的声明。系统媒体应用原生导入、已授权快捷指令真实运行、真实同步客户端、未确认中断后动作链续跑、有副作用后继续匹配、同步删除/覆盖等仍有边界，必须以实际验收结果为准。
 
 ## 安全试用 2.0 开发候选
 
-截至 2026-12-27，北京时间，提交 `c0b862f` 的四架构候选每端 559 项测试均零失败（含平台专属跳过）；Windows 实际覆盖升级、macOS 两架构和 Linux 实际安装包均通过。该结果不是全72项正式验收通过，也不是最新开发提交自动获得的证据。
+截至 2026-12-27，北京时间，提交 `96e4c68` 的四架构候选每端 565 项测试均零失败（含平台专属跳过）；Windows 实际覆盖升级、macOS 两架构和 Linux 实际安装包均通过。该结果不是全72项正式验收通过，也不是最新开发提交自动获得的证据。
 
-- [Windows x64](https://github.com/nendors/ShiNian/actions/runs/51975210640/artifacts/17922931424)
-- [macOS Intel](https://github.com/nendors/ShiNian/actions/runs/51975210527/artifacts/17923426123)
-- [macOS Apple Silicon](https://github.com/nendors/ShiNian/actions/runs/51975210527/artifacts/17923135434)
-- [Linux x64](https://github.com/nendors/ShiNian/actions/runs/51975210527/artifacts/17923280678)
+- [Windows x64](https://github.com/nendors/ShiNian/actions/runs/51990284246/artifacts/17928223435)
+- [macOS Intel](https://github.com/nendors/ShiNian/actions/runs/51990284218/artifacts/17929407198)
+- [macOS Apple Silicon](https://github.com/nendors/ShiNian/actions/runs/51990284218/artifacts/17927719990)
+- [Linux x64](https://github.com/nendors/ShiNian/actions/runs/51990284218/artifacts/17928817583)
 
 这些是同一候选提交的 Actions 临时包，可能随保留期限过期；正式发行从 Releases 下载。试用前请按[安全试用指南](docs/TEST_CANDIDATE_2_0.md)备份独立用户数据目录，并使用复制出的合成样本。Mac 仅临时签名、未公证；Windows 未签名；Linux 在 Ubuntu 24.04 x64 真实验证。没有验证所有旧系统、特殊网络盘及真实同步客户端。
 
