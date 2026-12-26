@@ -1,6 +1,7 @@
 import React from 'react';
 import {ReleaseCheckPanel} from './ReleaseCheckPanel.jsx';
 import {AppSweepPanel} from './AppSweepPanel.jsx';
+import {TemporaryReviewPanel} from './TemporaryReviewPanel.jsx';
 import {RecycleReviewPanel} from './RecycleReviewPanel.jsx';
 import {SyncProtectionPanel} from './SyncProtectionPanel.jsx';
 
@@ -52,6 +53,7 @@ export function SettingsTab({ hidden, state, onSavePreferences, onSaveDatePolicy
       </article>
 
       <SyncProtectionPanel state={state} onSavePreferences={onSavePreferences}/>
+      <TemporaryReviewPanel/>
       <RecycleReviewPanel/>
       <AppSweepPanel/>
       <article className="panel">

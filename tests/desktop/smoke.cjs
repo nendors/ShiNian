@@ -502,6 +502,19 @@ app.whenReady().then(async()=>{
       if(appReview.complete){const captured=await main.webContents.executeJavaScript('api.appSweepCapture()');if(!captured.supported||captured.knownCount<captured.currentCount)throw Error('Native app baseline capture failed');}
 
     }
+    // Actual preload/IPC download review; only the picker is substituted.
+    // A freshly created fragment must never be described as aged.
+    const downloadRoot=path.join(await fs.realpath(folder),'download-review'),downloadPick=dialog.showOpenDialog;
+    await fs.mkdir(downloadRoot);const fragment=path.join(downloadRoot,'active.crdownload');await fs.writeFile(fragment,'active download fixture');
+    try{
+      dialog.showOpenDialog=async()=>({canceled:false,filePaths:[downloadRoot]});
+      const historyBefore=JSON.stringify((await main.webContents.executeJavaScript('api.state()')).history);
+      const result=await main.webContents.executeJavaScript('api.temporaryReviewScan(7)');
+      if(result.root!==downloadRoot||result.count!==0||result.visited!==1||result.truncated)throw Error('Actual temporary download review incorrectly lists a fresh file '+JSON.stringify(result));
+      const unknown=await main.webContents.executeJavaScript('api.temporaryReviewLocate('+JSON.stringify(result.token)+',"invalid").then(()=>false,()=>true)');
+      if(!unknown||await fs.readFile(fragment,'utf8')!=='active download fixture'||JSON.stringify((await main.webContents.executeJavaScript('api.state()')).history)!==historyBefore)throw Error('Download review changed content/history or accepted forged candidate');
+      console.log('ACTUAL TEMPORARY DOWNLOAD REVIEW READ ONLY PASS');
+    }finally{dialog.showOpenDialog=downloadPick;}
     // Smart folders use actual local metadata scans and persistent queries,
     // with only the directory picker replaced by an isolated fixture.
     const smartRoot=path.join(await fs.realpath(folder),'smart-search');await fs.mkdir(smartRoot);await fs.mkdir(path.join(smartRoot,'nested'));

@@ -43,7 +43,8 @@ function isUnderRoot(file, roots) {
 // Reads Windows file attributes in one PowerShell call. For directories under a sync root,
 // enumerates descendant metadata without opening streams and stops at the first placeholder.
 // Paths travel as base64 UTF-8 JSON so non-ASCII names are not mangled by the console code page.
-function readAttributes(files, { timeoutMs = 20000 } = {}) {
+function readAttributes(files, { timeoutMs = 20000, recursiveDirectories = true } = {}) {
+  if(typeof recursiveDirectories!=='boolean')return Promise.reject(new Error('云盘目录枚举参数无效'));
   if (!Array.isArray(files) || files.length>PATH_LIMIT || files.some(file=>typeof file!=='string'||!path.isAbsolute(file)||file.length>32767||/[\x00-\x1f]/.test(file)))return Promise.reject(new Error('云盘状态查询路径无效或超过限制'));
   if(!files.length)return Promise.resolve([]);
   if(!Number.isFinite(timeoutMs)||timeoutMs<=0||timeoutMs>60000)return Promise.reject(new Error('云盘状态查询超时配置无效'));
@@ -60,7 +61,7 @@ function readAttributes(files, { timeoutMs = 20000 } = {}) {
     'foreach ($p in $paths) {',
     '  try {',
     '    $a = [int][System.IO.File]::GetAttributes($p)',
-    '    if (($a -band $flags) -eq 0 -and ($a -band 16) -ne 0 -and ($a -band 1024) -eq 0) {',
+    '    if ('+(recursiveDirectories?'$true':'$false')+' -and ($a -band $flags) -eq 0 -and ($a -band 16) -ne 0 -and ($a -band 1024) -eq 0) {',
     '      $stack = New-Object System.Collections.ArrayList',
     '      [void]$stack.Add($p)',
     '      $found = $false',

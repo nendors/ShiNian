@@ -378,6 +378,20 @@ function registerIpc({
     return fileTasks.run(()=>appSweepArchive.confirm(String(planId),true),'手动应用残留归档');
   });
 
+  const temporaryReview=new(require('./temporary-review').TemporaryReview)({
+    protectedRoots:()=>syncSettings().syncProtectedRoots,
+    privateRoots:()=>[app.getPath('userData'),...(process.platform==='win32'?[process.env.SystemRoot,process.env.ProgramFiles,process.env['ProgramFiles(x86)'],process.env.ProgramData]:process.platform==='darwin'?['/System','/Library','/Applications']:['/usr','/etc','/var','/proc','/sys','/dev','/boot']).filter(Boolean)],progress:reportProgress
+  });
+  ipcMain.handle('temporaryReviewScan',async(_,days)=>{
+    const valid=require('./temporary-review').daysOf(days);
+    const picked=await dialog.showOpenDialog({title:'选择要只读检查的本机下载目录（不递归、不删除）',properties:['openDirectory']});
+    if(picked.canceled||!picked.filePaths[0])return null;
+    return fileTasks.run(()=>temporaryReview.scan(picked.filePaths[0],valid),'只读检查未完成下载');
+  });
+  ipcMain.handle('temporaryReviewPage',(_,token,offset)=>temporaryReview.page(String(token),offset));
+  ipcMain.handle('temporaryReviewLocate',async(_,token,rowToken)=>{
+    const file=await temporaryReview.locate(String(token),String(rowToken));shell.showItemInFolder(file);return true;
+  });
   ipcMain.handle('reviewRecycle',(_,options)=>require('./recycle-review').reviewRecycle(options));
   ipcMain.handle('openRecycle',()=>require('./recycle-review').openRecycle());
   ipcMain.handle('undoFinderMetadata',(_,id,index,confirmed)=>{

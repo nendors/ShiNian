@@ -99,3 +99,5 @@
 
 ## 资料
 [官方条件属性](https://www.noodlesoft.com/manual/hazel/attributes-actions/attribute-reference/)｜[官方动作](https://www.noodlesoft.com/manual/hazel/attributes-actions/action-reference/)｜[规则管理](https://www.noodlesoft.com/manual/hazel/work-with-folders-rules/manage-rules/)｜[目录管理](https://www.noodlesoft.com/manual/hazel/work-with-folders-rules/manage-folders/)｜[Hazel 6新功能](https://www.noodlesoft.com/manual/hazel/whats-new-in-hazel/)｜[产品功能总览](https://www.noodlesoft.com/manual/hazel/hazel-overview/)。
+
+M13新增未完成下载检查候选：设置内主动选择本机目录，非递归元数据查找至少7天未修改且状态未更新的浏览器/下载器碎片；跳过锁文件、编辑器交换、恢复事务、链接、多链接、跨卷、受保护/私有目录及状态未知。仅本机分页、短时身份绑定、手动定位；不认为后缀或超龄即废弃，不自动回收。实际清理仍由人工核对，未宣称完整自动清理。
