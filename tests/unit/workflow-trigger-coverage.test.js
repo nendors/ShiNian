@@ -17,3 +17,14 @@ test('staged safety modules trigger the existing relevant candidate verification
   assert.match(yaml,/cancel-in-progress:\s*false/,file);
  }
 });
+
+test('Intel native CI runs the unchanged Automator fixture alone and retains every other current test suite',()=>{
+ const {isolated,remaining}=require('../../scripts/test-intel-native.cjs').partition();
+ assert.deepEqual(isolated,['tests/unit/automator-action.test.js']);
+ assert.equal(new Set([...isolated,...remaining]).size,isolated.length+remaining.length);
+ const files=fs.readdirSync(__dirname).filter(x=>x.endsWith('.test.js')).map(x=>'tests/unit/'+x).sort();
+ assert.deepEqual([...isolated,...remaining].sort(),files);
+ const yaml=fs.readFileSync(path.join(workflows,'platform-candidate.yml'),'utf8');
+ assert.match(yaml,/node scripts\/test-intel-native\.cjs/);
+ assert.match(yaml,/- 'scripts\/test-intel-native\.cjs'/);
+});

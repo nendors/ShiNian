@@ -77,3 +77,11 @@
 对上述四个 MPL-2.0 条目，已从发布标签 v1.1.1 对应的 Canvas Cargo.lock 和官方 crates.io registry index 核对确切版本及 SHA-256，并实际下载四份未修改 registry .crate 源码归档逐一比对通过。Manifest、原始 MPL 许可文本见 [licenses/README.md](licenses/README.md)。正式发行步骤生成独立 native-sources.tar.gz 附件并列入 SHA256SUMS；该范围只覆盖这四个已核验条目，不代替其他原生及 Electron/Chromium 传递许可与源码审查。
 
 原生SBOM的9个未声明条目保持原始记录；另从 Canvas 精确标签锁文件逐一核验6个 registry crates 的已发布归档校验值、Cargo.toml许可与原文。六项为 MIT OR Apache-2.0 或 MIT，原始通知按字节去重但保留逐项来源和SHA256；两个 workspace 条目已定位至确切源树和Skia子模块（实际源头许可证和Fontations源码头），未将整个复合原生二进制判为单一许可。独立审查 manifest 与原始文本进入实际安装包许可证据。仍需核对 Skia 及其第三方依赖、其他构建平台的SBOM差异和复合二进制义务。
+
+Skia 的 12 个本地传递 C/C++ 组件已逐项与 Canvas 1.1.1 实际 Linux x64 SBOM 及确切 Skia DEPS 固定提交比对，18 份原始许可及附加通知从对应仓库固定版本直接取得；SHA256、Git blob、确切 URL 记录于 [Skia 原文清单](licenses/canvas-1.1.1-skia-notices.json)。打包时校验实际平台 SBOM 的组件提交号和已核对原文，不接受未知固定版本。ICU 原始许可为 Unicode License V3 开头，不以 SBOM 的 ICU 字段代替实际许可。FreeType 选择 FTL 分支。第三方复合二进制、其余嵌套及 Electron/Chromium 对应源码证据仍须继续核对。
+
+Portions of this software are copyright © 1996–2026 The FreeType Project (https://freetype.org). All rights reserved.
+
+This software is based in part on the work of the Independent JPEG Group.
+
+四个发行目标 npm 原生包已实际取得并逐一与锁定 SHA512 比对；从包中读取的 SBOM SHA256、12 项固定版本一致，打包核验这四个实际安装版本的 SBOM 原始字节。此验证不等于已从源码重建复合原生二进制。

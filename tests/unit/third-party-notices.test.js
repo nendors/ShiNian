@@ -72,3 +72,21 @@ test('verified upstream notice texts for six previously undeclared native crates
  for(const r of m.registryCrates){assert.match(r.sha256,/^[a-f0-9]{64}$/);assert.match(r.license,/^MIT(?: OR Apache-2\.0)?$/);for(const n of r.licenseFiles)assert.equal(createHash('sha256').update(fs.readFileSync(path.join(root,n.bundled))).digest('hex'),n.sha256);}
  const out=collect();assert.match(out.text,/Pinned native upstream review evidence/);assert.match(out.text,/Verified native upstream license canvas-rust-/);assert.match(out.text,/composite artifact/);assert.ok(out.nativeReviews.length>0);
 });
+
+test('pinned Skia vendor notices match actual binary SBOM and every exact upstream text hash',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const root=path.resolve(__dirname,'../../licenses'),manifest=require('../../licenses/canvas-1.1.1-skia-notices.json'),{createHash}=require('node:crypto'),{matchSkiaNotices,collect}=require('../../scripts/collect-notices.cjs');
+ assert.equal(manifest.components.length,12);
+ assert.equal(Object.keys(manifest.platformTarballs).length,4);
+ const lock=require('../../package-lock.json').packages;
+ for(const [name,e] of Object.entries(manifest.platformTarballs)){const r=lock['node_modules/@napi-rs/'+name];assert.equal(e.integrity,r.integrity);assert.equal(e.tarball,r.resolved);assert.match(e.sbomSHA256,/^[a-f0-9]{64}$/);assert.equal(e.matched.length,12);}
+
+ for(const row of manifest.components){
+  assert.match(row.version,/^[a-f0-9]{40}$/);assert.ok(row.licenseFiles.length);
+  for(const f of row.licenseFiles){const b=fs.readFileSync(path.join(root,f.bundled));assert.equal(b.length,f.bytes);assert.equal(createHash('sha256').update(b).digest('hex'),f.sha256);assert.equal(createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex'),f.gitBlob);}
+ }
+ const out=collect();assert.match(out.text,/Matched actual Skia vendor pins/);assert.match(out.text,/Verified Skia vendor upstream license canvas-skia-icu-LICENSE.txt/);
+ const row=manifest.components[0],component={name:row.name,version:row.version,'bom-ref':'skia-vendored:'+row.name+'@'+row.version,properties:[{name:'cdx:skia:depsPath',value:row.depPath},{name:'cdx:skia:repositoryUrl',value:row.repo}]};
+ assert.deepEqual(matchSkiaNotices({components:[component]},manifest),[row.name]);
+ assert.throws(()=>matchSkiaNotices({components:[{...component,version:'incorrect'}]},manifest),/Unreviewed Skia vendor SBOM pin/);
+});

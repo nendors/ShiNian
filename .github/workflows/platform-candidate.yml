@@ -18,6 +18,7 @@ on:
       - 'src/main/native-hidden-extension.js'
       - 'src/main/mac-shortcuts-action.js'
       - 'src/main/automator-action.js'
+      - 'scripts/test-intel-native.cjs'
       - 'src/main/workflow-wait.js'
       - 'src/main/platform-link.js'
       - 'scripts/start.js'
@@ -33,6 +34,8 @@ on:
       - 'licenses/MPL-2.0-*.txt'
       - 'licenses/canvas-1.1.1-license-review.json'
       - 'licenses/canvas-rust-*.txt'
+      - 'licenses/canvas-1.1.1-skia-notices.json'
+      - 'licenses/canvas-skia-*.txt'
       - 'tests/unit/third-party-notices.test.js'
       - 'tests/unit/release-check.test.js'
       - 'tests/unit/mac-trash-review.test.js'
@@ -171,11 +174,13 @@ jobs:
               exit "$status"
             }
             trap cleanup_cross_volume EXIT
-            # Intel hosted runners can saturate native framework initialization
-            # when all file-system suites run concurrently. Keep every case and
-            # the same production 60-second limit; bound only test-runner parallelism.
+            # Intel hosted runners have intermittently timed out initialising
+            # Automator while another test process runs Apple system frameworks.
+            # Run that genuine fixture alone, then execute all remaining cases;
+            # preserve the production timeout, expected output and no retry.
             if [ "${{ matrix.arch }}" = x64 ]; then
-              HAZEL_CROSS_VOLUME_TEST_ROOT="$mount" npm test -- --test-concurrency=2
+              export HAZEL_CROSS_VOLUME_TEST_ROOT="$mount"
+              node scripts/test-intel-native.cjs
             else
               HAZEL_CROSS_VOLUME_TEST_ROOT="$mount" npm test
             fi

@@ -1,0 +1,419 @@
+{
+  "upstream": "@napi-rs/canvas@1.1.1",
+  "canvasCommit": "4627c0f8ddec93d8b25f2e24e6d7055a23b92691",
+  "skiaCommit": "b94213a11b3a2edadfae89f0c57a7f4ab72772c9",
+  "skiaDepsBlob": "8319b85e55beff8da56cd2574668f10115f54955",
+  "canvasGnArgsBlob": "164ab8a5201b90eaf91a821284cd1faf98e17319",
+  "canvasSbomGeneratorBlob": "fdd60a83cfbff86aab2d02a650c43ff955ef77f3",
+  "reviewScope": "Exact Skia DEPS pins match all 12 vendor records in each of four independently SHA512-verified registry platform tarballs and the installed Linux x64 vendor SBOM. Exact upstream license and selected auxiliary notice files obtained via Gitiles at each pin. FreeType uses FTL option. Does not assert complete nested notices or binary/source correspondence.",
+  "components": [
+    {
+      "name": "expat",
+      "version": "6154446fccefbf3ca644894f598969113b0c7bcd",
+      "repo": "https://chromium.googlesource.com/external/github.com/libexpat/libexpat.git",
+      "declared": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "depPath": "third_party/externals/expat",
+      "licenseFiles": [
+        {
+          "path": "COPYING",
+          "source": "https://chromium.googlesource.com/external/github.com/libexpat/libexpat.git/+/6154446fccefbf3ca644894f598969113b0c7bcd/COPYING?format=TEXT",
+          "gitBlob": "c6d184a8aae845ce7bf4d195b214d8244d457f8f",
+          "sha256": "31b15de82aa19a845156169a17a5488bf597e561b2c318d159ed583139b25e87",
+          "bytes": 1144,
+          "bundled": "canvas-skia-expat-COPYING.txt"
+        }
+      ]
+    },
+    {
+      "name": "freetype",
+      "version": "264b5fbf5b912b39f98d038bf75d39be0a73f21b",
+      "repo": "https://chromium.googlesource.com/chromium/src/third_party/freetype2.git",
+      "declared": [
+        {
+          "license": {
+            "id": "FTL"
+          }
+        }
+      ],
+      "depPath": "third_party/externals/freetype",
+      "licenseFiles": [
+        {
+          "path": "LICENSE.TXT",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party/freetype2.git/+/264b5fbf5b912b39f98d038bf75d39be0a73f21b/LICENSE.TXT?format=TEXT",
+          "gitBlob": "0f9df2177a47a3e463e45d295afdcc783766836e",
+          "sha256": "bd36c8b474855fa294c2ec5c184544478ef3720aad37d65a6296a4f264fd2d3b",
+          "bytes": 2149,
+          "bundled": "canvas-skia-freetype-LICENSE.TXT.txt"
+        },
+        {
+          "path": "docs/FTL.TXT",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party/freetype2.git/+/264b5fbf5b912b39f98d038bf75d39be0a73f21b/docs/FTL.TXT?format=TEXT",
+          "gitBlob": "b9e8cbd66ffff526113350953f4a2f4252a92f49",
+          "sha256": "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f",
+          "bytes": 6743,
+          "bundled": "canvas-skia-freetype-docs-FTL.TXT.txt"
+        },
+        {
+          "path": "docs/GPLv2.TXT",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party/freetype2.git/+/264b5fbf5b912b39f98d038bf75d39be0a73f21b/docs/GPLv2.TXT?format=TEXT",
+          "gitBlob": "b2fe7b6af3535ebc1e018dd2fe6c993330c031fa",
+          "sha256": "c4120c6752c910c299e3bd9cb3a46ff262c268303ca2069b61f92f10a5656c18",
+          "bytes": 17994,
+          "bundled": "canvas-skia-freetype-docs-GPLv2.TXT.txt"
+        }
+      ]
+    },
+    {
+      "name": "brotli",
+      "version": "6d03dfbedda1615c4cba1211f8d81735575209c8",
+      "repo": "https://skia.googlesource.com/external/github.com/google/brotli.git",
+      "declared": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "depPath": "third_party/externals/brotli",
+      "licenseFiles": [
+        {
+          "path": "LICENSE",
+          "source": "https://skia.googlesource.com/external/github.com/google/brotli.git/+/6d03dfbedda1615c4cba1211f8d81735575209c8/LICENSE?format=TEXT",
+          "gitBlob": "33b7cdd2dbaeddce1e35aa1a13f63d71154dc42f",
+          "sha256": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94",
+          "bytes": 1084,
+          "bundled": "canvas-skia-brotli-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "name": "harfbuzz",
+      "version": "9cb1fee51069b206effb4736e443b038d230789d",
+      "repo": "https://chromium.googlesource.com/external/github.com/harfbuzz/harfbuzz.git",
+      "declared": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "depPath": "third_party/externals/harfbuzz",
+      "licenseFiles": [
+        {
+          "path": "COPYING",
+          "source": "https://chromium.googlesource.com/external/github.com/harfbuzz/harfbuzz.git/+/9cb1fee51069b206effb4736e443b038d230789d/COPYING?format=TEXT",
+          "gitBlob": "1dd917e9f2e72167de69e3b5dadbc4e7db417da1",
+          "sha256": "ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64",
+          "bytes": 1971,
+          "bundled": "canvas-skia-harfbuzz-COPYING.txt"
+        }
+      ]
+    },
+    {
+      "name": "icu",
+      "version": "d578f2e8b7bd5938e21cfb6bf15c079e0aa5b738",
+      "repo": "https://chromium.googlesource.com/chromium/deps/icu.git",
+      "declared": [
+        {
+          "license": {
+            "id": "ICU"
+          }
+        }
+      ],
+      "depPath": "third_party/externals/icu",
+      "licenseFiles": [
+        {
+          "path": "LICENSE",
+          "source": "https://chromium.googlesource.com/chromium/deps/icu.git/+/d578f2e8b7bd5938e21cfb6bf15c079e0aa5b738/LICENSE?format=TEXT",
+          "gitBlob": "5a2eda629500c36c75377c1d693d8b584fcf40e6",
+          "sha256": "e55522d81edc687a341a4411e0776e54ca654e90147f354a90458aaced4116af",
+          "bytes": 27718,
+          "bundled": "canvas-skia-icu-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "name": "libjxl",
+      "version": "332feb17d17311c748445f7ee75c4fb55cc38530",
+      "repo": "https://chromium.googlesource.com/external/gitlab.com/wg1/jpeg-xl.git",
+      "declared": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "depPath": "third_party/externals/libjxl",
+      "licenseFiles": [
+        {
+          "path": "LICENSE",
+          "source": "https://chromium.googlesource.com/external/gitlab.com/wg1/jpeg-xl.git/+/332feb17d17311c748445f7ee75c4fb55cc38530/LICENSE?format=TEXT",
+          "gitBlob": "c66034b105f23d108a51b45c846d5b5c194cc229",
+          "sha256": "8405932022a556380c2d8c272eff154a923feb197233f348ce5f7334fb0a5ede",
+          "bytes": 1508,
+          "bundled": "canvas-skia-libjxl-LICENSE.txt"
+        },
+        {
+          "path": "PATENTS",
+          "source": "https://chromium.googlesource.com/external/gitlab.com/wg1/jpeg-xl.git/+/332feb17d17311c748445f7ee75c4fb55cc38530/PATENTS?format=TEXT",
+          "gitBlob": "c95b8f4105f210ceb06fe638d033d13b24e227a2",
+          "sha256": "91915f8ae056a68a3c5bdf05d9f6f78bb6903e27a8ca3a8434c9e4ac87300575",
+          "bytes": 1333,
+          "bundled": "canvas-skia-libjxl-PATENTS.txt"
+        }
+      ]
+    },
+    {
+      "name": "highway",
+      "version": "457c891775a7397bdb0376bb1031e6e027af1c48",
+      "repo": "https://chromium.googlesource.com/external/github.com/google/highway.git",
+      "declared": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "depPath": "third_party/externals/highway",
+      "licenseFiles": [
+        {
+          "path": "LICENSE",
+          "source": "https://chromium.googlesource.com/external/github.com/google/highway.git/+/457c891775a7397bdb0376bb1031e6e027af1c48/LICENSE?format=TEXT",
+          "gitBlob": "f49a4e16e68b128803cc2dcea614603632b04eac",
+          "sha256": "43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1",
+          "bytes": 11356,
+          "bundled": "canvas-skia-highway-LICENSE.txt"
+        },
+        {
+          "path": "LICENSE-BSD3",
+          "source": "https://chromium.googlesource.com/external/github.com/google/highway.git/+/457c891775a7397bdb0376bb1031e6e027af1c48/LICENSE-BSD3?format=TEXT",
+          "gitBlob": "51d1bd4b412d3796c53935452c27ff251b9586ce",
+          "sha256": "d25e82e26acd42ca3ccc9993622631163425b869b9e16284226d534cff6470f2",
+          "bytes": 1515,
+          "bundled": "canvas-skia-highway-LICENSE-BSD3.txt"
+        }
+      ]
+    },
+    {
+      "name": "libjpeg-turbo",
+      "version": "e14cbfaa85529d47f9f55b0f104a579c1061f9ad",
+      "repo": "https://chromium.googlesource.com/chromium/deps/libjpeg_turbo.git",
+      "declared": [
+        {
+          "expression": "BSD-3-Clause AND IJG AND Zlib"
+        }
+      ],
+      "depPath": "third_party/externals/libjpeg-turbo",
+      "licenseFiles": [
+        {
+          "path": "LICENSE.md",
+          "source": "https://chromium.googlesource.com/chromium/deps/libjpeg_turbo.git/+/e14cbfaa85529d47f9f55b0f104a579c1061f9ad/LICENSE.md?format=TEXT",
+          "gitBlob": "a785258bcdaeb20de639c6a060a7e3d5df17ae8f",
+          "sha256": "96f5b328adbb78eeaaec6980d73fd558cb1e4d62560ed615646bc3cf5e532430",
+          "bytes": 5620,
+          "bundled": "canvas-skia-libjpeg-turbo-LICENSE.md.txt"
+        },
+        {
+          "path": "README.ijg",
+          "source": "https://chromium.googlesource.com/chromium/deps/libjpeg_turbo.git/+/e14cbfaa85529d47f9f55b0f104a579c1061f9ad/README.ijg?format=TEXT",
+          "gitBlob": "dbf8070cac812bcfd7eb4d407062919f69c777c8",
+          "sha256": "75815e3bf6484201a3c3d17a1bbf10f2e8e3237f84df10a2357ea896db2a81d6",
+          "bytes": 12799,
+          "bundled": "canvas-skia-libjpeg-turbo-README.ijg.txt"
+        }
+      ]
+    },
+    {
+      "name": "libpng",
+      "version": "d5515b5b8be3901aac04e5bd8bd5c89f287bcd33",
+      "repo": "https://skia.googlesource.com/third_party/libpng.git",
+      "declared": [
+        {
+          "license": {
+            "id": "libpng-2.0"
+          }
+        }
+      ],
+      "depPath": "third_party/externals/libpng",
+      "licenseFiles": [
+        {
+          "path": "LICENSE",
+          "source": "https://skia.googlesource.com/third_party/libpng.git/+/d5515b5b8be3901aac04e5bd8bd5c89f287bcd33/LICENSE?format=TEXT",
+          "gitBlob": "1b765ae9f96abea77d3d9a88c543e3b5f4725813",
+          "sha256": "bdb0a645ea18c60507d0368379b1ac5474b92255fcc2d115e07486a7672ba526",
+          "bytes": 5345,
+          "bundled": "canvas-skia-libpng-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "name": "libwebp",
+      "version": "845d5476a866141ba35ac133f856fa62f0b7445f",
+      "repo": "https://chromium.googlesource.com/webm/libwebp.git",
+      "declared": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "depPath": "third_party/externals/libwebp",
+      "licenseFiles": [
+        {
+          "path": "COPYING",
+          "source": "https://chromium.googlesource.com/webm/libwebp.git/+/845d5476a866141ba35ac133f856fa62f0b7445f/COPYING?format=TEXT",
+          "gitBlob": "7a6f99547d4d6b4c5e6d5321acfaeba313e08de3",
+          "sha256": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf",
+          "bytes": 1496,
+          "bundled": "canvas-skia-libwebp-COPYING.txt"
+        },
+        {
+          "path": "PATENTS",
+          "source": "https://chromium.googlesource.com/webm/libwebp.git/+/845d5476a866141ba35ac133f856fa62f0b7445f/PATENTS?format=TEXT",
+          "gitBlob": "caedf607e95ae4c3dc84d057fddcc301cd0e4863",
+          "sha256": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c",
+          "bytes": 1436,
+          "bundled": "canvas-skia-libwebp-PATENTS.txt"
+        }
+      ]
+    },
+    {
+      "name": "wuffs",
+      "version": "e3f919ccfe3ef542cfc983a82146070258fb57f8",
+      "repo": "https://skia.googlesource.com/external/github.com/google/wuffs-mirror-release-c.git",
+      "declared": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "depPath": "third_party/externals/wuffs",
+      "licenseFiles": [
+        {
+          "path": "LICENSE",
+          "source": "https://skia.googlesource.com/external/github.com/google/wuffs-mirror-release-c.git/+/e3f919ccfe3ef542cfc983a82146070258fb57f8/LICENSE?format=TEXT",
+          "gitBlob": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "bytes": 11358,
+          "bundled": "canvas-skia-wuffs-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "name": "zlib",
+      "version": "646b7f569718921d7d4b5b8e22572ff6c76f2596",
+      "repo": "https://chromium.googlesource.com/chromium/src/third_party/zlib",
+      "declared": [
+        {
+          "license": {
+            "id": "Zlib"
+          }
+        }
+      ],
+      "depPath": "third_party/externals/zlib",
+      "licenseFiles": [
+        {
+          "path": "LICENSE",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party/zlib/+/646b7f569718921d7d4b5b8e22572ff6c76f2596/LICENSE?format=TEXT",
+          "gitBlob": "8aca25d8c7a1336c991a2bc84bc2aa341a920885",
+          "sha256": "e1cfcc55c325b3f78cf55df9664abaa066e2271dffe8213347d9fccdfbac8f2c",
+          "bytes": 910,
+          "bundled": "canvas-skia-zlib-LICENSE.txt"
+        }
+      ]
+    }
+  ],
+  "platformTarballs": {
+    "canvas-win32-x64-msvc": {
+      "version": "1.1.1",
+      "tarball": "https://registry.npmjs.org/@napi-rs/canvas-win32-x64-msvc/-/canvas-win32-x64-msvc-1.1.1.tgz",
+      "integrity": "sha512-6Ge1AF1SVO+Ypjaw9IPcApm95krR3GQ32HgVqlIckbN/WqUlWYS0hnb8ZIdu3e0IbutbJgd8D2qSeb2/Cdpbdw==",
+      "bytes": 15545353,
+      "sbomSHA256": "712eb8c66250bf545823fc1c0d52d05ca75c3912816fcb5bb0770706b13cf30f",
+      "matched": [
+        "brotli",
+        "expat",
+        "freetype",
+        "harfbuzz",
+        "highway",
+        "icu",
+        "libjpeg-turbo",
+        "libjxl",
+        "libpng",
+        "libwebp",
+        "wuffs",
+        "zlib"
+      ]
+    },
+    "canvas-darwin-x64": {
+      "version": "1.1.1",
+      "tarball": "https://registry.npmjs.org/@napi-rs/canvas-darwin-x64/-/canvas-darwin-x64-1.1.1.tgz",
+      "integrity": "sha512-p3DOT8VBfu8cR3SVBUs6cEzJmzwOUQkNfo1S4nKLgeKDsSlvn2oZsRaa9m0lfMccn1WbwtgKCEpJXmHhp++Zrg==",
+      "bytes": 14337407,
+      "sbomSHA256": "8e48e970a6a7d9ff70063dab150ce0933380441d0742b99e4bd81cbc9d6993c7",
+      "matched": [
+        "brotli",
+        "expat",
+        "freetype",
+        "harfbuzz",
+        "highway",
+        "icu",
+        "libjpeg-turbo",
+        "libjxl",
+        "libpng",
+        "libwebp",
+        "wuffs",
+        "zlib"
+      ]
+    },
+    "canvas-darwin-arm64": {
+      "version": "1.1.1",
+      "tarball": "https://registry.npmjs.org/@napi-rs/canvas-darwin-arm64/-/canvas-darwin-arm64-1.1.1.tgz",
+      "integrity": "sha512-NrPTZWpu0ywOGdp9JBDi46gABUzDJK6IzlP7cOEwaAuVVFM8KRakUWk12RK3YQ/Ea5FrNVTWUFTmkXVk4RfHqg==",
+      "bytes": 13468827,
+      "sbomSHA256": "2cd7482cfbe84d6df1a9fcf0830ad58ae8ffb5def809f8efa8fc50bf21564636",
+      "matched": [
+        "brotli",
+        "expat",
+        "freetype",
+        "harfbuzz",
+        "highway",
+        "icu",
+        "libjpeg-turbo",
+        "libjxl",
+        "libpng",
+        "libwebp",
+        "wuffs",
+        "zlib"
+      ]
+    },
+    "canvas-linux-x64-gnu": {
+      "version": "1.1.1",
+      "tarball": "https://registry.npmjs.org/@napi-rs/canvas-linux-x64-gnu/-/canvas-linux-x64-gnu-1.1.1.tgz",
+      "integrity": "sha512-7bZfDI9lxKqj9wJRHiSQBimCRanxDGHYE7TugnOmFJ9ScpgFSsLHFQtOH9wvmbQvBwv5nBuDBGJlG0+7iGkN+w==",
+      "bytes": 14776869,
+      "sbomSHA256": "dc109cc0f2667825aff61c8d43dcda85f1182b9cd2b396e02bdd753d8f20fc55",
+      "matched": [
+        "brotli",
+        "expat",
+        "freetype",
+        "harfbuzz",
+        "highway",
+        "icu",
+        "libjpeg-turbo",
+        "libjxl",
+        "libpng",
+        "libwebp",
+        "wuffs",
+        "zlib"
+      ]
+    }
+  }
+}

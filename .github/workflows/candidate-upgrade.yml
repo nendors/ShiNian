@@ -32,6 +32,8 @@ on:
       - 'licenses/MPL-2.0-*.txt'
       - 'licenses/canvas-1.1.1-license-review.json'
       - 'licenses/canvas-rust-*.txt'
+      - 'licenses/canvas-1.1.1-skia-notices.json'
+      - 'licenses/canvas-skia-*.txt'
       - 'tests/unit/third-party-notices.test.js'
       - 'tests/unit/release-check.test.js'
       - 'tests/unit/mac-trash-review.test.js'

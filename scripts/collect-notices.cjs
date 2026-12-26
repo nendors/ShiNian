@@ -12,6 +12,22 @@ const supplemental={
  '@tesseract.js-data/chi_sim':['tessdata-Apache-2.0.txt'],
 };
 const noticeName=/^(?:licen[cs]e|notice|copying|copyright)(?:$|[._-])/i;
+function matchSkiaNotices(sbom,manifest){
+ if(manifest.upstream!=='@napi-rs/canvas@1.1.1'||manifest.components?.length!==12)throw Error('Invalid pinned Skia notice manifest');
+ const catalog=new Map(manifest.components.map(c=>[c.name,c]));if(catalog.size!==12)throw Error('Duplicate Skia notice entry');
+ const matched=[];
+ function visit(components){
+  for(const c of components||[]){
+   if(typeof c['bom-ref']==='string'&&c['bom-ref'].startsWith('skia-vendored:')){
+    const row=catalog.get(c.name),props=new Map((c.properties||[]).map(p=>[p.name,p.value]));
+    if(!row||row.version!==c.version||c['bom-ref']!=='skia-vendored:'+row.name+'@'+row.version||props.get('cdx:skia:depsPath')!==row.depPath||props.get('cdx:skia:repositoryUrl')!==row.repo||matched.includes(row.name))throw Error('Unreviewed Skia vendor SBOM pin: '+c.name);
+    matched.push(row.name);
+   }
+   if(c.components)visit(c.components);
+  }
+ }
+ visit(sbom.components);if(!matched.length)throw Error('Missing actual Skia vendor SBOM pins');return matched.sort();
+}
 function collect(project=root){
  const depRoot=fs.realpathSync(path.join(project,'node_modules')),blocks=[],summary=[],nativeReviews=[];let total=0;
  function add(label,file){
@@ -38,7 +54,7 @@ function collect(project=root){
   const pkg=JSON.parse(fs.readFileSync(path.join(canonical,'package.json'),'utf8'));
   if(pkg.version!==record.version)throw Error('Dependency version mismatch: '+key);
   const notices=[];visit(canonical,'',notices);let licenseFiles=0;
-  for(const item of notices.sort((a,b)=>a.label.localeCompare(b.label))){add(pkg.name+'@'+pkg.version+'/'+item.label,item.target);if(noticeName.test(path.basename(item.label)))licenseFiles++;if(item.label.endsWith('sbom.cdx.json')){const rows=nativeInventory.inventory(fs.readFileSync(item.target,'utf8'));nativeReviews.push({package:pkg.name,version:pkg.version,rows});}}
+  for(const item of notices.sort((a,b)=>a.label.localeCompare(b.label))){add(pkg.name+'@'+pkg.version+'/'+item.label,item.target);if(noticeName.test(path.basename(item.label)))licenseFiles++;if(item.label.endsWith('sbom.cdx.json')){const rows=nativeInventory.inventory(fs.readFileSync(item.target,'utf8'));nativeReviews.push({package:pkg.name,version:pkg.version,rows,...(pkg.name.startsWith('@napi-rs/canvas-')?{skia:JSON.parse(fs.readFileSync(item.target,'utf8')),skiaDigest:createHash('sha256').update(fs.readFileSync(item.target)).digest('hex')}:{})});}}
   const supplement=[...(supplemental[pkg.name]||[])];
   if(pkg.name.startsWith('@napi-rs/canvas-')){supplement.push('skia-BSD-3-Clause.txt');add(pkg.name+' — parent MIT license',path.join(depRoot,'@napi-rs/canvas/LICENSE'));}
   if(pkg.name==='@napi-rs/canvas')supplement.push('skia-BSD-3-Clause.txt');
@@ -79,9 +95,32 @@ function collect(project=root){
    add('Verified native upstream license '+name,file);
   }
  }
+ if(canvasPkg?.version==='1.1.1'){
+  const skiaManifestFile=path.join(project,'licenses','canvas-1.1.1-skia-notices.json'),manifest=JSON.parse(fs.readFileSync(skiaManifestFile,'utf8'));
+  const vendors=nativeReviews.filter(x=>x.skia);if(!vendors.length)throw Error('Actual installed canvas platform SBOM missing');
+  add('Pinned Skia vendor upstream evidence',skiaManifestFile);
+  const files=new Map();
+  for(const pkg of vendors){const names=matchSkiaNotices(pkg.skia,manifest),key=pkg.package.replace('@napi-rs/',''),reviewed=manifest.platformTarballs?.[key],locked=lock.packages['node_modules/'+pkg.package];
+   if(reviewed&&(reviewed.integrity!==locked?.integrity||reviewed.tarball!==locked?.resolved||reviewed.version!==pkg.version||reviewed.sbomSHA256!==pkg.skiaDigest||JSON.stringify(names)!==JSON.stringify(reviewed.matched)))throw Error('Canvas platform SBOM differs from verified registry archive: '+pkg.package);
+   blocks.push('\n===== Matched actual Skia vendor pins: '+pkg.package+' =====\n'+names.join(', ')+'\n');}
+  for(const row of manifest.components){
+   if(!row.licenseFiles?.length)throw Error('Missing pinned vendor notice');
+   for(const f of row.licenseFiles){
+    if(!/^canvas-skia-[a-zA-Z0-9_.-]+\.txt$/.test(f.bundled)||!(/^[a-f0-9]{64}$/.test(f.sha256))||!(/^[a-f0-9]{40}$/.test(f.gitBlob))||files.has(f.bundled))throw Error('Unsafe Skia notice reference');
+    files.set(f.bundled,f);
+   }
+  }
+  for(const [name,proof] of files){
+   const file=path.join(project,'licenses',name),st=fs.lstatSync(file);
+   if(!st.isFile()||st.isSymbolicLink()||st.size!==proof.bytes||st.size>maxFile)throw Error('Skia notice size mismatch: '+name);
+   const b=fs.readFileSync(file),sha=createHash('sha256').update(b).digest('hex'),blob=createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
+   if(sha!==proof.sha256||blob!==proof.gitBlob)throw Error('Skia notice checksum mismatch: '+name);
+   add('Verified Skia vendor upstream license '+name,file);
+  }
+ }
  const header='ShiNian — bundled third-party license and notice evidence\nRuntime packages installed for this build: '+summary.length+'\nElectron and Chromium notices are distributed with the standard Electron runtime. Native SBOM records, where provided, supplement these texts; a separate native transitive license review remains necessary before formal distribution.\n'+summary.map(x=>x.name+'@'+x.version+' | '+x.declared+' | '+x.notices+' license/notice files, '+x.supplement+' supplements'+(x.sbom?', SBOM':'')).join('\n')+'\n';
  const review=nativeReviews.map(x=>'\n===== Native source-license review: '+x.package+'@'+x.version+' =====\n'+nativeInventory.render(x.rows)+'\n').join('');
  return {summary,nativeReviews,text:header+review+blocks.join('')};
 }
 if(require.main===module){const result=collect();const out=path.join(root,'artifacts','THIRD_PARTY_LICENSES.txt');fs.mkdirSync(path.dirname(out),{recursive:true});fs.writeFileSync(out,result.text);console.log('Bundled license notices:',result.summary.length,'packages,',Buffer.byteLength(result.text),'bytes');}
-module.exports={collect};
+module.exports={collect,matchSkiaNotices};
