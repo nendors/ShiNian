@@ -11,7 +11,7 @@ async function fixture(t){
 test('ordinary copy publishes an exact no-clobber independent file and retains stage until recorded',async t=>{
  const f=await fixture(t),result=await execute(f.item);
  assert.equal(await fs.readFile(f.source,'utf8'),'original');assert.equal(await fs.readFile(f.target,'utf8'),'original');
- assert.notEqual((await fs.stat(f.source)).ino,(await fs.stat(f.target)).ino);
+ assert.notEqual((await fs.stat(f.source,{bigint:true})).ino,(await fs.stat(f.target,{bigint:true})).ino);
  const info=result.copyRecovery;assert.ok(info.id);
  const before=await inspectRecoveryTransaction(info.id);assert.equal(before.operation,'verified-copy');assert.equal(before.phase,'target-installed');assert.equal(before.locations.staged.status,'present');
  await finalizeVerifiedCopy(result);await assert.rejects(fs.lstat(info.root),{code:'ENOENT'});

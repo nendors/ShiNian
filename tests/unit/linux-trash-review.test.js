@@ -44,3 +44,20 @@ test('Linux actual complete regular-file trash gives exact scoped total and none
  const r=await f.review();assert.equal(r.totalCount,1);assert.equal(r.totalBytes,3);assert.equal(r.overLimit,false);assert.equal(r.complete,true);
  await fs.rename(path.join(f.base,'Trash'),path.join(f.base,'other'));assert.equal((await f.review()).supported,false);
 });
+
+test('FreeDesktop directory-size cache rejects duplicate, unsafe, malformed and oversize values',()=>{
+ const {parseDirectorySizes}=require('../../src/main/linux-trash-review');
+ const cache=parseDirectorySizes('1024 100 A%20B\n4096 100 duplicate\n9 100 duplicate\n0 101 empty\n9999999999999999999999 101 overflow\n1 101 %2Fetc\n1 101 ..\n1 101 bad%ZZ\n1 101 a/b\n');
+ assert.deepEqual([...cache],[['A B',{bytes:1024,seconds:'100'}],['empty',{bytes:0,seconds:'101'}]]);
+});
+test('Linux actual directory cache is separate from verified bytes; stale, ambiguous, linked and unrelated records never authorize a size',{skip:process.platform!=='linux'},async t=>{
+ const f=await fixture(t),cacheFile=path.join(f.base,'Trash','directorysizes');
+ const entries=['old folder','stale','duplicate','recent'];
+ for(const name of entries){await fs.mkdir(path.join(f.files,name));await fs.writeFile(path.join(f.files,name,'unread'),'unchanged');await fs.writeFile(path.join(f.info,name+'.trashinfo'),meta('/old/'+encodeURIComponent(name),name==='recent'?recent:old));}
+ const seconds=async name=>String((await fs.stat(path.join(f.info,name+'.trashinfo'),{bigint:true})).mtimeNs/1000000000n);
+ const content='8192 '+await seconds('old folder')+' old%20folder\n16384 1 stale\n8 '+await seconds('duplicate')+' duplicate\n9 '+await seconds('duplicate')+' duplicate\n4096 '+await seconds('recent')+' recent\n999 1 unrelated\n';
+ await fs.writeFile(cacheFile,content);let r=await f.review();assert.equal(r.cachedDirectoryBytes,12288);assert.equal(r.cachedOldDirectoryBytes,8192);assert.equal(r.cachedDirectoryCount,2);assert.equal(r.totalBytes,null);assert.equal(r.overLimit,null);assert.equal(r.unknownTotalSize,4);
+ const rows=Object.fromEntries(r.candidates.map(x=>[x.name,x]));assert.equal(rows['old folder'].directoryCachedBytes,8192);assert.equal(rows['old folder'].bytes,null);assert.equal(rows.stale.directoryCachedBytes,null);assert.equal(rows.duplicate.directoryCachedBytes,null);assert.equal(await fs.readFile(cacheFile,'utf8'),content);assert.equal(await fs.readFile(path.join(f.files,'old folder','unread'),'utf8'),'unchanged');
+ const outside=path.join(f.base,'unrelated-cache');await fs.rename(cacheFile,outside);await fs.symlink(outside,cacheFile);r=await f.review();assert.equal(r.cachedDirectoryCount,0);assert.equal(r.cachedDirectoryBytes,null);assert.equal(await fs.readFile(outside,'utf8'),content);
+ await fs.unlink(cacheFile);await fs.link(outside,cacheFile);r=await f.review();assert.equal(r.cachedDirectoryCount,0);assert.equal(r.totalBytes,null);
+});

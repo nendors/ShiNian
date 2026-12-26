@@ -18,9 +18,14 @@ async function read(file){return fs.readFile(file,'utf8')}
 test('verified move isolates original instead of deleting source path; history completion cleans exact private artifacts',async t=>{
  const f=await fixture(t),originalUnlink=filesystem.unlink;
  t.mock.method(filesystem,'unlink',async(file,...args)=>{assert.notEqual(file,f.source,'public source pathname must not be unlinked');return originalUnlink(file,...args);});
+ const original=await fs.stat(f.source,{bigint:true});
  const result=await execute(f.item);assert.equal(await read(f.target),'verified original');await assert.rejects(fs.lstat(f.source),{code:'ENOENT'});
  const info=result.copyRecovery;assert.ok(info.id);assert.equal(await read(info.quarantined),'verified original');
- assert.notEqual(info.stagedProof.ino,info.quarantinedProof.ino);
+ const publicCopy=await fs.stat(f.target,{bigint:true}), quarantined=await fs.stat(info.quarantined,{bigint:true});
+ assert.equal(info.stagedProof.inoExact,String(publicCopy.ino));assert.equal(info.stagedProof.devExact,String(publicCopy.dev));
+ assert.equal(info.quarantinedProof.inoExact,String(quarantined.ino));assert.equal(info.quarantinedProof.devExact,String(quarantined.dev));
+ assert.equal(quarantined.ino,original.ino);assert.equal(quarantined.dev,original.dev);
+ assert.notDeepEqual([publicCopy.dev,publicCopy.ino],[quarantined.dev,quarantined.ino]);
  const tx=await inspectRecoveryTransaction(info.id);assert.equal(tx.operation,'verified-move');assert.equal(tx.phase,'source-cleanup-finished');assert.equal(tx.locations.quarantined.status,'present');
  await finalizeVerifiedCopy(result);await assert.rejects(fs.access(info.root));await assert.rejects(fs.access(info.sourceRoot));assert.equal(await read(f.target),'verified original');assert.equal((await inspectRecoveryTransaction(info.id)).phase,'completed');
 });
@@ -95,11 +100,12 @@ test('real cross-volume pipeline failed durable history write preserves target a
  const report=await inspectRecoveryTransaction(historyFile.copyRecovery.id);assert.equal(report.phase,'source-cleanup-finished');assert.equal(report.locations.quarantined.status,'present');
 });
 test('same-volume fast move keeps its original inode and durable recovery until history is saved',async t=>{
- const f=await fixture(t),original=await fs.stat(f.source),unlink=filesystem.unlink;
+ const f=await fixture(t),original=await fs.stat(f.source,{bigint:true}),unlink=filesystem.unlink;
  t.mock.method(filesystem,'unlink',async(file,...args)=>{assert.notEqual(file,f.source);assert.notEqual(file,f.target);return unlink(file,...args);});
  const result=await execute({...f.item,allowFastMove:true}),info=result.copyRecovery;
- assert.equal(result.fastMove,true);assert.ok(info.id);assert.equal((await fs.stat(f.target)).ino,original.ino);
- assert.equal(info.quarantinedProof.ino,original.ino);assert.equal(info.stagedProof.ino,original.ino);
+ assert.equal(result.fastMove,true);assert.ok(info.id);assert.equal((await fs.stat(f.target,{bigint:true})).ino,original.ino);
+ assert.equal(info.quarantinedProof.inoExact,String(original.ino));assert.equal(info.stagedProof.inoExact,String(original.ino));
+ assert.equal(info.quarantinedProof.devExact,String(original.dev));assert.equal(info.stagedProof.devExact,String(original.dev));
  assert.equal(await read(info.quarantined),'verified original');await assert.rejects(fs.access(f.source));
  assert.equal((await inspectRecoveryTransaction(info.id)).phase,'source-cleanup-finished');
  await finalizeVerifiedCopy(result);assert.equal(await read(f.target),'verified original');assert.equal((await fs.stat(f.target)).nlink,1);

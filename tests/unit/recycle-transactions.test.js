@@ -54,7 +54,7 @@ test('same inode hardlink is not an independently redundant copy to recycle',asy
  // itself, not a stale index rejection, knows same inode is not independent.
  const entry=f.groups[0].files.find(x=>x.file===f.old);entry.stamp=signature(await fs.stat(f.old));
  const r=await recycleDuplicates(f.item,f.groups,{...f,verifiedFiles:fresh,index:{hash:async()=>f.groups[0].hash}});
- assert.equal(r.retired.length,0);assert.equal(r.recycled.length,0);assert.match(r.warnings[0].reason,/同一inode/);assert.equal((await fs.stat(f.old)).ino,(await fs.stat(f.item.target)).ino);
+ assert.equal(r.retired.length,0);assert.equal(r.recycled.length,0);assert.match(r.warnings[0].reason,/同一inode/);assert.equal((await fs.stat(f.old,{bigint:true})).ino,(await fs.stat(f.item.target,{bigint:true})).ino);
 });
 test('version replacement uses actual pipeline, retained old version, safe canonical rename and post-history recycle',async t=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'recycle-version-'));const dates=new DateNormalizer(),index=new DuplicateIndex(path.join(root,'index.sqlite'));

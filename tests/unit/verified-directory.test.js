@@ -24,7 +24,7 @@ test('directory copy stages the complete tree and native exclusive publication p
 test('directory move keeps independent quarantined tree until history and never calls public recursive rm',async t=>{
  const f=await fixture(t);t.mock.method(filesystem,'rm',async()=>assert.fail('must not call recursive rm'));
  const result=await execute(f.item),d=result.copyRecovery;
- assert.equal(await read(f.target),'alpha');assert.equal(await read(d.quarantined,'nested/b.txt'),'beta');assert.notEqual((await fs.stat(f.target)).ino,(await fs.stat(d.quarantined)).ino);await assert.rejects(fs.access(f.source));
+ assert.equal(await read(f.target),'alpha');assert.equal(await read(d.quarantined,'nested/b.txt'),'beta');assert.notEqual((await fs.stat(f.target,{bigint:true})).ino,(await fs.stat(d.quarantined,{bigint:true})).ino);await assert.rejects(fs.access(f.source));
  assert.equal((await inspectRecoveryTransaction(d.id)).phase,'source-cleanup-finished');
  await finalizeVerifiedCopy(result);await assert.rejects(fs.access(d.sourceRoot));await assert.rejects(fs.access(d.root));assert.equal(await read(f.target,'nested/b.txt'),'beta');assert.equal((await inspectRecoveryTransaction(d.id)).phase,'completed');
 });

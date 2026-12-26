@@ -29,5 +29,5 @@ test('temporary archive refuses no confirmation, stale source, occupied target, 
 });
 test('temporary archive failed history save retains both independent verified copies and recovery registration',async t=>{
  const f=await fixture(t,{failSave:true}),p=await f.archive.prepare(f.token,f.rowToken,f.dest,true);
- await assert.rejects(f.archive.confirm(p.planId,true),/save failure/);const row=f.history[0];assert.ok(row.copyRecovery?.id&&row.copyRecovery.quarantined);assert.equal(await fs.readFile(p.target,'utf8'),'synthetic old fragment');assert.equal(await fs.readFile(row.copyRecovery.quarantined,'utf8'),'synthetic old fragment');const a=await fs.stat(p.target),b=await fs.stat(row.copyRecovery.quarantined);assert.notEqual(a.ino,b.ino);
+ await assert.rejects(f.archive.confirm(p.planId,true),/save failure/);const row=f.history[0];assert.ok(row.copyRecovery?.id&&row.copyRecovery.quarantined);assert.equal(await fs.readFile(p.target,'utf8'),'synthetic old fragment');assert.equal(await fs.readFile(row.copyRecovery.quarantined,'utf8'),'synthetic old fragment');const a=await fs.stat(p.target,{bigint:true}),b=await fs.stat(row.copyRecovery.quarantined,{bigint:true});assert.notEqual(a.ino,b.ino);
 });
