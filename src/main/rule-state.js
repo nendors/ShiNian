@@ -114,5 +114,21 @@ function listRenameAttempts(options={}){
 async function reconcileHistory(history){if(!configured())return;for(let i=0;i<history.length;i+=256){recordSuccess(history.slice(i,i+256));recordCopyHistory(history.slice(i,i+256));if(i+256<history.length)await new Promise(resolve=>setImmediate(resolve));}}
 function lastSuccess(rule,stat){if(!rule?.id)throw fail('没有稳定规则编号');const id=identity(stat);return read(db=>db.prepare('SELECT last_success,history_id FROM success WHERE identity=? AND rule_id=? AND rule_version=?').get(id,String(rule.id),ruleHash(rule)))||null;}
 function recentSuccess(stat){const id=identity(stat);return read(db=>db.prepare('SELECT rule_name,rule_id,last_success FROM success WHERE identity=? ORDER BY last_success DESC LIMIT 10').all(id))||[];}
+// Metadata-only, historical evidence for a verified current filesystem identity.
+ // Never opens a writer or interprets a historical success as current bytes.
+function inspectRecordedState(file,stat){
+ if(!configured())return {available:false,observed:null,successes:[],pending:[]};
+ const id=identity(stat),key=pathKey(file),empty={available:true,observed:null,successes:[],pending:[]};
+ return read(db=>{
+  const table=name=>Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
+  const observed=table('observed')?db.prepare('SELECT first_seen,last_seen FROM observed WHERE file_key=? AND identity=? AND present=1').get(key,id)||null:null;
+  const successes=table('success')?db.prepare('SELECT rule_name,rule_id,last_success FROM success WHERE identity=? ORDER BY last_success DESC,rule_id LIMIT 10').all(id):[];
+  const pending=[];
+  if(table('copy_attempt'))for(const row of db.prepare("SELECT id,rule_id,phase,updated_at FROM copy_attempt WHERE source_key=? AND identity=? AND phase NOT IN ('done','abandoned') ORDER BY updated_at DESC LIMIT 11").all(key,id))pending.push({kind:'copy',...row});
+  if(table('rename_attempt'))for(const row of db.prepare("SELECT id,rule_id,phase,updated_at FROM rename_attempt WHERE identity=? AND phase<>'done' ORDER BY updated_at DESC LIMIT 11").all(id))pending.push({kind:'rename',...row});
+  pending.sort((a,b)=>b.updated_at.localeCompare(a.updated_at)||a.id.localeCompare(b.id));
+  return {available:true,observed,successes,pending:pending.slice(0,10),pendingTruncated:pending.length>10};
+ })||empty;
+}
 function stats(){const counts=read(db=>({present:db.prepare('SELECT count(*) AS n FROM observed WHERE present=1').get().n,successes:db.prepare('SELECT count(*) AS n FROM success').get().n}));return counts||{present:0,successes:0};}
-module.exports={hasPendingRenames,pendingRename,listRenameAttempts,priorRename,beginRename,finishRename,priorCopy,beginCopy,recordCopyHistory,listCopyAttempts,abandonCopy,stats,configureRuleState,closeRuleState,configured,observeBatch,transferAfterDateWrite,arrival,makeSuccessEvidence,recordSuccess,reconcileHistory,lastSuccess,recentSuccess};
+module.exports={inspectRecordedState,hasPendingRenames,pendingRename,listRenameAttempts,priorRename,beginRename,finishRename,priorCopy,beginCopy,recordCopyHistory,listCopyAttempts,abandonCopy,stats,configureRuleState,closeRuleState,configured,observeBatch,transferAfterDateWrite,arrival,makeSuccessEvidence,recordSuccess,reconcileHistory,lastSuccess,recentSuccess};

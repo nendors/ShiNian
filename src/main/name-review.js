@@ -5,7 +5,7 @@ const {pathKey}=require('../shared/path-key');
 const {analyzeRenameCandidates}=require('../shared/rename-candidates');
 const {isRecoveryArtifact}=require('./safe-install');
 const {NameLearning}=require('./name-learning');
-const {pathPolicy,intersectsProtected,contains}=require('./sync-protection');
+const {pathPolicy,intersectsProtected,contains,protectionContains}=require('./sync-protection');
 const {findOnlineOnly,syncRoots}=require('./cloud-files');
 const {validateFileName}=require('./rename-history');
 const {checkedParent,recheck,finalizeVerifiedCopy}=require('./verified-copy');
@@ -68,6 +68,34 @@ class NameReview{
   return{total:matches.length,offset,nextOffset:offset+limit<matches.length?offset+limit:null,scanInfo:this.scanInfo,items:matches.slice(offset,offset+limit).map(e=>({id:e.item.id,file:e.currentPath,name:e.baseName,reason:e.reason||'手动整理',directory:!!e.item.directory,scan:!!e.item.scan}))};
  }
  item(id){const h=this.history().find(x=>x.id===id);if(ACTIVE(h))return h;const scanned=this.scanned.get(id);if(scanned&&this.scanInfo&&contains(this.scanInfo.root,scanned.target))return scanned;throw Error('文件候选或历史记录无效，请刷新');}
+ // Only existing UI candidate IDs can be inspected; no arbitrary paths, no
+ // content recognition, no write or rule execution. A page never proves a
+ // historical success applies to the current byte revision.
+ async statusPage(ids){
+  if(!Array.isArray(ids)||ids.length<1||ids.length>30||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||id.length>128))throw Error('状态检查仅支持当前页1至30个候选');
+  const rows=ids.map(id=>({id,entry:this.item(id)})),rs=require('./rule-state'),{hasExactIdentity,sameRevision}=require('./safe-install'),{hasRecoveryPath,isTemporaryName}=require('./temporary-files'),{readAttributes,isStrictUnknown,isOnlineOnly}=require('./cloud-files');
+  const guard=file=>{
+   if(typeof file!=='string'||!path.isAbsolute(file)||path.resolve(file)!==file||hasRecoveryPath(file)||isTemporaryName(path.basename(file))||pathPolicy(file,this.roots())||intersectsProtected(file,this.roots())||
+    [...this.privateRoots(),...(process.platform==='darwin'?['/System','/Library']:[])].some(root=>protectionContains(root,file)))throw Error('受保护、临时或应用私有路径，不检查');
+  };
+  const matchesRevision=async(file,before)=>{const current=await this.fileSystem.lstat(file);return sameRevision(before,current)&&current.birthtimeNsExact===before.birthtimeNsExact;};
+  const eligible=[],results=new Map();
+  for(const {id,entry} of rows){try{
+   const file=entry.target;guard(file);const parents=await checkedParent(file),before=await this.fileSystem.lstat(file);
+   if(!before.isFile()||before.isSymbolicLink()||!hasExactIdentity(before)||!before.birthtimeNsExact)throw Error('不是可靠的普通文件身份');
+   if(entry.scan&&signature(before)!==entry.scanRevision)throw Error('扫描后文件已变化，请重新扫描');
+   eligible.push({id,entry,file,parents,before});
+  }catch(e){results.set(id,{id,status:'unknown',reason:e.message});}}
+  let local=eligible.map(()=>true);
+  if(process.platform==='win32'&&eligible.length){try{const attrs=await readAttributes(eligible.map(x=>x.file),{recursiveDirectories:false,timeoutMs:5000});local=eligible.map((_,i)=>attrs.length===eligible.length&&!isStrictUnknown(attrs[i])&&!isOnlineOnly(attrs[i]));}catch{local=eligible.map(()=>false);}}
+  for(let i=0;i<eligible.length;i++){const {id,entry,file,parents,before}=eligible[i];try{
+   if(!local[i])throw Error('仅在线、重解析点或本机状态未知');
+   guard(file);await recheck(parents);if(this.item(id).target!==file||!await matchesRevision(file,before))throw Error('文件身份或修订已改变，请刷新');
+   const evidence=rs.inspectRecordedState(file,before);guard(file);await recheck(parents);if(this.item(id).target!==file||!await matchesRevision(file,before))throw Error('检查期间文件已变化，请刷新');
+   results.set(id,{id,status:!evidence.available?'unknown':evidence.pending.length?'blocked':evidence.successes.length?'historical-success':evidence.observed?'observed':'no-record',...evidence});
+  }catch(e){results.set(id,{id,status:'unknown',reason:e.message});}}
+  return {checkedAt:new Date().toISOString(),readOnly:true,rows:ids.map(id=>results.get(id))};
+ }
  async prepare(id){
   if(this.settings().nameReviewEnabled===false)throw Error('开发者设置已关闭智能内容预览');
   const h=this.item(id),file=h.target;

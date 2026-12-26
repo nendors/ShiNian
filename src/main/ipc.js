@@ -93,6 +93,7 @@ function registerIpc({
     return fileTasks.run(()=>versionReview.confirmArchive(String(planId)),'手动版本归档');
   });
   ipcMain.handle('nameReviewList',(_,options)=>nameReview.list(options));
+  ipcMain.handle('nameReviewStatusPage',(_,ids)=>{if(isQuitting())throw Error('应用正在退出');return fileTasks.run(()=>nameReview.statusPage(ids),'只读检查本页文件状态');});
   ipcMain.handle('nameReviewChooseFolder',async(_,recursive)=>{
     const result=await dialog.showOpenDialog({title:'选择待命名文件夹（仅查看元数据）',properties:['openDirectory']});
     return result.canceled?null:nameReview.scan(result.filePaths[0],recursive===true);

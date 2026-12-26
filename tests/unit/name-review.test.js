@@ -109,3 +109,24 @@ test('reset while a real file preview is open permits the confirmed rename witho
  assert.equal(done.learned,false);assert.equal((await f.review.learner.status()).examples,0);
  assert.equal(await fs.readFile(done.updated.target,'utf8'),'标题：项目采购审批通知\n正文：办公项目合同审核');await assert.rejects(fs.access(source));
 });
+test('metadata-only status page reports real identity history and unsettled transactions without reading file contents or creating a state database',async t=>{
+ const f=await fixture(t),file=await f.add('known','unknown.txt','private body, never preview'),rs=require('../../src/main/rule-state'),{lstatExact}=require('../../src/main/exact-stat'),stateFile=path.join(f.dir,'rule-state.sqlite'),rule={id:'fixture-rule',name:'Recorded rule',action:'copy',destination:path.join(f.dir,'archive')};
+ rs.configureRuleState(stateFile);const st=await lstatExact(file);
+ f.review.recognizer={text:async()=>assert.fail('status page must not read content')};
+ try{
+  await assert.rejects(f.review.statusPage([]),/30/);await assert.rejects(f.review.statusPage(['known','known']),/30/);await assert.rejects(f.review.statusPage([file]),/候选/);
+  let page=await f.review.statusPage(['known']);assert.equal(page.readOnly,true);assert.equal(page.rows[0].status,'no-record');await assert.rejects(fs.access(stateFile));await assert.rejects(fs.access(f.db));
+  await rs.observeBatch([{file,stat:st}],[],1000);page=await f.review.statusPage(['known']);assert.equal(page.rows[0].status,'observed');assert.equal(page.rows[0].observed.first_seen,1000);
+  rs.recordSuccess([{id:'historical',target:file,ruleStateEvidence:rs.makeSuccessEvidence(rule,st)}],2000);
+  page=await f.review.statusPage(['known']);assert.equal(page.rows[0].status,'historical-success');assert.equal(page.rows[0].successes[0].last_success,2000);
+  const target=path.join(f.dir,'unused.txt'),attempt=rs.beginCopy({source:file,target},rule,st,'a'.repeat(64));
+  rs.recordCopyHistory([{copyAttemptId:attempt.id,id:'failed',target,error:'synthetic failure'}]);
+  page=await f.review.statusPage(['known']);assert.equal(page.rows[0].status,'blocked');assert.equal(page.rows[0].pending[0].phase,'failed');assert.equal(page.rows[0].successes.length,1);await assert.rejects(fs.access(target));
+  f.settings.syncProtectedRoots=[f.dir];page=await f.review.statusPage(['known']);assert.equal(page.rows[0].status,'unknown');assert.match(page.rows[0].reason,/保护/);assert.equal(page.rows[0].successes,undefined);f.settings.syncProtectedRoots=[];
+  const provider=path.join(f.dir,'.synologyworkingdirectory');await fs.mkdir(provider);const providerFile=path.join(provider,'private.txt');await fs.writeFile(providerFile,'private');f.history.push({id:'provider',target:providerFile});
+  const alias=path.join(f.dir,'APP-DATA');await fs.mkdir(alias);const aliasFile=path.join(alias,'private.txt');await fs.writeFile(aliasFile,'private');f.history.push({id:'private-alias',target:aliasFile});
+  page=await f.review.statusPage(['provider','private-alias']);assert.equal(page.rows.length,2);for(const row of page.rows){assert.equal(row.status,'unknown');assert.match(row.reason,/保护/);}
+  f.history.length=0;await f.review.scan(f.dir,false);const scanned=f.review.list({scope:'selected',mode:'all'}).items.find(x=>x.file===file);assert.ok(scanned);await fs.writeFile(file,'different bytes');page=await f.review.statusPage([scanned.id]);assert.equal(page.rows[0].status,'unknown');assert.match(page.rows[0].reason,/变化/);
+  assert.equal(await fs.readFile(file,'utf8'),'different bytes');assert.equal(f.saved(),0);await assert.rejects(fs.access(f.db));
+ }finally{rs.closeRuleState();}
+});

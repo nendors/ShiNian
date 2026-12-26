@@ -3,16 +3,23 @@ import {useBackend} from '../backend.jsx';
 import {PdfPasswordPanel} from './PdfPasswordPanel.jsx';
 
 export function NameReviewTab({hidden,state,onSavePreferences,onMessage}){
- const backend=useBackend(),[query,setQuery]=useState(''),[mode,setMode]=useState('suggested'),[scope,setScope]=useState('history'),[recursive,setRecursive]=useState(true),[offset,setOffset]=useState(0),[list,setList]=useState(null),[selected,setSelected]=useState(null),[preview,setPreview]=useState(null),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[learn,setLearn]=useState(true);
- const listSeq=useRef(0),previewSeq=useRef(0);
+ const backend=useBackend(),[query,setQuery]=useState(''),[mode,setMode]=useState('suggested'),[scope,setScope]=useState('history'),[recursive,setRecursive]=useState(true),[offset,setOffset]=useState(0),[list,setList]=useState(null),[selected,setSelected]=useState(null),[preview,setPreview]=useState(null),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[learn,setLearn]=useState(true),[recorded,setRecorded]=useState(null),[statusBusy,setStatusBusy]=useState(false);
+ const listSeq=useRef(0),previewSeq=useRef(0),statusSeq=useRef(0);
  const load=async(off=offset,q=query,m=mode,s=scope)=>{
-   const seq=++listSeq.current;
+   const seq=++listSeq.current;statusSeq.current++;setRecorded(null);setStatusBusy(false);
    try{const r=await backend.nameReviewList({query:q,mode:m,scope:s,offset:off,limit:30});if(seq===listSeq.current)setList(r);}
    catch(e){if(seq===listSeq.current)setError(e.message);}
  };
- useEffect(()=>{previewSeq.current++;if(hidden){setBusy(false);return;}setBusy(false);setOffset(0);setSelected(null);setPreview(null);load(0,query,mode,scope);},[hidden,query,mode,scope]);
+ useEffect(()=>{previewSeq.current++;statusSeq.current++;setRecorded(null);setStatusBusy(false);if(hidden){setBusy(false);return;}setBusy(false);setOffset(0);setSelected(null);setPreview(null);load(0,query,mode,scope);},[hidden,query,mode,scope]);
+ const checkStatus=async()=>{
+   const ids=list?.items?.map(x=>x.id)||[];if(!ids.length||statusBusy)return;
+   const seq=++statusSeq.current;setStatusBusy(true);setRecorded(null);setError('');
+   try{const result=await backend.nameReviewStatusPage(ids);if(seq===statusSeq.current)setRecorded(result);}
+   catch(e){if(seq===statusSeq.current)setError(e.message||String(e));}
+   finally{if(seq===statusSeq.current)setStatusBusy(false);}
+ };
  const scan=async(rescan=false)=>{
-   setBusy(true);setError('');setSelected(null);setPreview(null);previewSeq.current++;
+   setBusy(true);setError('');setSelected(null);setPreview(null);previewSeq.current++;statusSeq.current++;setRecorded(null);setStatusBusy(false);
    try{const result=rescan?await backend.nameReviewRescan():await backend.nameReviewChooseFolder(recursive);if(result){setScope('selected');setOffset(0);await load(0,query,mode,'selected');}}catch(e){setError(e.message||String(e));}finally{setBusy(false);}
  };
  const select=async item=>{
@@ -41,8 +48,10 @@ export function NameReviewTab({hidden,state,onSavePreferences,onMessage}){
     <article className="panel name-review-list">
       <div className="rule-search-bar"><input aria-label="搜索待命名文件" type="search" placeholder="搜索文件名、路径或原因" disabled={busy} value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="命名候选范围" disabled={busy} value={mode} onChange={e=>setMode(e.target.value)}><option value="suggested">仅建议改名</option><option value="all">全部候选</option></select></div><label>候选来源<select aria-label="候选来源" disabled={busy} value={scope} onChange={e=>setScope(e.target.value)}><option value="history">整理历史</option><option value="selected">所选目录</option><option value="both">历史及所选目录</option></select></label>
       <p role="status">{list?.total??'—'} 个符合条件的文件</p>
+      <div className="actions"><button aria-label="只读检查本页文件状态" disabled={busy||statusBusy||!list?.items?.length} onClick={checkStatus}>{statusBusy?'正在检查…':'查看本页规则状态'}</button></div>
+      {recorded&&<p role="status">快照：{new Date(recorded.checkedAt).toLocaleTimeString()}。仅读取已记录的文件身份与规则历史；不读取正文，历史成功不代表当前内容已验收。</p>}
       {!list?.items?.length&&<p className="empty">暂无符合条件的文件；可选择本地目录进行扫描。</p>}
-      {list?.items?.map(item=><button key={item.id} type="button" className={`name-candidate ${selected?.id===item.id?'selected':''}`} disabled={busy||state.nameReviewEnabled===false||item.directory} onClick={()=>select(item)}><strong>{item.name}</strong><span>{item.reason}{item.scan?' · 未归档文件':''}{item.directory?' · 文件夹请使用批量改名':''}</span><small title={item.file}>{item.file}</small></button>)}
+      {list?.items?.map(item=>{const r=recorded?.rows?.find(x=>x.id===item.id),last=r?.successes?.[0],label={unknown:'状态未知',blocked:'有未完成事务',observed:'已观察，尚无成功记录','no-record':'无该身份记录','historical-success':'历史成功记录'}[r?.status];return <div key={item.id}><button type="button" className={`name-candidate ${selected?.id===item.id?'selected':''}`} disabled={busy||statusBusy||state.nameReviewEnabled===false||item.directory} onClick={()=>select(item)}><strong>{item.name}</strong><span>{item.reason}{item.scan?' · 未归档文件':''}{item.directory?' · 文件夹请使用批量改名':''}</span><small title={item.file}>{item.file}</small>{r&&<small>{label}{r.reason?' · '+r.reason:''}{last?' · '+(last.rule_name||last.rule_id)+' '+new Date(last.last_success).toLocaleString():''}{r.observed?' · 首次观察 '+new Date(r.observed.first_seen).toLocaleString():''}</small>}</button>{r?.status==='blocked'&&<div className="recovery-warning" role="status">{r.pending.map(x=><div key={x.id}>{x.kind==='copy'?'复制':'改名'} · {x.phase==='failed'?'失败待核验':'登记未完成'} · {new Date(x.updated_at).toLocaleString()}</div>)}{r.pendingTruncated&&<small>另有登记，请查看恢复中心。</small>}</div>}</div>})}
       {list&&<div className="preview-pager"><button disabled={busy||offset<=0} onClick={()=>{let next=Math.max(0,offset-30);setOffset(next);load(next)}}>上一页</button><span>{Math.floor(offset/30)+1} / {Math.max(1,Math.ceil(list.total/30))}</span><button disabled={busy||list.nextOffset==null} onClick={()=>{setOffset(list.nextOffset);load(list.nextOffset)}}>下一页</button></div>}
     </article>
     <article className="panel name-review-detail">

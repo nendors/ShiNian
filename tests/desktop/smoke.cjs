@@ -117,6 +117,9 @@ app.whenReady().then(async()=>{
       if(releaseUI.version!==app.getVersion()||!releaseUI.check||!releaseUI.page||!releaseUI.text?.includes('不后台检查'))throw new Error('Manual release panel or exact local version unavailable');
       const scanUI=await main.webContents.executeJavaScript("typeof api.nameReviewChooseFolder==='function'&&typeof api.nameReviewRescan==='function'&&!!document.querySelector('#names select[aria-label=\"候选来源\"]')");
       if(!scanUI)throw new Error('Explicit name scan picker/scope not available');
+      const fileStatus=await main.webContents.executeJavaScript(`(async()=>({page:await api.nameReviewStatusPage([${JSON.stringify(text.id)}]),forged:await api.nameReviewStatusPage(['forged-candidate']).then(()=>false,()=>true),button:!!document.querySelector('#names button[aria-label="只读检查本页文件状态"]')}))()`);
+      if(!fileStatus.button||!fileStatus.forged||!fileStatus.page.readOnly||fileStatus.page.rows.length!==1||fileStatus.page.rows[0].status==='unknown')throw new Error('Read-only file status page and candidate denial failed: '+JSON.stringify(fileStatus));
+      console.log('ACTUAL FILE STATUS PAGE READ ONLY AND FORGED CANDIDATE DENIAL PASS');
       const versionUI=await main.webContents.executeJavaScript(`(async()=>({comparison:await api.versionReviewCompare(${JSON.stringify(legacy.id)},${JSON.stringify(text.id)}),archive:typeof api.versionReviewArchivePrepare==='function'&&typeof api.versionReviewArchiveConfirm==='function'}))()`);
       if(!versionUI.archive||!versionUI.comparison.comparisonId||versionUI.comparison.identical)throw new Error('Real version comparison or archive review interface unavailable');
       if(await fs.readFile(text.target,'utf8')!=='different plain file contents')throw new Error('Local preview must not rename or modify files');

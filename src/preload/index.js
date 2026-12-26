@@ -57,6 +57,7 @@ contextBridge.exposeInMainWorld('api', {
   versionReviewArchiveConfirm: planId => ipcRenderer.invoke('versionReviewArchiveConfirm',planId),
   versionReviewCompare: (a,b) => ipcRenderer.invoke('versionReviewCompare',a,b),
   nameReviewList: options => ipcRenderer.invoke('nameReviewList',options),
+  nameReviewStatusPage: ids => ipcRenderer.invoke('nameReviewStatusPage',ids),
   nameReviewChooseFolder: recursive => ipcRenderer.invoke('nameReviewChooseFolder',recursive),
   nameReviewRescan: () => ipcRenderer.invoke('nameReviewRescan'),
   nameReviewPrepare: id => ipcRenderer.invoke('nameReviewPrepare',id),
