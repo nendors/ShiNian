@@ -224,6 +224,11 @@ test('real macOS Finder tag and comment xattrs through worker, no raw values in 
  }
  const link=path.join(root,'linked.txt');await fs.symlink(file,link);await assert.rejects(backend.macFinderMetadata(link,'macFinderTag','Archive'),{code:'RULE_METADATA_UNAVAILABLE'});
  assert.deepEqual(attrs.get(file,finder.ATTRS.macFinderTag),tags);assert.deepEqual(attrs.get(file,finder.ATTRS.macFinderCommentContains),comment);assert.equal(await fs.readFile(file,'utf8'),'local fixture');
- attrs.set(file,finder.ATTRS.macFinderTag,Buffer.from('YnBsaXN0MDChAVViYWQKOQgKAAAAAAAAAQEAAAAAAAAAAgAAAAAAAAAAAAAAAAAAABA=','base64'));
- await assert.rejects(backend.macFinderMetadata(file,'macFinderTag','bad'),{code:'RULE_METADATA_UNAVAILABLE'});
+ const malformed=Buffer.from('YnBsaXN0MDChAVViYWQKOQgKAAAAAAAAAQEAAAAAAAAAAgAAAAAAAAAAAAAAAAAAABA=','base64');
+ // The copy helper deliberately creates only; an existing attribute must be preserved.
+ assert.throws(()=>attrs.set(file,finder.ATTRS.macFinderTag,malformed),{code:'POSIX_XATTR_UNAVAILABLE'});
+ assert.deepEqual(attrs.get(file,finder.ATTRS.macFinderTag),tags);
+ const bad=path.join(root,'malformed.txt');await fs.writeFile(bad,'malformed fixture');attrs.set(bad,finder.ATTRS.macFinderTag,malformed);
+ await assert.rejects(backend.macFinderMetadata(bad,'macFinderTag','bad'),{code:'RULE_METADATA_UNAVAILABLE'});
+ assert.deepEqual(attrs.get(bad,finder.ATTRS.macFinderTag),malformed);assert.equal(await fs.readFile(bad,'utf8'),'malformed fixture');
 });
