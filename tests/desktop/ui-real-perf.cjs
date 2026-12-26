@@ -71,7 +71,7 @@ async function runRealUiPerf(main,fixture,artifactDir){
     await wc.debugger.sendCommand('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,nativeVirtualKeyCode:13});
     for(let n=0;n<75;n++){if(await wc.executeJavaScript("document.querySelector('[data-tab=overview]').getAttribute('aria-current')==='page'"))break;await delay(20);}
     const keyEvidence=await wc.executeJavaScript("({current:document.querySelector('[data-tab=overview]').getAttribute('aria-current'),events:window.__perfKeyEvents,focus:document.activeElement?.dataset?.tab,documentFocused:document.hasFocus()})");
-    console.log('REAL UI VIEW',JSON.stringify({width,height,theme,mode:view.mode,p95Ms:p95(r.samples.map(x=>x.ms)),ipcMs:r.ipcMs,keyEvidence}));
+    console.log('REAL UI VIEW',JSON.stringify({width,height,theme,mode:view.mode,p95Ms:p95(r.samples.map(x=>x.ms)),ipcMs:r.ipcMs,keyEvidence,slowest:r.samples.slice().sort((a,b)=>b.ms-a.ms).slice(0,4)}));
     assert.equal(keyEvidence.current,'page','actual Chromium keyboard navigation '+JSON.stringify(keyEvidence));
     assert.ok(keyEvidence.events.some(e=>e.type==='keydown'&&e.key==='Enter'&&e.trusted&&e.target==='overview'),'trusted keyboard event not observed');
     measurements.push({width,height,theme,...view,...r,p95Ms:p95(r.samples.map(x=>x.ms))});

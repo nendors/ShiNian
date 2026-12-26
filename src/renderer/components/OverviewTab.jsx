@@ -1,12 +1,12 @@
-import React,{useState} from 'react';
+import React,{useMemo,useState} from 'react';
 import {ActivityHeatmap} from './ActivityHeatmap.jsx';
 import HistoryModel from '../../shared/task-history.js';
 
+const EMPTY_HISTORY=[];
 export function OverviewTab({hidden,state,taskState,message,activityDay,onSelectActivityDay,onDropFiles,onPickDestination,onResetDestination,onOpenRules,onOpenHistory,onOpenRecovery,onPreview,previewPending,onTogglePause}){
   const [dragging,setDragging]=useState(false);
-  const history=state.history||[],count=history.filter(h=>(h.target||h.trashed)&&!h.error&&!h.skipped&&!h.undoneAt).length;
-  const pending=HistoryModel.pending(history).length;
-  const recent=history.filter(h=>!h.taskOnly).slice(0,4);
+  const history=state.history||EMPTY_HISTORY;
+  const {count,pending,recent}=useMemo(()=>({count:history.filter(h=>(h.target||h.trashed)&&!h.error&&!h.skipped&&!h.undoneAt).length,pending:HistoryModel.pending(history).length,recent:history.filter(h=>!h.taskOnly).slice(0,4)}),[history]);
   const running=taskState?.tasks?.find(t=>t.state==='running'),busy=!!taskState?.busy;
   const progress=running?.progress;
   const ratio=Number.isFinite(progress?.processed)&&progress.total>0?Math.max(0,Math.min(1,progress.processed/progress.total)):null;
@@ -39,7 +39,7 @@ export function OverviewTab({hidden,state,taskState,message,activityDay,onSelect
         <div className="section-label"><div><h2>最近活动</h2><p>按最新记录显示真实结果。</p></div><button className="btn-ghost" onClick={onOpenHistory}>全部 →</button></div>
         {!recent.length?<div className="empty workspace-empty">暂无整理记录</div>:recent.map((h,i)=><div key={h.id||i} className="workspace-record"><span className={`record-chip ${h.error?'record-error':h.verificationPending&&!h.resolvedAt?'record-warning':h.skipped?'record-muted':'record-ok'}`}>{h.error?'失败':h.verificationPending&&!h.resolvedAt?'待办':h.undoneAt?'撤销':h.skipped?'跳过':'成功'}</span><div><strong title={h.source}>{String(h.source||'整理任务').split(/[\\/]/).pop()}</strong><small>{h.target||h.error||h.skipped||'操作记录'}</small></div></div>)}
       </article>
-      <ActivityHeatmap history={history} selected={activityDay} onSelect={onSelectActivityDay}/>
+      <ActivityHeatmap history={history} today={HistoryModel.dayKey(new Date())} selected={activityDay} onSelect={onSelectActivityDay}/>
     </div>
   </section>;
 }

@@ -1,8 +1,8 @@
 import React, { useMemo } from 'react';
 import HistoryModel from '../../shared/task-history.js';
 
-export function ActivityHeatmap({ history, selected, onSelect }) {
-  const { cells, months, total, selectedCount } = useMemo(() => {
+export const ActivityHeatmap = React.memo(function ActivityHeatmap({ history, today, selected, onSelect }) {
+  const { cells, months, total, counts } = useMemo(() => {
     const now = new Date();
     const counts = HistoryModel.activity(history);
     const start = new Date(now);
@@ -35,9 +35,10 @@ export function ActivityHeatmap({ history, selected, onSelect }) {
       cells: nextCells,
       months: nextMonths,
       total: totalCount,
-      selectedCount: selected ? (counts.get(selected) || 0) : 0,
+      counts,
     };
-  }, [history, selected]);
+  }, [history,today]);
+  const selectedCount=selected?(counts.get(selected)||0):0;
 
   const toggleDay = day => onSelect(selected === day ? '' : day);
 
@@ -95,4 +96,4 @@ export function ActivityHeatmap({ history, selected, onSelect }) {
       </div>
     </article>
   );
-}
+});

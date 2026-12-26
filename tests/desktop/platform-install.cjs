@@ -85,6 +85,19 @@ async function launch(){
  assert.equal(await c.eval('api.incrementalSyncPreview(false).then(()=>false,()=>true)'),true);assert.equal(await c.eval('api.autoSyncAdd(15,true).then(()=>false,()=>true)'),true);
  assert.deepEqual((await c.eval('api.state()')).history.map(h=>h.id),saved.history.map(h=>h.id));
  mark('actual native package metadata status and unselected sync root authorization denial');
+ // Verify the actual memoized views keep independent selection state and
+ // reflect the same authoritative history after navigation.
+ const todayCell=await c.eval("Array.from(document.querySelectorAll('#activityCalendar rect[data-day]')).at(-1)?.getAttribute('data-day')");assert.ok(todayCell);
+ await c.eval("Array.from(document.querySelectorAll('#activityCalendar rect[data-day]')).find(x=>x.getAttribute('data-day')==="+JSON.stringify(todayCell)+").dispatchEvent(new MouseEvent('click',{bubbles:true}))");
+ await wait(()=>c.eval("document.querySelector('[data-tab=history]').getAttribute('aria-current')==='page'"),'history heatmap navigation');
+ assert.equal(await c.eval("document.querySelector('[data-tab=history]').getAttribute('aria-current')"),'page');
+ await c.eval("document.querySelector('[data-tab=overview]').click()");
+ await wait(()=>c.eval("document.querySelector('[data-tab=overview]').getAttribute('aria-current')==='page'"),'overview return');
+ assert.equal(await c.eval("document.querySelector('#activityCalendar rect[aria-pressed=true]')?.getAttribute('data-day')"),todayCell);
+ await c.eval("document.getElementById('clearActivityDay').click()");
+ await wait(()=>c.eval("!document.querySelector('#activityCalendar rect[aria-pressed=true]')"),'heatmap clear');
+ assert.equal(await c.eval("Number(document.getElementById('count').textContent)"),1);
+ mark('actual installed memoized heatmap selection and current history remain consistent');
 
 
  let macBaseline=null;

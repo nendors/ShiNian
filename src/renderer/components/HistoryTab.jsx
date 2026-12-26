@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useBackend } from '../backend.jsx';
 import { RuleEvidence } from './RuleEvidence.jsx';
 import HistoryModel from '../../shared/task-history.js';
@@ -188,16 +188,16 @@ function TaskHistoryGroup({ task, query, expandAll, autoRetry, onUndo, onUndoTas
   }, [query, expandAll]);
 
   const counts = task.summary;
-  const undoableCount = task.id === 'legacy' ? 0 : task.items.filter(
+  const undoableCount = useMemo(()=>task.id === 'legacy' ? 0 : task.items.filter(
     h => h.undoFingerprint && !h.undoneAt && !h.replacedAt && !h.error && !h.skipped,
-  ).length;
+  ).length,[task.id,task.items]);
   const total = task.savedSummary?.total ?? counts.total;
-  const renamableItems = task.visible.filter(
+  const renamableItems = useMemo(()=>task.visible.filter(
     h => h.target && !h.error && !h.skipped && !h.undoneAt && !h.replacedAt && !h.trashed,
-  );
-  const suggestedRenameCount = renamableItems.length >= 2
+  ),[task.visible]);
+  const suggestedRenameCount = useMemo(()=>renamableItems.length >= 2
     ? RenameCandidates.analyzeRenameCandidates(renamableItems).filter(entry => entry.needsRename).length
-    : 0;
+    : 0,[renamableItems]);
 
   return (
     <article className="panel task-history">
@@ -279,22 +279,22 @@ export function HistoryTab({
   const [historyPage,setHistoryPage]=useState(0);
   const historyLimit = Math.max(50,Math.min(2000,Number(state.historyLimit)||300));
   useEffect(()=>setHistoryPage(0),[filter,query,activityDay,historyLimit]);
-  const pendingCount = HistoryModel.pending(state.history).length;
+  const pendingCount = useMemo(()=>HistoryModel.pending(state.history).length,[state.history]);
   const retryActive = retryPendingBusy || Boolean(taskState?.tasks?.some(t => t.label === '重新处理待办'));
   const trimmedQuery = query.trim();
-  const tasks = HistoryModel.group(state.history, filter, trimmedQuery, activityDay);
+  const tasks = useMemo(()=>HistoryModel.group(state.history, filter, trimmedQuery, activityDay),[state.history,filter,trimmedQuery,activityDay]);
   const pageSize=Math.min(100,historyLimit);
   const pageCount=Math.max(1,Math.ceil(tasks.length/pageSize));
   const safePage=Math.min(historyPage,pageCount-1);
 
-  const filterCounts = {
+  const filterCounts = useMemo(()=>({
     all: state.history.filter(i => !i.taskOnly).length,
     todo: pendingCount,
     review: state.history.filter(i => !i.taskOnly && HistoryModel.matches(i, 'review')).length,
     error: state.history.filter(i => !i.taskOnly && HistoryModel.matches(i, 'error')).length,
     success: state.history.filter(i => !i.taskOnly && HistoryModel.matches(i, 'success')).length,
     undone: state.history.filter(i => !i.taskOnly && HistoryModel.matches(i, 'undone')).length,
-  };
+  }),[state.history,pendingCount]);
 
   const recognitionText = recognition.stopping
     ? `正在停止内容识别进程，等待系统释放 · 排队 ${recognition.waiting} 项`

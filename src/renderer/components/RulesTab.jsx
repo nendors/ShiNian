@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {SmartFolderPanel} from './SmartFolderPanel.jsx';
 import {RuleSyncPanel} from './RuleSyncPanel.jsx';
 import {IncrementalSyncPanel} from './IncrementalSyncPanel.jsx';
@@ -35,7 +35,7 @@ export function RulesTab({
   const [filter,setFilter]=useState('all');
   const [page,setPage]=useState(0);
   const pageSize=12;
-  const visibleRules=state.rules.map((rule,index)=>({rule,index})).filter(({rule})=>(filter==='all'||(filter==='enabled'&&rule.enabled)||(filter==='disabled'&&!rule.enabled)||(filter==='missing'&&!rule.sources?.length))&&[rule.name,rule.destination,...(rule.sources||[])].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const visibleRules=useMemo(()=>state.rules.map((rule,index)=>({rule,index})).filter(({rule})=>(filter==='all'||(filter==='enabled'&&rule.enabled)||(filter==='disabled'&&!rule.enabled)||(filter==='missing'&&!rule.sources?.length))&&[rule.name,rule.destination,...(rule.sources||[])].join(' ').toLowerCase().includes(query.trim().toLowerCase())),[state.rules,filter,query]);
   const pages=Math.max(1,Math.ceil(visibleRules.length/pageSize));
   const safePage=Math.min(page,pages-1);
   useEffect(()=>setPage(0),[query,filter]);

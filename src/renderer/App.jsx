@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBackend } from './backend.jsx';
 import HistoryModel from '../shared/task-history.js';
 import { OverviewTab } from './components/OverviewTab.jsx';
@@ -236,7 +236,8 @@ export function App() {
   };
 
   const [pageTitle, pageDescription] = PAGES[tab] || PAGES.overview;
-  const pendingCount=HistoryModel.pending(state.history).length;
+  const pendingCount=useMemo(()=>HistoryModel.pending(state.history).length,[state.history]);
+  const selectActivityDay=useCallback(day=>{setActivityDay(day);if(day)setTab('history');},[]);
   const taskStatusText = taskState?.busy
     ? `${taskState.active || '准备处理'}${taskState.waiting ? ` · 等待 ${taskState.waiting} 项任务` : ''}`
     : '';
@@ -295,10 +296,7 @@ export function App() {
           taskState={taskState}
           message={message}
           activityDay={activityDay}
-          onSelectActivityDay={day => {
-            setActivityDay(day);
-            if (day) setTab('history');
-          }}
+          onSelectActivityDay={selectActivityDay}
           onDropFiles={files => {
             setMessage('正在整理…');
             act(async () => handleResults(await backend.process(files, false, false)));
