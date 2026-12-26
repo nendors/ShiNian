@@ -90,3 +90,7 @@ Electron 45.3.3 精确源提交及 DEPS 固定 Chromium 156.0.8078.100、Node 24
 
 ### Canvas Rust registry notice evidence
 从 Canvas v1.1.1 精确提交取得 Cargo.lock（Git blob 732db35f95589123f53e4786e5a904d510319d8e），实际下载 SBOM 中 123 个 registry crate 的确切归档并逐一和锁文件 SHA256 核对（共18,201,123字节）。全部已声明的 SBOM license expression 与实际归档 Cargo.toml 一致。115 个归档包含独立通知原文；其余 8 个中，7 个从归档 .cargo_vcs_info.json 的确切 Git 提交根许可证取得并核对 Git blob，selectors 使用实际归档 MPL 源文件头与已有原始 MPL 全文。原始归档及 VCS 许可证据合计226份引用、87份按字节去重文本（311043字节含索引）；详见 [Rust 许可原文清单](licenses/canvas-1.1.1-rust-notices.json) 与 [原文合集](licenses/canvas-1.1.1-rust-notices.txt)。构建中校验实际安装平台的123个 registry 项、2个workspace标记、原 Cargo.lock 和每个原始通知字节区间，拒绝未知版本、缺失或改动。此为可核对的原始许可证据，并非声称重新编译、证明全部原生链接组件或完整法律审查。
+
+### Chromium FFmpeg 对应源码证据（Electron 动态组件）
+
+Electron 45.3.3 固定 Chromium DEPS（Git blob f4343b9d0f157fcdc4f7917fbda793745d6ca790）将 FFmpeg 固定至 9db86ce5b5b454dfc96c435f9f0723012980c37f。实际从 Chromium Gitiles 两次下载原始源码归档，压缩容器 SHA256 不同，均按完整 Git blob/目录树核实11114文件、97,656,731字节，Git tree 92494155280ad804b8f3da29425fb0b32b6c27e4完全一致。上游 README.chromium 原文声明含 LGPL-2.1 及其他许可，源归档保留原许可与通知。Electron 固定提交明确对 FFmpeg 应用四份补丁，均实际取回原文逐一 Git blob/SHA256核验，并在确切源树上按顺序成功 apply；原始GN all/release/ffmpeg配置也校验保留（release 使用动态FFmpeg，ffmpeg.gn为另选配置，不代表实际默认包）。见 [源证据清单](licenses/electron-45.3.3-ffmpeg/manifest.json)。正式发行新增强制来源树核对，独立 native-sources 源附件包含原始归档、补丁和构建配置及实际归档校验值。不是二进制复现证明，也不等于其他原生/传递组件许可义务均完成；上游完整源树及编译指引按固定提交引用。

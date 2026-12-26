@@ -42,6 +42,7 @@ export function RecoveryTab({ hidden }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [workflows,setWorkflows]=useState(null),[workflowDone,setWorkflowDone]=useState(false),[workflowError,setWorkflowError]=useState(''),[workflowBusy,setWorkflowBusy]=useState(false);
+  const [remoteChecks,setRemoteChecks]=useState({});
   const [attempts,setAttempts]=useState(null),[attemptDone,setAttemptDone]=useState(false),[attemptBusy,setAttemptBusy]=useState(false),[attemptError,setAttemptError]=useState('');
   const [renames,setRenames]=useState(null),[renameDone,setRenameDone]=useState(false),[renameBusy,setRenameBusy]=useState(false),[renameError,setRenameError]=useState('');
   const requestId = useRef(0);
@@ -68,6 +69,11 @@ export function RecoveryTab({ hidden }) {
   async function loadWorkflows(done=workflowDone,offset=0){
     setWorkflowBusy(true);setWorkflowError('');try{setWorkflows(await backend.workflowRuns({includeCompleted:done,limit:20,offset}));}catch(e){setWorkflowError(e.message);}finally{setWorkflowBusy(false);}
   }
+  async function inspectRemote(run,e){
+    if(!window.confirm('只读连接此登记原SFTP服务器，核对远端最终文件及暂存文件：'+e.remoteIntent.destination+'。可能读取完整远端副本，最多32MiB；不上传、不删除、不重传、不改变动作链状态。确认？'))return;
+    setWorkflowBusy(true);setWorkflowError('');try{const result=await backend.sftpRecoveryInspect(run.id,e.index,true);setRemoteChecks(prev=>({...prev,[run.id+':'+e.index]:result}));}catch(err){setWorkflowError(err.message);}finally{setWorkflowBusy(false);}
+  }
+  const remoteLabel=v=>({absent:'不存在',verified:'完整字节SHA256一致',partial:'短于预期，未验证内容', 'different-size':'大小不一致','same-size-unverified':'大小相同但内容未核验',unverified:'状态未知'})[v?.status]||'未知';
   async function abandonWorkflow(id){
     if(!window.confirm('停止未执行的后续动作并保留文件、恢复证据？相同文件修订不会重新执行，自动整理将暂停。'))return;
     setWorkflowBusy(true);setWorkflowError('');try{await backend.acknowledgeWorkflowRun(id);await loadWorkflows(workflowDone,workflows?.offset||0);}catch(e){setWorkflowError(e.message);}finally{setWorkflowBusy(false);}
@@ -98,7 +104,7 @@ export function RecoveryTab({ hidden }) {
       {workflows&&<><label className="check"><input type="checkbox" checked={workflowDone} disabled={workflowBusy} onChange={e=>{setWorkflowDone(e.target.checked);loadWorkflows(e.target.checked,0);}}/>同时显示已完成及人工终止</label>
       <p>登记 {workflows.total} 条</p>{workflows.rows.map(r=><article className="rule-card" key={r.id}>
         <strong>{({running:'执行结果未确认',failed:'执行失败','steps-completed':'等待历史确认',done:'已完成',abandoned:'已人工终止'})[r.phase]||r.phase}</strong><p className="path">{r.source_key}</p><small>{r.id} · {new Date(r.updated_at).toLocaleString()}</small>
-        {r.evidence.map((e,i)=><div key={i}><p className="path">{e.index+1} · {e.type} · {e.status}{e.output?' → '+e.output:e.input?' · '+e.input:''}{e.error?' · '+e.error:''}</p>{e.remoteIntent&&<p className='path'>远端计划：{e.remoteIntent.destination} · 暂存：{e.remoteIntent.temporary}（未确认时请在服务器核查，不自动重传）</p>}{e.waitingUntil&&<small>持久等待期限：{new Date(e.waitingUntil).toLocaleString()}{e.waitCompleted?'（已完成）':''}</small>}{e.stagingPath&&<p className="path">私有暂存登记（可能已清理）：{e.stagingPath}</p>}{e.zipEvidence&&<small>{e.zipEvidence.entries} 项 · 原始 {e.zipEvidence.bytes} 字节 · ZIP {e.zipEvidence.archiveBytes} 字节</small>}</div>)}
+        {r.evidence.map((e,i)=><div key={i}><p className="path">{e.index+1} · {e.type} · {e.status}{e.output?' → '+e.output:e.input?' · '+e.input:''}{e.error?' · '+e.error:''}</p>{e.remoteIntent&&<><p className='path'>远端计划：{e.remoteIntent.destination} · 暂存：{e.remoteIntent.temporary}（未确认不自动重传）</p>{e.type==='sftp'&&!e.remoteEvidence?.remoteVerified&&r.phase!=='done'&&<button disabled={workflowBusy} onClick={()=>inspectRemote(r,e)}>只读核验远端状态</button>}{remoteChecks[r.id+':'+e.index]&&<p role='status'>最终：{remoteLabel(remoteChecks[r.id+':'+e.index].final)} · 暂存：{remoteLabel(remoteChecks[r.id+':'+e.index].temporary)}。本次只读快照，未改变远端或中断登记。</p>}</>}{e.waitingUntil&&<small>持久等待期限：{new Date(e.waitingUntil).toLocaleString()}{e.waitCompleted?'（已完成）':''}</small>}{e.stagingPath&&<p className="path">私有暂存登记（可能已清理）：{e.stagingPath}</p>}{e.zipEvidence&&<small>{e.zipEvidence.entries} 项 · 原始 {e.zipEvidence.bytes} 字节 · ZIP {e.zipEvidence.archiveBytes} 字节</small>}</div>)}
         {r.preview?.length>0&&<details><summary>原计划的后续动作</summary>{r.preview.map((s,i)=><p key={i} className="path">{i+2} · {s.type} · {s.input} → {s.target}</p>)}</details>}
         {!['done','abandoned'].includes(r.phase)&&<button type="button" disabled={workflowBusy} onClick={()=>abandonWorkflow(r.id)}>人工确认终止后续动作</button>}
       </article>)}<div className="preview-pager"><button disabled={workflowBusy||!workflows.offset} onClick={()=>loadWorkflows(workflowDone,Math.max(0,workflows.offset-20))}>上一页</button><span>第 {Math.floor(workflows.offset/20)+1} 页</span><button disabled={workflowBusy||workflows.nextOffset==null} onClick={()=>loadWorkflows(workflowDone,workflows.nextOffset)}>下一页</button></div></>}

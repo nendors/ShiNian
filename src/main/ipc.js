@@ -450,6 +450,12 @@ function registerIpc({
   });
   ipcMain.handle('cancelWorkflowWait',(_,id)=>require('./workflow-wait').cancelWait(String(id)));
   ipcMain.handle('workflowRuns',(_,options={})=>listWorkflowRuns(options));
+  ipcMain.handle('sftpRecoveryInspect',(_,id,index,confirmed)=>{
+    if(confirmed!==true||isQuitting())throw Error('须明确确认只读访问原SFTP服务器');
+    if(typeof id!=='string'||!Number.isInteger(index))throw Error('恢复登记参数无效');
+    return fileTasks.run(()=>require('./sftp-recovery').inspectRecovery(getWorkflowJournal().get(id),index,webdavProfiles,bytes=>reportProgress('正在只读核验原SFTP远端副本…',{phase:'verification',bytesRead:bytes})),'SFTP中断远端只读核验');
+  });
+
   function acknowledgeRun(runId,entryId=null){
     if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改历史记录');
     return fileTasks.run(async()=>{

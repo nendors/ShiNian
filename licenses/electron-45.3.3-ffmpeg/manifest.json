@@ -1,0 +1,81 @@
+{
+  "electronVersion": "45.3.3",
+  "electronCommit": "6bfc23bf15e7b4ddc76fe6b2c3145418ce79aea4",
+  "chromiumCommit": "46876a0c2df3492ed67a8846950ba6d37170b58c",
+  "chromiumDepsBlob": "f4343b9d0f157fcdc4f7917fbda793745d6ca790",
+  "ffmpegCommit": "9db86ce5b5b454dfc96c435f9f0723012980c37f",
+  "ffmpegTree": "92494155280ad804b8f3da29425fb0b32b6c27e4",
+  "filesInTree": 11114,
+  "contentBytes": 97656731,
+  "archiveUrl": "https://chromium.googlesource.com/chromium/third_party/ffmpeg/+archive/9db86ce5b5b454dfc96c435f9f0723012980c37f.tar.gz",
+  "verifiedDownloadSHA256": [
+    "eb671129b7b3e9b9a862b94d22f0aa3714c7cd811a5702e797e9f051b731e7a2",
+    "02331a213718448001bb405b95f45728b42e2ba67752253181a94112c9d59dd3"
+  ],
+  "files": [
+    {
+      "path": "patches/.patches",
+      "bytes": 121,
+      "sha256": "9f6ecf225a7a6141e74cc1b30a6b0eb157baa16db027824d38c879f8a7a996ef",
+      "gitBlob": "051a4a1afba70a13aeb226111caa86bee19e70a3",
+      "source": "patches/ffmpeg/.patches"
+    },
+    {
+      "path": "patches/link_with_loader_path.patch",
+      "bytes": 1219,
+      "sha256": "e2f63a2036ffa803db9a50dfec74c4f5628abc476cb44a5ede9d7e775bc7b238",
+      "gitBlob": "6805e4bd2a679a83ed0ff4527fbd4e3c7765e5fe",
+      "source": "patches/ffmpeg/link_with_loader_path.patch"
+    },
+    {
+      "path": "patches/cherry-pick-f4bee18dadeb.patch",
+      "bytes": 3506,
+      "sha256": "058d8da4c2c7ca0ca6a78a6b70b8f9d7f599f2b8244aadd8a14283e0988c36e6",
+      "gitBlob": "5fbf633827e5e7604843f9c398e79f36cbb54370",
+      "source": "patches/ffmpeg/cherry-pick-f4bee18dadeb.patch"
+    },
+    {
+      "path": "patches/cherry-pick-5eed87f44b0a.patch",
+      "bytes": 2245,
+      "sha256": "f036e4f0c6d131ec832c3727bb0dc5da51810cedcc146c0c8128c3a89e2e4ade",
+      "gitBlob": "1c2f47db90e1f2d9711a4893b7a77cf96341913d",
+      "source": "patches/ffmpeg/cherry-pick-5eed87f44b0a.patch"
+    },
+    {
+      "path": "patches/cherry-pick-fb424c4f78d1.patch",
+      "bytes": 1183,
+      "sha256": "37bf2d50981a61f42cb3907aa9e3e612eecb5322c6a0ca53a6c68b3415df868f",
+      "gitBlob": "b7f879ef3d9bc386b37bc722e0237d9fb1155512",
+      "source": "patches/ffmpeg/cherry-pick-fb424c4f78d1.patch"
+    },
+    {
+      "path": "build/patches-config.json",
+      "source": "patches/config.json",
+      "bytes": 1473,
+      "sha256": "ebb7d87c773baf2ae9cd6e40615a46a82b91cc6482cd3ceebb7e8edc70ebb679",
+      "gitBlob": "96be5ca267f6edfd37d3cc12033d3ecd58e97d81"
+    },
+    {
+      "path": "build/all.gn",
+      "source": "build/args/all.gn",
+      "bytes": 4827,
+      "sha256": "3b375c2f45b6bf9b3221e53e779b9f4666f472493f957b6894127ccf766d44ea",
+      "gitBlob": "b6f0a871542a38ab8456fb4bc7ec28fcf9e61399"
+    },
+    {
+      "path": "build/release.gn",
+      "source": "build/args/release.gn",
+      "bytes": 902,
+      "sha256": "b4490cee911e0ed136a6d095c69a7914cb3f4aa2d5517e3f987a2b5f45d3cd56",
+      "gitBlob": "59326deae7980cbbe82e6305eb939e0a668ec20d"
+    },
+    {
+      "path": "build/ffmpeg.gn",
+      "source": "build/args/ffmpeg.gn",
+      "bytes": 195,
+      "sha256": "17335efaaf176bdbc1e329206ff610591b7fab0082b6ff267d567416d7611327",
+      "gitBlob": "c25abfd25fa4bcc5c52aac6c04bb2b7b95141139"
+    }
+  ],
+  "scope": "Pinned Chromium FFmpeg source tree, Electron ordered patches and upstream GN settings. Actual patch application verified locally; not a binary reproduction or complete legal audit. Gitiles generated tar compression varies; verification is against the complete Git tree, not a mutable archive container hash."
+}

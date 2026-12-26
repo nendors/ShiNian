@@ -71,4 +71,27 @@ async function uploadSftp(file,profile,{prepare=async()=>{},progress=()=>{}}={})
  catch(e){if(e?.code==='SFTP_ERROR'||e?.code==='SFTP_TIMEOUT')throw e;throw fail('传输或无覆盖安装失败，保留本机源和远端登记，不自动重试');}
  finally{clearTimeout(timer);aborted=true;client.destroy();}
 }
-module.exports={MAX_BYTES,baseUrl,targetUrls,fingerprintValue,uploadSftp};
+// Read-only recovery of a previously journaled intent. Never uploads,
+// renames, removes, resumes, or treats an ambiguous/partial file as verified.
+function recoveryUrls(profile,input,intent){
+ if(typeof input!=='string'||!path.isAbsolute(input)||!intent||!Number.isSafeInteger(intent.bytes)||intent.bytes<0||intent.bytes>MAX_BYTES||typeof intent.sha256!=='string'||!/^[0-9a-f]{64}$/.test(intent.sha256)||typeof intent.temporary!=='string'||typeof intent.destination!=='string')throw fail('远端恢复登记不完整');
+ let token;try{const m=/^\.shinian-upload-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(decodeURIComponent(new URL(intent.temporary).pathname.split('/').at(-1)));if(!m)throw Error();token=m[1];}catch{throw fail('远端暂存登记无效');}
+ const urls=targetUrls(profile.url,path.basename(input),token);
+ if(urls.final.href!==intent.destination||urls.temporary.href!==intent.temporary)throw fail('服务器配置或路径与历史登记不一致，不连接');
+ return urls;
+}
+async function inspectSftpIntent(input,profile,intent,{progress=()=>{}}={}){
+ const urls=recoveryUrls(profile,input,intent),client=new Client(),u=baseUrl(profile.url),proof={bytes:intent.bytes,sha256:intent.sha256};let timer,aborted=false;
+ const check=()=>{if(aborted)throw fail('远端只读核验超时','SFTP_TIMEOUT');};
+ const inspect=async(sftp,file)=>{
+  check();let stat;try{[stat]=await call(sftp,'lstat',file);}catch(e){if(absent(e))return{status:'absent'};return{status:'unverified'};}
+  if(typeof stat.mode!=='number'||(stat.mode&0o170000)!==0o100000||!Number.isSafeInteger(stat.size)||stat.size<0)return{status:'unverified'};
+  if(stat.size!==proof.bytes)return{status:stat.size<proof.bytes?'partial':'different-size',bytes:stat.size};
+  try{await remoteProof(sftp,file,proof,n=>{check();progress(n);});check();return {status:'verified',bytes:stat.size};}
+  catch(e){check();return {status:'same-size-unverified',bytes:stat.size};}
+ };
+ try{return await Promise.race([(async()=>{const sftp=await connect(client,profile,u);const final=await inspect(sftp,urls.finalPath),temporary=await inspect(sftp,urls.temporaryPath);check();return{checkedAt:new Date().toISOString(),final,temporary,expectedBytes:proof.bytes,readOnly:true};})(),new Promise((_,reject)=>{timer=setTimeout(()=>{aborted=true;client.destroy();reject(fail('远端只读核验超时，不自动重试','SFTP_TIMEOUT'));},120000);})]);}
+ catch(e){if(e?.code==='SFTP_ERROR'||e?.code==='SFTP_TIMEOUT')throw e;throw fail('远端只读核验未完成，不自动重试');}
+ finally{clearTimeout(timer);aborted=true;client.destroy();}
+}
+module.exports={MAX_BYTES,baseUrl,targetUrls,fingerprintValue,uploadSftp,recoveryUrls,inspectSftpIntent};

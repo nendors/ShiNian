@@ -101,3 +101,11 @@ test('all 123 actual Canvas registry component pins and original notice segments
  for(const name of ['canvas-1.1.1-Cargo.lock','canvas-1.1.1-rust-notices.json','canvas-1.1.1-rust-notices.txt'])fs.copyFileSync(path.join(root,'licenses',name),path.join(temp,'licenses',name));
  const file=path.join(temp,'licenses','canvas-1.1.1-rust-notices.txt'),b=fs.readFileSync(file);b[200]^=1;fs.writeFileSync(file,b);assert.throws(()=>verifyRustNotices(temp,[rows]),/checksum mismatch/);
 });
+
+test('Electron FFmpeg pinned source, ordered patches and GN inputs are checked before formal native source asset',()=>{
+ const fs=require('node:fs'),path=require('node:path'),{createHash}=require('node:crypto'),base=path.resolve(__dirname,'../../licenses/electron-45.3.3-ffmpeg'),m=require('../../licenses/electron-45.3.3-ffmpeg/manifest.json');
+ assert.match(m.ffmpegTree,/^[0-9a-f]{40}$/);assert.equal(m.filesInTree,11114);
+ for(const row of m.files){const b=fs.readFileSync(path.join(base,row.path));assert.equal(b.length,row.bytes);assert.equal(createHash('sha256').update(b).digest('hex'),row.sha256);assert.equal(createHash('sha1').update(Buffer.from('blob '+b.length+'\0')).update(b).digest('hex'),row.gitBlob);}
+ assert.deepEqual(fs.readFileSync(path.join(base,'patches/.patches'),'utf8').trim().split('\n'),m.files.filter(r=>r.path.startsWith('patches/')&&!r.path.endsWith('/.patches')).map(r=>path.basename(r.path)));
+ const workflow=fs.readFileSync(path.join(__dirname,'../../.github/workflows/ci.yml'),'utf8');assert.match(workflow,/python3 scripts\/prepare-ffmpeg-sources\.py native-source-staging\/ffmpeg --online/);assert.match(workflow,/test -s native-source-staging\/ffmpeg\/VERIFIED-TREE\.json/);
+});

@@ -18,3 +18,7 @@ The following license texts supplement npm packages whose distributed tarballs o
 - electron-45.3.3-runtime-sources.json: Electron v45.3.3 resolves to 6bfc23bf15e7b4ddc76fe6b2c3145418ce79aea4; the exact DEPS blob pins Chromium 156.0.8078.100 and Node v24.22.3. Their exact source revisions and umbrella license texts were fetched, Git blob and SHA256 checked (Electron MIT equals installed npm LICENSE). The four Electron release archive checksums are the checksum references from the locked npm package, not independently verified downloads/rebuilds. Packaging checks the installed distribution's actual version, original MIT and generated Chromium HTML notice against a build evidence manifest. Actual install tests require both original notices at the packaged platform paths, byte-for-byte equal to the build evidence, and inspect main-process Electron/Node/Chrome version identity. This preserves and verifies upstream notice files but does not certify all native corresponding-source obligations. 
 
 Canvas Rust registry 全量原始通知证据：canvas-1.1.1-Cargo.lock 为实际固定提交原始文件；canvas-1.1.1-rust-notices.json 逐 crate 记录实际归档校验、许可声明、原文来源、SHA256、字节区间；canvas-1.1.1-rust-notices.txt 为可读原文全集。123个 registry 源归档已实际核验，87个去重文本共226引用，两个workspace和复合原生二进制另行审查。
+
+### Electron FFmpeg 精确源码树
+
+详见 [electron-45.3.3-ffmpeg/manifest.json](electron-45.3.3-ffmpeg/manifest.json)。发布过程由 scripts/prepare-ffmpeg-sources.py 独立校验原始 tar.gz 的完整 Git tree（不提取或执行归档），然后随 native-sources 附件携带源、Electron四个原始有序补丁、GN构建设置及上游指引。Gitiles压缩归档容器的字节校验在下载后另存，两个不同容器的实际 Git tree 均已校验一致。原始FFmpeg许可与通知位于其源码包内；尚不声明完成所有运行时组件义务。

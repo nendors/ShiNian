@@ -68,3 +68,33 @@ test('SFTP credentials and host pin are in the encrypted local vault, profile li
  let vault=new WebDavProfiles(file,storage,'win32');await assert.rejects(vault.add({name:'missing pin',...f.profile,hostFingerprint:''}),/指纹/);let row=(await vault.add({name:'SFTP fixture',...f.profile})).profiles[0];assert.ok(row.url.startsWith('sftp:'));assert.doesNotMatch(JSON.stringify(row),/synthetic-key|SHA256:/);vault.close();
  vault=new WebDavProfiles(file,storage,'win32');assert.equal((await vault.credentials(row.id)).hostFingerprint,pin);assert.equal((await vault.credentials(row.id)).password,'synthetic-key');vault.close();assert.equal((await fs.readFile(file)).includes(Buffer.from('synthetic-key')),false);assert.equal(f.state.auth,0);
 });
+
+test('actual SFTP recovery independently verifies recorded final and reports partial temporary without remote writes',async t=>{
+ const f=await fixture(t),{inspectSftpIntent}=require('../../src/main/sftp-transfer');let intent;await uploadSftp(f.file,f.profile,{prepare:async x=>intent=x});
+ const temp=decodeURIComponent(new URL(intent.temporary).pathname.split('/').at(-1)),final=path.join(f.remote,path.basename(f.file)),partial=path.join(f.remote,temp);
+ await fs.writeFile(partial,f.bytes.subarray(0,100));let r=await inspectSftpIntent(f.file,f.profile,intent);
+ assert.deepEqual(r.final,{status:'verified',bytes:f.bytes.length});assert.deepEqual(r.temporary,{status:'partial',bytes:100});assert.equal(r.readOnly,true);
+ assert.equal(f.state.opens,1);assert.equal(f.state.renames,1);assert.deepEqual(await fs.readFile(final),f.bytes);assert.deepEqual(await fs.readFile(partial),f.bytes.subarray(0,100));
+ await fs.writeFile(final,Buffer.alloc(f.bytes.length,1));await fs.writeFile(partial,f.bytes);
+ r=await inspectSftpIntent(f.file,f.profile,intent);assert.equal(r.final.status,'same-size-unverified');assert.equal(r.temporary.status,'verified');assert.deepEqual(await fs.readFile(final),Buffer.alloc(f.bytes.length,1));assert.equal(f.state.renames,1);
+ await fs.unlink(final);await fs.unlink(partial);r=await inspectSftpIntent(f.file,f.profile,intent);assert.equal(r.final.status,'absent');assert.equal(r.temporary.status,'absent');
+});
+test('SFTP recovery uses only historical authorized profile, rejects tampered URL before credentials or connections',async t=>{
+ const f=await fixture(t),{inspectRecovery}=require('../../src/main/sftp-recovery');let intent;await uploadSftp(f.file,f.profile,{prepare:async x=>intent=x});
+ let credentials=0;const profiles={info:id=>{assert.equal(id,'fixture-profile');return {url:f.profile.url};},credentials:async id=>{assert.equal(id,'fixture-profile');credentials++;return f.profile;}},run={phase:'failed',plan:{steps:[{type:'sftp',profileId:'fixture-profile',confirmExternal:true}]},evidence:[{index:1,type:'sftp',input:f.file,remoteIntent:intent}]};
+ const r=await inspectRecovery(run,1,profiles);assert.equal(r.final.status,'verified');assert.equal(credentials,1);
+ const before=f.state.auth;
+ for(const variant of [{...run,evidence:[{...run.evidence[0],remoteIntent:{...intent,destination:'sftp://different.invalid/archive/x'}}]},{...run,plan:{steps:[{...run.plan.steps[0],confirmExternal:false}]}},{...run,phase:'done'}])await assert.rejects(inspectRecovery(variant,1,profiles));
+ assert.equal(f.state.auth,before);assert.equal(credentials,1);assert.equal(f.state.opens,1);
+});
+test('interrupted SFTP workflow durable intent can be independently read-checked without replaying the upload',async t=>{
+ const f=await fixture(t,{race:true}),sourceDir=path.join(f.root,'source'),archive=path.join(f.root,'archive'),profileId='b3610e9d-5c56-4c22-bab9-dba4481201bf';await fs.mkdir(sourceDir);const source=path.join(sourceDir,path.basename(f.file));await fs.copyFile(f.file,source);
+ const {processPathsNow}=require('../../src/main/pipeline'),{DateNormalizer}=require('../../src/main/dates-service'),{DuplicateIndex}=require('../../src/main/duplicate-index-service'),{configureRecoveryRegistry}=require('../../src/main/recovery-registry'),{configureWorkflowJournal,getWorkflowJournal,closeWorkflowJournal}=require('../../src/main/workflow-journal');
+ const dates=new DateNormalizer(),idx=new DuplicateIndex(path.join(f.root,'index.sqlite'));configureRecoveryRegistry(path.join(f.root,'recovery'));configureWorkflowJournal(path.join(f.root,'workflow.sqlite'));
+ f.cleanup.push(async()=>{closeWorkflowJournal();await dates.close();await idx.close();});
+ const rule={id:'sftp-recovery-workflow',name:'SFTP recovery',enabled:true,kind:'file',sources:[sourceDir],destination:archive,grouping:'year',action:'copy',workflowVersion:1,workflow:[{id:'remote',type:'sftp',profileId,confirmExternal:true}]},cfg={rules:[rule],history:[],watches:[sourceDir],datePolicy:{enabled:false}};
+ const [done]=await processPathsNow({paths:[source],rules:true,preview:false,configStore:{config:cfg,save:async()=>{}},dateNormalizer:dates,duplicateIndex:idx,reportProgress:()=>{},currentTask:{id:'sftp',label:'SFTP'},broadcast:()=>{},trash:async()=>assert.fail('unexpected recycle'),cloudCheck:async()=>new Set(),webdavWorkflow:async(type,id,file,prepare,progress)=>type==='preview'?{destination:targetUrls(f.profile.url,path.basename(file)).final.href}:uploadSftp(file,f.profile,{prepare,progress})});
+ assert.equal(done.workflowStatus,'partial');const journal=getWorkflowJournal(),run=journal.get(done.workflowRunId),before=JSON.stringify(run);assert.equal(run.phase,'failed');assert.ok(run.evidence[1].remoteIntent);
+ const result=await require('../../src/main/sftp-recovery').inspectRecovery(run,1,{info:id=>({url:f.profile.url}),credentials:async id=>{assert.equal(id,profileId);return f.profile;}});
+ assert.equal(result.temporary.status,'verified');assert.equal(result.final.status,'partial');assert.equal(JSON.stringify(journal.get(run.id)),before);assert.equal(f.state.opens,1);assert.equal(f.state.renames,1);assert.deepEqual(await fs.readFile(source),f.bytes);
+});

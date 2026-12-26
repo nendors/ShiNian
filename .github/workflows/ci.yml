@@ -163,10 +163,12 @@ jobs:
           git archive --format=tar.gz --prefix="ShiNian-$version/" --output="release-output/$source_archive" "$GITHUB_SHA"
           test -s "release-output/$source_archive"
           tar -tzf "release-output/$source_archive" > release-output/source-contents.txt
-          for required in LICENSE.md licenses/ShiNian-1.x-ISC.txt package.json package-lock.json CONTRIBUTING.md electron-builder.config.cjs src/main/index.js scripts/prepare-native-sources.cjs licenses/canvas-1.1.1-source-manifest.json licenses/MPL-2.0-cssparser.txt licenses/MPL-2.0-dtoa-short.txt licenses/electron-45.3.3-runtime-sources.json licenses/electron-node-24.22.3-LICENSE.txt licenses/electron-chromium-156.0.8078.100-LICENSE.txt scripts/runtime-notices.cjs scripts/rust-notices.cjs licenses/canvas-1.1.1-Cargo.lock licenses/canvas-1.1.1-rust-notices.json licenses/canvas-1.1.1-rust-notices.txt; do
+          for required in LICENSE.md licenses/ShiNian-1.x-ISC.txt package.json package-lock.json CONTRIBUTING.md electron-builder.config.cjs src/main/index.js scripts/prepare-native-sources.cjs licenses/canvas-1.1.1-source-manifest.json licenses/MPL-2.0-cssparser.txt licenses/MPL-2.0-dtoa-short.txt licenses/electron-45.3.3-runtime-sources.json licenses/electron-node-24.22.3-LICENSE.txt licenses/electron-chromium-156.0.8078.100-LICENSE.txt scripts/runtime-notices.cjs scripts/rust-notices.cjs scripts/prepare-ffmpeg-sources.py licenses/electron-45.3.3-ffmpeg/manifest.json licenses/electron-45.3.3-ffmpeg/patches/.patches licenses/electron-45.3.3-ffmpeg/build/release.gn licenses/canvas-1.1.1-Cargo.lock licenses/canvas-1.1.1-rust-notices.json licenses/canvas-1.1.1-rust-notices.txt; do
             grep -Fxq "ShiNian-$version/$required" release-output/source-contents.txt || { echo "Missing source: $required"; exit 1; }
           done
           node scripts/prepare-native-sources.cjs native-source-staging --online
+          python3 scripts/prepare-ffmpeg-sources.py native-source-staging/ffmpeg --online
+          test -s native-source-staging/ffmpeg/VERIFIED-TREE.json
           tar -czf "release-output/$native_source_archive" -C native-source-staging .
           test -s "release-output/$native_source_archive"
           (cd release-output && sha256sum "${files[@]}" "$source_archive" "$native_source_archive" > SHA256SUMS.txt)
@@ -174,6 +176,6 @@ jobs:
           test -s release-output/notes.md
           printf '\nWindows x64 NSIS、macOS Intel / Apple Silicon DMG/ZIP、Linux x64 AppImage/TAR。Windows未签名，macOS本机临时签名未公证，Linux未签名。\n\n已通过本次 Windows、macOS与Linux CI、真实桌面、实际安装或便携包与历史维护验证；同一提交的万文件两小时长测及同机性能对照通过。\n\nCommit: %s\nActions: %s/%s/actions/runs/%s\n\n请使用 SHA256SUMS.txt 核对文件完整性。\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> release-output/notes.md
           assets=(); for file in "${files[@]}"; do assets+=("release-output/$file"); done
-          printf '\nGPL-3.0-only：本版本对应的项目源代码与构建脚本在同一发布的 %s 中，无需额外费用；第三方许可及旧版ISC版权声明随包保留。已核对的 canvas MPL-2.0 上游源码包见 %s。\n' "$source_archive" "$native_source_archive" >> release-output/notes.md
+          printf '\nGPL-3.0-only：本版本对应的项目源代码与构建脚本在同一发布的 %s 中，无需额外费用；第三方许可及旧版ISC版权声明随包保留。已核对的 canvas MPL-2.0 上游源码及 Chromium FFmpeg 固定源码树、Electron 原始补丁和构建设定见 %s。\n' "$source_archive" "$native_source_archive" >> release-output/notes.md
           gh release create "$tag" "${assets[@]}" "release-output/$source_archive" "release-output/$native_source_archive" release-output/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "拾年 ShiNian $version" --notes-file release-output/notes.md --latest
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets,isDraft,isPrerelease
