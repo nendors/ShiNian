@@ -50,3 +50,8 @@
 - 候选b7feaf58：Windows、Linux及Windows安装升级实际成功；两种Mac真实Finder fixture已经经过标签/颜色/注释的六个正负匹配、证据不泄露、链接拒绝及原始属性/文件字节保留核验，随后在恶意属性fixture试图使用仅创建接口覆盖已有属性时失败（原生EEXIST 17）。[原始双Mac失败](https://github.com/nendors/ShiNian/actions/runs/51881510001)保留；不把本次当四端通过。修正fixture：明确断言已有属性拒绝覆盖且原属性保持，再在独立文件设置异常属性原生检查拒绝，生产保护不改，双Mac仍须实机全量复验。新两小时综合长压已启动，证据独立归属于b7feaf58。
 - b7feaf58 [同机性能比较](https://github.com/nendors/ShiNian/actions/runs/51881509966)：10000文件全扫 P95 117.534ms（1.4为161.881ms），扫描摘要一致；增量P95 0.678ms（1.4为0.381ms），范围索引重复查询0.539ms（1.4为0.416ms），没有宣称每条路径均更快。
 - b7feaf58 四架构均实际通过同步归档目录别名与替换目标祖先专项，但本地合成路径测试不等于真实同步客户端。Windows487项461通过/26平台跳过/0失败，Linux487项469通过/18跳过/0失败；双Mac各487项469通过/17跳过/1失败（上述测试fixture）。修正后本机全量真实双卷回归ℹ tests 487，ℹ pass 469，ℹ fail 0，ℹ skipped 18，ℹ duration_ms 42737.368434；不更改生产保护。 
+
+- 候选0af6731：Windows、Intel/ARM Mac、Linux同一提交全部实际测试、软件包和原生安装通过；真实Finder异常fixture与正常读取均通过，既有属性仍拒绝覆盖；11:00已交付同提交四架构测试候选。尚未正式发版，真实同步客户端、系统专属集成、第三方许可和正式验收未全部完成。
+- 开始原生Finder可逆写入核心：独立二进制清单编码器与标签/指定色/注释修改规划，拒绝同名歧义及畸形值，保留旧值原字节；专用原生CAS只接受两种已知Finder属性，精确身份/原值及fd锁核验，默认不改复制创建保护。仅内部原语和隔离fixture，尚无规则或IPC入口，需接持久授权事务与撤销恢复。定向5项4通过/1 Mac平台跳过，真实双Mac测试待CI。
+- 0af6731 实际全量计数：Windows487/461通过/26跳过，Mac双架构各487/470通过/17跳过，Linux487/469通过/18跳过，全部0失败。真实界面114交互全局P95 Windows47.8ms、Intel145.4/152.9ms、ARM68.9/68.3ms、Linux50.5/50.6ms。[Windows](https://github.com/nendors/ShiNian/actions/runs/51884007739)、[升级](https://github.com/nendors/ShiNian/actions/runs/51884007834)、[原生](https://github.com/nendors/ShiNian/actions/runs/51884007746)。真实安装保留源并拒绝重复，remoteStatus仍unverified。
+- 11:00新原语合批本机真实双卷全量：ℹ tests 492，ℹ pass 473，ℹ fail 0，ℹ skipped 19，ℹ duration_ms 43917.489584；八组独立Python plistlib解码验证通过，渲染构建通过。

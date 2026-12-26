@@ -2,6 +2,8 @@
 #define _GNU_SOURCE 1
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <sys/file.h>
+#include <stdint.h>
 #include <sys/xattr.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -27,9 +29,57 @@ static int decode(const char *text,char *out){
  for(size_t i=0;i<n;i+=2){int a=hexval(text[i]),b=hexval(text[i+1]);if(a<0||b<0||!(a||b))return 0;out[i/2]=(char)(a*16+b);}
  out[n/2]=0;return 1;
 }
+#ifdef __APPLE__
+// Separate owner-only Finder mutation primitive. The generic SET above
+// remains create-only. Caller supplies exact previous and desired bytes via
+// stdin (not argv/output) and must keep a durable recovery transaction.
+#define FINDER_LIMIT 65536
+static int read_exact_attr(int fd,const char *name,const unsigned char *expected,long len){
+ unsigned char *buffer=malloc(FINDER_LIMIT);if(!buffer)return ENOMEM;
+ ssize_t n=GET(fd,name,buffer,FINDER_LIMIT);int code;
+ if(n<0)code=(errno==ENOATTR&&len==-1)?0:errno;
+ else code=len<0||n!=len||(n&&memcmp(buffer,expected,(size_t)n))?EAGAIN:0;
+ free(buffer);return code;
+}
+static int same_file(struct stat a,struct stat b,int strict){
+ return a.st_dev==b.st_dev&&a.st_ino==b.st_ino&&a.st_size==b.st_size&&a.st_mode==b.st_mode&&a.st_uid==b.st_uid&&a.st_nlink==1&&b.st_nlink==1&&a.st_mtimespec.tv_sec==b.st_mtimespec.tv_sec&&a.st_mtimespec.tv_nsec==b.st_mtimespec.tv_nsec&&(!strict||(a.st_ctimespec.tv_sec==b.st_ctimespec.tv_sec&&a.st_ctimespec.tv_nsec==b.st_ctimespec.tv_nsec));
+}
+static int finder_cas(int fd,int argc,char **argv,const char *name){
+ if(argc!=12||(strcmp(name,"com.apple.metadata:_kMDItemUserTags")&&strcmp(name,"com.apple.metadata:kMDItemFinderComment")))return result(fd,EINVAL);
+ char *end;errno=0;uint64_t dev=strtoull(argv[4],&end,10);if(errno||*end)return result(fd,EINVAL);
+ errno=0;uint64_t ino=strtoull(argv[5],&end,10);if(errno||*end||!ino)return result(fd,EINVAL);
+ errno=0;long long size=strtoll(argv[6],&end,10);if(errno||*end||size<0)return result(fd,EINVAL);
+ errno=0;long long mt=strtoll(argv[7],&end,10);if(errno||*end)return result(fd,EINVAL);
+ errno=0;long long ct=strtoll(argv[8],&end,10);if(errno||*end)return result(fd,EINVAL);
+ errno=0;unsigned long mode=strtoul(argv[9],&end,10);if(errno||*end||mode>0xffff)return result(fd,EINVAL);
+ errno=0;long oldlen=strtol(argv[10],&end,10);if(errno||*end||oldlen < -1||oldlen>FINDER_LIMIT)return result(fd,EINVAL);
+ errno=0;long newlen=strtol(argv[11],&end,10);if(errno||*end||newlen < -1||newlen>FINDER_LIMIT||(oldlen==-1&&newlen==-1))return result(fd,EINVAL);
+ if(flock(fd,LOCK_EX|LOCK_NB)!=0)return result(fd,errno);
+ struct stat st,visible,check;
+ if(fstat(fd,&st)||lstat(argv[2],&visible)||!same_file(st,visible,1)||!S_ISREG(st.st_mode)||st.st_uid!=geteuid()||(uint64_t)st.st_dev!=dev||(uint64_t)st.st_ino!=ino||st.st_size!=size||st.st_mode!=mode||(__int128)st.st_mtimespec.tv_sec*1000000000+st.st_mtimespec.tv_nsec!=mt||(__int128)st.st_ctimespec.tv_sec*1000000000+st.st_ctimespec.tv_nsec!=ct)return result(fd,EAGAIN);
+ size_t oldn=oldlen<0?0:(size_t)oldlen,newn=newlen<0?0:(size_t)newlen;
+ unsigned char *buf=malloc(oldn+newn+1);if(!buf)return result(fd,ENOMEM);
+ int code=0;if(fread(buf,1,oldn+newn,stdin)!=oldn+newn||fgetc(stdin)!=EOF)code=EIO;
+ if(!code)code=read_exact_attr(fd,name,buf,oldlen);
+ if(!code&&(fstat(fd,&check)||lstat(argv[2],&visible)||!same_file(st,check,1)||!same_file(st,visible,1)))code=EAGAIN;
+ if(!code)code=read_exact_attr(fd,name,buf,oldlen);
+ if(!code){
+  if(newlen<0){if(fremovexattr(fd,name,0)!=0)code=errno;}
+  else if(fsetxattr(fd,name,buf+oldn,newn,0,oldlen<0?XATTR_CREATE:XATTR_REPLACE)!=0)code=errno;
+ }
+ if(!code&&fsync(fd)!=0)code=errno;
+ if(!code)code=read_exact_attr(fd,name,buf+oldn,newlen);
+ if(!code&&(fstat(fd,&check)||lstat(argv[2],&visible)||!same_file(st,check,0)||!same_file(check,visible,1)))code=EAGAIN;
+ free(buf);if(!code&&fputs("OK\n",stdout)==EOF)code=EIO;return result(fd,code);
+}
+#endif
 int main(int argc,char **argv){
  if(argc<3||argv[2][0]!='/')return result(-1,EINVAL);
- int fd=open(argv[2],O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);if(fd<0)return result(-1,errno);
+ int opening=O_RDONLY;
+#ifdef __APPLE__
+ if(!strcmp(argv[1],"finder-cas"))opening=O_RDWR;
+#endif
+ int fd=open(argv[2],opening|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);if(fd<0)return result(-1,errno);
  struct stat st;if(fstat(fd,&st)!=0)return result(fd,errno);if(!S_ISREG(st.st_mode)&&!S_ISDIR(st.st_mode))return result(fd,EINVAL);
  if(!strcmp(argv[1],"list")&&argc==3){
   ssize_t n=LIST(fd,NULL,0);if(n<0&&(errno==ENOTSUP||errno==EOPNOTSUPP))return result(fd,0);
@@ -41,6 +91,9 @@ int main(int argc,char **argv){
   free(data);return result(fd,code);
  }
  char name[256];if(argc<4||!decode(argv[3],name))return result(fd,EINVAL);
+ #ifdef __APPLE__
+ if(!strcmp(argv[1],"finder-cas"))return finder_cas(fd,argc,argv,name);
+ #endif
  if(!strcmp(argv[1],"get")&&argc==4){
   ssize_t n=GET(fd,name,NULL,0);if(n<0)return result(fd,errno);if(n>MAX_VALUE)return result(fd,EOVERFLOW);
   char *data=malloc(n?(size_t)n:1);if(!data)return result(fd,ENOMEM);ssize_t actual=GET(fd,name,data,(size_t)n);int code=actual<0?errno:actual!=n?EAGAIN:0;
