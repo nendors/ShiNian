@@ -46,7 +46,7 @@ function registerIpc({
   let retryPendingTask = null,pdfSelection=null;
   const syncChoices={source:null,target:null};
   const syncSettings=()=>({...configStore.config,syncProtectedRoots:[...new Set([...(configStore.config.syncProtectedRoots||[]),...require('./cloud-files').syncRoots()])]});
-  const syncDeps={settings:syncSettings,history:()=>configStore.config.history,save:()=>configStore.save(),broadcast,trash:file=>shell.trashItem(file),cloudCheck:require('./cloud-files').findOnlineOnly,progress:reportProgress};
+  const syncDeps={settings:syncSettings,privateRoots:()=>[app.getPath('userData'),...(process.platform==='win32'?[process.env.SystemRoot,process.env.ProgramFiles,process.env['ProgramFiles(x86)']]:process.platform==='darwin'?['/System','/Library']:[]).filter(Boolean)],history:()=>configStore.config.history,save:()=>configStore.save(),broadcast,trash:file=>shell.trashItem(file),cloudCheck:require('./cloud-files').findOnlineOnly,progress:reportProgress};
   const incrementalSync=new(require('./incremental-sync').IncrementalSync)(syncDeps);
   const autoSyncJobs=new(require('./auto-sync-jobs').AutoSyncJobs)({...syncDeps,file:path.join(app.getPath('userData'),'.shinian-auto-sync.sqlite'),fileTasks,isQuitting,isRecoveryBlocked:()=>configStore.recoveryBlocked,onError:error=>runtimeLog?.write('error','files.auto-sync',error)});
   autoSyncJobs.start();app.once('will-quit',()=>autoSyncJobs.close());

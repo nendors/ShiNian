@@ -80,6 +80,11 @@ async function launch(){
  assert.equal(await c.eval('api.sftpRecoveryRetryInspect("invalid",1,true).then(()=>false,()=>true)'),true);
  assert.deepEqual((await c.eval('api.state()')).history.map(h=>h.id),saved.history.map(h=>h.id));
  mark('actual installed SFTP single-retry authorization and unknown-intent refusal');
+ const statusPage=await c.eval('api.nameReviewStatusPage(['+JSON.stringify(result.id)+'])');assert.equal(statusPage.readOnly,true);assert.equal(statusPage.rows.length,1);assert.notEqual(statusPage.rows[0].status,'unknown');
+ assert.equal(await c.eval("api.nameReviewStatusPage(['forged-candidate']).then(()=>false,()=>true)"),true);
+ assert.equal(await c.eval('api.incrementalSyncPreview(false).then(()=>false,()=>true)'),true);assert.equal(await c.eval('api.autoSyncAdd(15,true).then(()=>false,()=>true)'),true);
+ assert.deepEqual((await c.eval('api.state()')).history.map(h=>h.id),saved.history.map(h=>h.id));
+ mark('actual native package metadata status and unselected sync root authorization denial');
 
 
  let macBaseline=null;

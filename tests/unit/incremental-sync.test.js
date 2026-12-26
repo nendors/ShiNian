@@ -79,3 +79,34 @@ test('manual alternate copy refuses stale proof, competing alternate, case/type 
  await fs.unlink(alt.target);p=await f.sync.preview(f.source,f.target);alt=await f.sync.prepareConflict(p.token,'both.txt');await assert.rejects(f.sync.confirmConflict(alt.token,task,false),/无效/);await assert.rejects(fs.access(alt.target));
  await fs.mkdir(path.join(f.target,'type.txt'));await fs.writeFile(path.join(f.source,'type.txt'),'file');p=await f.sync.preview(f.source,f.target);assert.equal(p.rows.find(x=>x.relative==='type.txt').canKeepBoth,false);await assert.rejects(f.sync.prepareConflict(p.token,'type.txt'),/普通文件/);
 });
+
+test('manual sync rejects ambiguous aliases and client-private roots, and unknown local residency before any content work',async t=>{
+ const f=await fixture(t),{eligibleRoots,rootEvidence,rootProof,checkedRoots}=require('../../src/main/incremental-sync');
+ const src=path.join(f.source,'x.txt'),dest=path.join(f.target,'x.txt');await fs.writeFile(src,'keep original');
+ assert.throws(()=>eligibleRoots(f.source,f.source.toUpperCase(),[],[]),/不重叠/);
+ assert.throws(()=>eligibleRoots(f.source,f.target,[],[f.target.toUpperCase()]),/自动整理来源/);
+ const provider=path.join(f.root,'.SynologyWorkingDirectory');await fs.mkdir(provider);await fs.writeFile(path.join(provider,'private.txt'),'private');
+ await assert.rejects(f.sync.preview(provider,f.target),/客户端内部/);
+ f.sync.privateRoots=()=>[f.source.toUpperCase()];await assert.rejects(f.sync.preview(f.source,f.target),/应用或系统私有/);f.sync.privateRoots=()=>[];
+ let probes=[];f.sync.residency=async(files,recursive)=>{probes.push({files,recursive});return false;};
+ await assert.rejects(f.sync.preview(f.source,f.target),/本机状态未知/);
+ assert.deepEqual(probes,[{files:[f.source,f.target],recursive:true}]);assert.equal(f.saves(),0);await assert.rejects(fs.access(dest));
+ const a=rootEvidence(await rootProof(f.source)),b=rootEvidence(await rootProof(f.target));delete a.birthtimeNsExact;await assert.rejects(checkedRoots(f.source,f.target,{source:a,target:b}),/创建标记/);
+ assert.equal(await fs.readFile(src,'utf8'),'keep original');assert.equal(await fs.readFile(path.join(provider,'private.txt'),'utf8'),'private');
+});
+
+test('current residency is rechecked before confirm and before copying each path, preserving files and refusing uncertain state',async t=>{
+ const f=await fixture(t),source=path.join(f.source,'x.txt'),target=path.join(f.target,'x.txt');await fs.writeFile(source,'original');
+ let phase='preview';const checks=[];f.sync.residency=async(files,recursive)=>{checks.push({phase,files,recursive});return phase==='preview'||phase==='confirm-item'&&recursive;};
+ let p=await f.sync.preview(f.source,f.target);phase='offline';await assert.rejects(f.sync.confirm(p.token,task),/本机状态未知/);await assert.rejects(fs.access(target));assert.equal(f.saves(),0);
+ phase='preview';p=await f.sync.preview(f.source,f.target);phase='confirm-item';const result=await f.sync.confirm(p.token,task);assert.equal(result.blocked,1);assert.equal(result.copied,0);assert.ok(checks.some(c=>c.phase==='confirm-item'&&!c.recursive&&c.files.includes(source)));
+ assert.equal(await fs.readFile(source,'utf8'),'original');await assert.rejects(fs.access(target));
+});
+
+test('actual Windows metadata-only recursive preflight refuses a client-private descendant while ordinary direct file is resident',{skip:process.platform!=='win32'},async t=>{
+ const f=await fixture(t),{localResidency}=require('../../src/main/incremental-sync'),file=path.join(f.source,'ordinary.txt');await fs.writeFile(file,'local bytes');
+ assert.equal(await localResidency([f.source,f.target],true),true);assert.equal(await localResidency([file],false),true);
+ const privateDir=path.join(f.target,'.SynologyWorkingDirectory');await fs.mkdir(privateDir);await fs.writeFile(path.join(privateDir,'private.txt'),'never read body');
+ assert.equal(await localResidency([f.source,f.target],true),false);assert.equal(await localResidency([f.target],false),true);
+ await assert.rejects(f.sync.preview(f.source,f.target),/本机状态未知/);await assert.rejects(fs.access(path.join(f.target,'ordinary.txt')));assert.equal(await fs.readFile(file,'utf8'),'local bytes');
+});

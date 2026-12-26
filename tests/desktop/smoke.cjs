@@ -131,22 +131,26 @@ app.whenReady().then(async()=>{
       if(taskGroups.length!==2||taskGroups.some(task=>!task.id||task.summary.success!==1))throw new Error('History must aggregate completed tasks and omit previews');
       await main.webContents.executeJavaScript(`(async()=>{
         const tick=()=>new Promise(r=>setTimeout(r,20));
+        const waitFor=async(fn,label)=>{const until=Date.now()+5000;do{const value=fn();if(value)return value;await tick();}while(Date.now()<until);throw Error('History UI did not render expected state: '+label);};
+        const element=selector=>waitFor(()=>document.querySelector(selector),selector);
         const setVal=(el,v)=>{const proto=el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:el.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(el,v);el.dispatchEvent(new Event(el.tagName==='SELECT'?'change':'input',{bubbles:true}));};
-        document.querySelector('[data-tab=history]').click();await tick();document.querySelector('.filter-pill[data-filter="all"]').click();await tick();
-        const today=HistoryModel.dayKey(Date.now()),cell=document.querySelector('#activityCalendar rect[data-day="'+today+'"]');
-        if(!cell||!cell.getAttribute('aria-label').includes('2 个任务'))throw new Error('Heatmap must count tasks, not files');
-        cell.dispatchEvent(new MouseEvent('click',{bubbles:true}));await tick();if(document.getElementById('clearActivityDay').hidden)throw new Error('Heatmap day filter did not activate');
-        const emptyDay=[...document.querySelectorAll('#activityCalendar rect')].find(rect=>rect.getAttribute('aria-label').includes('0 个任务'));emptyDay.dispatchEvent(new MouseEvent('click',{bubbles:true}));await tick();
-        if(!document.getElementById('historyList').textContent.includes('暂无'))throw new Error('Heatmap date filter must apply to records');document.getElementById('clearActivityDay').click();await tick();
+        (await element('[data-tab=history]')).click();await waitFor(()=>document.querySelector('#history:not(.hidden)'),'history visible');
+        (await element('.filter-pill[data-filter="all"]')).click();await waitFor(()=>document.querySelector('.filter-pill[data-filter="all"].active'),'all filter active');
+        const today=HistoryModel.dayKey(Date.now()),cell=await element('#activityCalendar rect[data-day="'+today+'"]');
+        if(!cell.getAttribute('aria-label').includes('2 个任务'))throw new Error('Heatmap must count tasks, not files');
+        cell.dispatchEvent(new MouseEvent('click',{bubbles:true}));await waitFor(()=>{const el=document.getElementById('clearActivityDay');return el&&!el.hidden;},'heatmap day active');
+        const emptyDay=await waitFor(()=>[...document.querySelectorAll('#activityCalendar rect')].find(rect=>rect.getAttribute('aria-label').includes('0 个任务')),'empty day');emptyDay.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+        await waitFor(()=>document.getElementById('historyList')?.textContent.includes('暂无'),'empty history day');
+        (await element('#clearActivityDay')).click();await waitFor(()=>{const el=document.getElementById('clearActivityDay');return el?.hidden&&document.querySelectorAll('#historyList .task-history').length===2;},'day cleared, two collapsed tasks');
         if(document.querySelectorAll('#historyList .history-item').length)throw new Error('Collapsed history must defer file detail rendering');
-        const originalCalendar=document.querySelector('#activityCalendar svg');
-        const search=document.getElementById('historySearch');setVal(search,'PLAIN.txt');await tick();
+        const originalCalendar=await element('#activityCalendar svg');
+        const search=await element('#historySearch');setVal(search,'PLAIN.txt');
+        await waitFor(()=>document.querySelectorAll('#historyList .history-item').length===1&&document.querySelector('#historyList details')?.open,'one matching open detail');
         if(document.querySelector('#activityCalendar svg')!==originalCalendar)throw new Error('Searching records should reuse the heatmap');
-        if(document.querySelectorAll('#historyList .history-item').length!==1||!document.querySelector('#historyList details').open)throw new Error('Search must show only matching details and expand their task');
         const originalConfirm=window.confirm;window.confirm=()=>true;
-        try{document.querySelector('#historyList .history-item button').click();for(let n=0;n<100;n++){if((await api.state()).history.some(h=>h.source===${JSON.stringify(textSource)}&&h.undoneAt))break;await new Promise(r=>setTimeout(r,20));}}finally{window.confirm=originalConfirm;}
+        try{(await element('#historyList .history-item button')).click();for(let n=0;n<100;n++){if((await api.state()).history.some(h=>h.source===${JSON.stringify(textSource)}&&h.undoneAt))break;await tick();}}finally{window.confirm=originalConfirm;}
         if(!(await api.state()).history.some(h=>h.source===${JSON.stringify(textSource)}&&h.undoneAt))throw new Error('Undo from search result failed');
-        setVal(search,'');await tick();document.querySelector('[data-tab=overview]').click();await tick();
+        setVal(search,'');await tick();(await element('[data-tab=overview]')).click();await waitFor(()=>document.querySelector('#overview:not(.hidden)'),'overview visible');
       })()`);
       if(await fs.readFile(textSource,'utf8')!=='different plain file contents')throw new Error('Search undo did not restore original file');
       try{await fs.lstat(legacySource);throw new Error('旧版文件应先移动到归档位置');}catch(e){if(e.code!=='ENOENT')throw e;}
@@ -577,6 +581,13 @@ app.whenReady().then(async()=>{
       const repeated=await main.webContents.executeJavaScript('api.incrementalConflictPrepare('+JSON.stringify(plan.token)+',"both.txt")');
       if(!repeated.alreadyPresent||repeated.target!==alternate.target)throw Error('Existing verified conflict alternate not recognized');
       console.log('INCREMENTAL CONFLICT KEEP BOTH ACTUAL PASS');
+      const providerPrivate=path.join(folder,'.SynologyWorkingDirectory');await fs.mkdir(providerPrivate);const privateFile=path.join(providerPrivate,'keep-private.txt');await fs.writeFile(privateFile,'never copy this provider fixture');
+      const beforeGuard=(await main.webContents.executeJavaScript('api.state()')).history.map(h=>h.id);
+      dialog.showOpenDialog=async()=>({canceled:false,filePaths:[providerPrivate]});await main.webContents.executeJavaScript("api.incrementalSyncChoose('source')");
+      const refusal=await main.webContents.executeJavaScript("api.incrementalSyncPreview(false).then(()=>false,e=>String(e.message).includes('客户端内部'))");
+      const autoRefusal=await main.webContents.executeJavaScript("api.autoSyncAdd(15,true).then(()=>false,e=>String(e.message).includes('客户端内部'))");
+      if(!refusal||!autoRefusal||JSON.stringify((await main.webContents.executeJavaScript('api.state()')).history.map(h=>h.id))!==JSON.stringify(beforeGuard)||await fs.readFile(privateFile,'utf8')!=='never copy this provider fixture'||(await fs.readdir(incrementalTarget)).includes('keep-private.txt'))throw Error('Actual incremental private-root guard did not preserve file and history');
+      console.log('ACTUAL INCREMENTAL PRIVATE ROOT AND AUTO AUTHORIZATION DENIAL PASS');
 
 
     }finally{dialog.showOpenDialog=previousDialog;}

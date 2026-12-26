@@ -42,3 +42,10 @@ test('opt-in empty folder job persists setting and creates only new empty leaf d
  const f=await fixture(t);await fs.mkdir(path.join(f.source,'a','empty'),{recursive:true});await fs.writeFile(path.join(f.source,'in-progress.part'),'partial');
  const [job]=await f.svc.add(f.source,f.target,15,true,true);assert.equal(job.includeEmptyFolders,true);f.restart();assert.equal(f.svc.list()[0].includeEmptyFolders,true);f.svc.runSoon(job.id);const r=await f.svc.tick();assert.equal(r.copiedFolders,1);assert.equal(r.counts.ignored,1);assert.deepEqual(await fs.readdir(path.join(f.target,'a','empty')),[]);await assert.rejects(fs.access(path.join(f.target,'in-progress.part')));assert.equal(await fs.readFile(path.join(f.source,'in-progress.part'),'utf8'),'partial');
 });
+
+test('legacy auto-sync root proof without exact birth marker stops and retains job and history for explicit re-selection',async t=>{
+ const f=await fixture(t);await fs.writeFile(path.join(f.source,'future.txt'),'safe');const [job]=await f.svc.add(f.source,f.target,15,true);
+ f.svc.close();const db=new DatabaseSync(f.file),r=db.prepare('SELECT source_proof FROM jobs WHERE id=?').get(job.id),proof=JSON.parse(r.source_proof);assert.ok(proof.birthtimeNsExact);delete proof.birthtimeNsExact;db.prepare('UPDATE jobs SET source_proof=?,next_run=0 WHERE id=?').run(JSON.stringify(proof),job.id);db.close();
+ f.restart();assert.equal(await f.svc.tick(),null);const saved=f.svc.list()[0];assert.equal(saved.id,job.id);assert.equal(saved.enabled,false);assert.equal(saved.status,'blocked');assert.match(saved.lastResult.reason,/创建标记/);
+ await assert.rejects(f.svc.toggle(job.id,true),/创建标记/);assert.equal(f.history.length,0);await assert.rejects(fs.access(path.join(f.target,'future.txt')));assert.equal(await fs.readFile(path.join(f.source,'future.txt'),'utf8'),'safe');
+});

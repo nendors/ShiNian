@@ -3,24 +3,38 @@
 // and overwrites only a previously managed, content-identical destination
 // when user chose that policy. All file writes reuse verified transactions.
 const path=require('node:path'),{randomUUID,createHash}=require('node:crypto'),fs=require('./filesystem');
-const {pathKey,samePath}=require('../shared/path-key'),{contains,intersectsProtected}=require('./sync-protection');
-const {hasRecoveryPath,isTemporaryName}=require('./temporary-files'),{sameIdentity,sameRevision,sameContentRevision,optionalStat,changedError}=require('./safe-install');
+const {pathKey,samePath}=require('../shared/path-key'),{contains,protectionContains,hasSyncPrivatePath,intersectsProtected}=require('./sync-protection');
+const {hasRecoveryPath,isTemporaryName}=require('./temporary-files'),{hasExactIdentity,sameIdentity,sameRevision,sameContentRevision,optionalStat,changedError}=require('./safe-install');
 const {checkedParent,recheck,finalizeVerifiedCopy}=require('./verified-copy'),{finalizeOverwrite}=require('./verified-overwrite'),{execute}=require('./organizer');
 const {proofOf}=require('./recovery-format'),taskHistory=require('../shared/task-history');
+const {readAttributes,isStrictUnknown,isOnlineOnly}=require('./cloud-files');
 const LIMIT=10000;
 const fail=message=>Object.assign(Error('增量同步：'+message),{code:'INCREMENTAL_SYNC_INVALID'});
 const key=relative=>relative.normalize('NFC').toLowerCase();
 const pairId=(source,target)=>createHash('sha256').update(JSON.stringify([pathKey(source),pathKey(target)])).digest('hex');
-function eligibleRoots(source,target,protectedRoots,watchRoots){
- if(!path.isAbsolute(source)||!path.isAbsolute(target)||contains(source,target)||contains(target,source)||hasRecoveryPath(source)||hasRecoveryPath(target))throw fail('来源与目标须为不重叠的独立本地目录');
+function eligibleRoots(source,target,protectedRoots,watchRoots,privateRoots=[]){
+ if(typeof source!=='string'||typeof target!=='string'||!path.isAbsolute(source)||!path.isAbsolute(target)||/[\x00-\x1f]/.test(source+target)||process.platform==='win32'&&([source,target].some(p=>p.startsWith('\\\\'))))throw fail('仅支持明确选择的本机绝对目录');
+ if(hasSyncPrivatePath(source)||hasSyncPrivatePath(target))throw fail('同步客户端内部目录不参与增量同步，保留原件');
+ if(privateRoots.some(root=>typeof root==='string'&&path.isAbsolute(root)&&[source,target].some(p=>protectionContains(root,p)||protectionContains(p,root))))throw fail('应用或系统私有目录不参与增量同步，保留原件');
+ if(protectionContains(source,target)||protectionContains(target,source)||hasRecoveryPath(source)||hasRecoveryPath(target))throw fail('来源与目标须为不重叠的独立本地目录（包括疑似名称别名）');
  if(source===path.parse(source).root||target===path.parse(target).root)throw fail('不支持整个磁盘根目录');
- if(intersectsProtected(source,protectedRoots)||intersectsProtected(target,protectedRoots))throw fail('同步保护目录不参与增量覆盖；使用安全归档功能');
- if(watchRoots.some(root=>contains(target,root)||contains(root,target)))throw fail('增量目标不能位于自动整理来源内或包含来源，避免重复触发');
+ if(intersectsProtected(source,protectedRoots)||intersectsProtected(target,protectedRoots))throw fail('同步保护或客户端内部目录不参与增量覆盖；使用安全归档功能');
+ if(watchRoots.some(root=>protectionContains(target,root)||protectionContains(root,target)))throw fail('增量目标不能位于自动整理来源内或包含来源，避免重复触发');
 }
-async function rootProof(root){const st=await fs.lstat(root);if(!st.isDirectory()||st.isSymbolicLink())throw fail('选择目录不是实际普通目录');await checkedParent(path.join(root,'_'));return st;}
+const validRoot=s=>hasExactIdentity(s)&&typeof s.birthtimeNsExact==='string'&&/^\d{1,24}$/.test(s.birthtimeNsExact)&&BigInt(s.birthtimeNsExact)>0n;
+const sameRoot=(a,b)=>validRoot(a)&&validRoot(b)&&sameIdentity(a,b)&&a.birthtimeNsExact===b.birthtimeNsExact;
+const rootEvidence=s=>({...proofOf(s),birthtimeNsExact:s.birthtimeNsExact});
+async function rootProof(root){const parents=await checkedParent(path.join(root,'_')),st=await fs.lstat(root);if(!st.isDirectory()||st.isSymbolicLink()||!validRoot(st))throw fail('选择目录不是身份可核验的普通目录');await recheck(parents);if(!sameRoot(st,await fs.lstat(root)))throw fail('目录身份已经变化');return st;}
 async function checkedRoots(source,target,expected){
- if(!sameIdentity(expected.source,await rootProof(source))||!sameIdentity(expected.target,await rootProof(target)))throw fail('来源或目标目录已替换，请重新预览');
+ const a=await rootProof(source),b=await rootProof(target);
+ if(!validRoot(expected.source)||!validRoot(expected.target))throw fail('原登记缺少可靠创建标记，请重新选择并预览（旧自动任务须重新添加）');
+ if(!sameRoot(expected.source,a)||!sameRoot(expected.target,b)||sameIdentity(a,b))throw fail('来源或目标目录已替换，请重新选择并预览');
 }
+async function localResidency(files,recursive=false){
+ if(process.platform!=='win32')return true;
+ try{const attrs=await readAttributes(files,{recursiveDirectories:recursive,timeoutMs:recursive?20000:5000});return attrs.length===files.length&&attrs.every(n=>!isStrictUnknown(n)&&!isOnlineOnly(n));}catch{return false;}
+}
+async function requireResidency(residency,files,recursive=false){if(!await residency(files,recursive))throw fail('目录或文件仅在线、存在重解析点或本机状态未知，保留原件');}
 async function inventory(root){
  const rows=await fs.treeSnapshot(root);if(rows.length>LIMIT+1)throw fail('单个目录超过1万项，请拆分同步');
  const map=new Map();
@@ -28,20 +42,31 @@ async function inventory(root){
  return map;
 }
 async function inspectFile(file,expected){
- const stat=await fs.lstat(file);
- if(!stat.isFile()||stat.isSymbolicLink()||expected&&!sameRevision(stat,expected))throw changedError(file);
- const fingerprint=await fs.fingerprint(file);
- if(!sameRevision(stat,await fs.lstat(file)))throw changedError(file);
+ const parents=await checkedParent(file),stat=await fs.lstat(file);
+ if(!stat.isFile()||stat.isSymbolicLink()||!hasExactIdentity(stat)||expected&&!sameRevision(stat,expected))throw changedError(file);
+ await recheck(parents);const fingerprint=await fs.fingerprint(file);
+ await recheck(parents);const after=await fs.lstat(file);
+ if(!sameRevision(stat,after)||stat.birthtimeNsExact!==after.birthtimeNsExact)throw changedError(file);
  return{stat,fingerprint};
+}
+async function inspectEmptyDirectory(file,expected){
+ const parents=await checkedParent(path.join(file,'_')),st=await fs.lstat(file);
+ if(!st.isDirectory()||st.isSymbolicLink()||!validRoot(st)||expected&&!sameRevision(st,expected)||(await fs.readdir(file)).length)throw changedError(file);
+ await recheck(parents);const fingerprint=await fs.fingerprint(file);
+ await recheck(parents);const after=await fs.lstat(file);
+ if(!sameRevision(st,after)||st.birthtimeNsExact!==after.birthtimeNsExact)throw changedError(file);
+ return {stat:st,fingerprint};
 }
 function targetRelativeSafe(rel){return rel.split(path.sep).every(n=>n&&n!=='.'&&n!=='..'&&!/[<>:"/\\|?*\x00-\x1f]/.test(n)&&!/[. ]$/.test(n)&&! /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(n));}
 function managed(history,pair){
  const found=new Map();for(const h of history){if(h.localSync?.pair!==pair||h.error||h.skipped||h.undoneAt||h.replacedAt||!h.localSync.targetProof)continue;const k=key(h.localSync.relative);if(!found.has(k))found.set(k,h);}return found;
 }
-async function buildSyncPlan(source,target,{history=[],overwriteManaged=false,includeEmptyFolders=false,reviewExtras=false,protectedRoots=[],watchRoots=[],cloudCheck=async()=>new Set(),progress=()=>{},guard=null}={}){
+async function buildSyncPlan(source,target,{history=[],overwriteManaged=false,includeEmptyFolders=false,reviewExtras=false,protectedRoots=[],watchRoots=[],privateRoots=[],cloudCheck=async()=>new Set(),progress=()=>{},guard=null,residency=localResidency}={}){
  if(typeof source!=='string'||typeof target!=='string'||!path.isAbsolute(source)||!path.isAbsolute(target))throw fail('必须明确选择两个绝对目录');
  source=path.resolve(source);target=path.resolve(target);
- if(guard)await guard();eligibleRoots(source,target,protectedRoots,watchRoots);const roots={source:await rootProof(source),target:await rootProof(target)};
+ if(guard)await guard();eligibleRoots(source,target,protectedRoots,watchRoots,privateRoots);const roots={source:await rootProof(source),target:await rootProof(target)};
+ if(sameIdentity(roots.source,roots.target))throw fail('来源与目标实际相同');
+ await requireResidency(residency,[source,target],true);
  if((await cloudCheck([source,target],{strictRoots:protectedRoots})).size)throw fail('目录包含仅在线内容或同步状态未知，保留原件');
  const [from,to]=await Promise.all([inventory(source),inventory(target)]),pair=pairId(source,target),previous=managed(history,pair),rows=[];const nonemptyParents=new Set([...from.values()].map(row=>key(path.dirname(row.relative))));
  for(const [k,entry] of from){
@@ -58,7 +83,7 @@ async function buildSyncPlan(source,target,{history=[],overwriteManaged=false,in
   else if(directory&&other)status='same',reason='目标已有目录及可能的内容，全部保留';
   else{
    try{
-    if(directory){const st=await fs.lstat(a);if(!st.isDirectory()||st.isSymbolicLink()||!sameRevision(st,entry)|| (await fs.readdir(a)).length)throw changedError(a);const fingerprint=await fs.fingerprint(a);if(!sameRevision(st,await fs.lstat(a)))throw changedError(a);actual={stat:st,fingerprint};}else actual=await inspectFile(a,entry);
+    actual=directory?await inspectEmptyDirectory(a,entry):await inspectFile(a,entry);
     if(other){destination=await inspectFile(b,other);const managedRecord=previous.get(k);
      if(actual.fingerprint===destination.fingerprint)status='same';
      else if(overwriteManaged&&managedRecord&&sameContentRevision(destination.stat,managedRecord.localSync.targetProof)&&destination.fingerprint===managedRecord.localSync.targetFingerprint)status='update',reason='上次受管目标身份和内容未变，保留旧版到回收站';
@@ -103,10 +128,10 @@ function summarize(plan){
  return counts;
 }
 class IncrementalSync{
- constructor({settings,history,save,broadcast=()=>{},trash,cloudCheck,progress=()=>{},guard=null}){
-  this.settings=settings;this.history=history;this.save=save;this.broadcast=broadcast;this.trash=trash;this.cloudCheck=cloudCheck;this.progress=progress;this.guard=guard;this.plan=null;this.conflictPlan=null;
+ constructor({settings,history,save,broadcast=()=>{},trash,cloudCheck,progress=()=>{},guard=null,residency=localResidency,privateRoots=()=>[]}){
+  this.settings=settings;this.history=history;this.save=save;this.broadcast=broadcast;this.trash=trash;this.cloudCheck=cloudCheck;this.progress=progress;this.guard=guard;this.residency=residency;this.privateRoots=privateRoots;this.plan=null;this.conflictPlan=null;
  }
- options(overwriteManaged,includeEmptyFolders=false){const cfg=this.settings();return{history:this.history(),overwriteManaged,includeEmptyFolders,protectedRoots:cfg.syncProtectedRoots||[],watchRoots:cfg.watches||[],cloudCheck:this.cloudCheck,progress:this.progress,guard:this.guard};}
+ options(overwriteManaged,includeEmptyFolders=false){const cfg=this.settings();return{history:this.history(),overwriteManaged,includeEmptyFolders,protectedRoots:cfg.syncProtectedRoots||[],watchRoots:cfg.watches||[],privateRoots:this.privateRoots(),cloudCheck:this.cloudCheck,progress:this.progress,guard:this.guard,residency:this.residency};}
  async preview(source,target,overwriteManaged=false,includeEmptyFolders=false,reviewExtras=!this.guard){
   this.conflictPlan=null;const plan=await buildSyncPlan(source,target,{...this.options(overwriteManaged===true,includeEmptyFolders===true),reviewExtras:reviewExtras===true});this.plan={...plan,token:randomUUID(),expires:Date.now()+600000};return this.page(this.plan.token,0);
  }
@@ -119,7 +144,7 @@ class IncrementalSync{
   if(this.guard||!plan||plan.token!==token||Date.now()>plan.expires)throw fail('手动冲突预览已失效');
   const row=plan.rows.find(r=>r.relative===relative&&r.status==='conflict'&&!r.directory&&r.actual&&r.destination&&r.actual.fingerprint!==r.destination.fingerprint);
   if(!row)throw fail('仅支持已核验的同名不同内容普通文件，不处理路径或类型冲突');
-  const cfg=this.options(false);eligibleRoots(plan.source,plan.target,cfg.protectedRoots,cfg.watchRoots);await checkedRoots(plan.source,plan.target,plan.roots);
+  const cfg=this.options(false);eligibleRoots(plan.source,plan.target,cfg.protectedRoots,cfg.watchRoots,cfg.privateRoots);await checkedRoots(plan.source,plan.target,plan.roots);
   const parsed=path.parse(row.target),leaf=parsed.name+' (来源副本 '+row.actual.fingerprint.slice(0,12)+')'+parsed.ext,target=path.join(parsed.dir,leaf);
   if(leaf.length>240||target.length>32760||!targetRelativeSafe(path.relative(plan.target,target))||!contains(plan.target,target))throw fail('副本名称过长或不兼容，请人工处理');
   const p={plan,row,target,expires:Math.min(plan.expires,Date.now()+120000),token:randomUUID()};
@@ -127,14 +152,15 @@ class IncrementalSync{
   const siblings=await fs.readdir(parsed.dir),existing=siblings.find(n=>key(n)===key(leaf));
   if(existing){
    if(existing!==leaf)throw fail('副本存在大小写或Unicode冲突，保留所有文件');
-   const prior=await inspectFile(target);if(prior.fingerprint!==row.actual.fingerprint)throw fail('副本同名且内容不同，不覆盖');
+   await requireResidency(this.residency,[target]);const prior=await inspectFile(target);if(prior.fingerprint!==row.actual.fingerprint)throw fail('副本同名且内容不同，不覆盖');
    await this.validateConflict(p);return{alreadyPresent:true,source:row.source,originalTarget:row.target,target};
   }
   this.conflictPlan=p;return{token:p.token,source:row.source,originalTarget:row.target,target,alreadyPresent:false};
  }
  async validateConflict(p){
-  const {plan,row,target}=p,cfg=this.options(false);eligibleRoots(plan.source,plan.target,cfg.protectedRoots,cfg.watchRoots);await checkedRoots(plan.source,plan.target,plan.roots);
+  const {plan,row,target}=p,cfg=this.options(false);eligibleRoots(plan.source,plan.target,cfg.protectedRoots,cfg.watchRoots,cfg.privateRoots);await checkedRoots(plan.source,plan.target,plan.roots);
   if(this.cloudCheck&&(await this.cloudCheck([row.source,row.target],{strictRoots:cfg.protectedRoots})).size)throw fail('文件当前状态未知');
+  await requireResidency(this.residency,[row.source,row.target,path.dirname(row.source),path.dirname(row.target)]);
   const parents=await checkedParent(row.target),sourceParents=await checkedParent(row.source);
   const [source,original]=await Promise.all([inspectFile(row.source,row.actual.stat),inspectFile(row.target,row.destination.stat)]);
   if(source.fingerprint!==row.actual.fingerprint||original.fingerprint!==row.destination.fingerprint||!samePath(path.dirname(target),path.dirname(row.target)))throw fail('冲突来源或原目标已变化，保留所有文件');
@@ -155,7 +181,7 @@ class IncrementalSync{
  }
  async confirm(token,task){
   const plan=this.plan;this.plan=null;this.conflictPlan=null;if(!plan||plan.token!==token||Date.now()>plan.expires)throw fail('预览已失效');
-  if(this.guard)await this.guard();const options=this.options(plan.overwriteManaged);eligibleRoots(plan.source,plan.target,options.protectedRoots,options.watchRoots);await checkedRoots(plan.source,plan.target,plan.roots);
+  if(this.guard)await this.guard();const options=this.options(plan.overwriteManaged);eligibleRoots(plan.source,plan.target,options.protectedRoots,options.watchRoots,options.privateRoots);await checkedRoots(plan.source,plan.target,plan.roots);await requireResidency(this.residency,[plan.source,plan.target],true);
   const result={counts:summarize(plan),extraBreakdown:plan.extraBreakdown,copied:0,copiedFolders:0,updated:0,blocked:0,failures:[]};let completed=[];
   const saveBatch=async()=>{
    if(!completed.length)return;
@@ -172,9 +198,12 @@ class IncrementalSync{
    if(this.guard)try{await this.guard();}catch(e){if(e.code==='AUTO_SYNC_PAUSED')result.paused=true;else{result.blocked++;result.failures.push({relative:row.relative,reason:e.message});}break;}
    this.progress('正在增量同步 '+row.relative,{phase:'copying',source:row.source,processed:result.copied+result.updated+result.blocked,total:result.counts.add+result.counts.update});
    try{
-    await checkedRoots(plan.source,plan.target,plan.roots);const cfg=this.options(plan.overwriteManaged);eligibleRoots(plan.source,plan.target,cfg.protectedRoots,cfg.watchRoots);
+    await checkedRoots(plan.source,plan.target,plan.roots);const cfg=this.options(plan.overwriteManaged);eligibleRoots(plan.source,plan.target,cfg.protectedRoots,cfg.watchRoots,cfg.privateRoots);
     if(this.cloudCheck&&(await this.cloudCheck([row.source],{strictRoots:cfg.protectedRoots})).size)throw fail('来源已仅在线或同步状态未知');
-    const validateSource=async()=>{if(this.guard)await this.guard();if(!sameRevision(row.actual.stat,await fs.lstat(row.source))||row.directory&&(await fs.readdir(row.source)).length||await fs.fingerprint(row.source)!==row.actual.fingerprint)throw changedError(row.source);};
+    const validateSource=async()=>{if(this.guard)await this.guard();const live=this.options(plan.overwriteManaged);eligibleRoots(plan.source,plan.target,live.protectedRoots,live.watchRoots,live.privateRoots);
+     await requireResidency(this.residency,[row.source,path.dirname(row.source),...(row.status==='update'?[row.target,path.dirname(row.target)]:[])]);
+     const actual=row.directory?await inspectEmptyDirectory(row.source,row.actual.stat):await inspectFile(row.source,row.actual.stat);
+     if(actual.stat.birthtimeNsExact!==row.actual.stat.birthtimeNsExact||actual.fingerprint!==row.actual.fingerprint)throw changedError(row.source);};
     await validateSource();
     const current=await optionalStat(fs,row.target);
     if(row.status==='add'&&current||row.status==='update'&&!sameRevision(row.destination.stat,current))throw changedError(row.target);
@@ -189,4 +218,4 @@ class IncrementalSync{
   await saveBatch();return result;
  }
 }
-module.exports={buildSyncPlan,summarize,IncrementalSync,eligibleRoots,rootProof,checkedRoots};
+module.exports={buildSyncPlan,summarize,IncrementalSync,eligibleRoots,rootProof,checkedRoots,rootEvidence,localResidency,requireResidency};

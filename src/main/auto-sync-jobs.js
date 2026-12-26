@@ -2,13 +2,13 @@
 // User-configured local additive schedules. No default jobs, no remote
 // deletion/overwrite, no execution on replaced roots, no blind crash replay.
 const path=require('node:path'),native=require('node:fs'),{DatabaseSync}=require('node:sqlite'),{randomUUID}=require('node:crypto');
-const {IncrementalSync,eligibleRoots,rootProof,checkedRoots}=require('./incremental-sync'),{proofOf}=require('./recovery-format'),{hasExactIdentity,sameIdentity}=require('./safe-install'),{isPaused}=require('./watch-pause'),{samePath}=require('../shared/path-key');
+const {IncrementalSync,eligibleRoots,rootProof,checkedRoots,rootEvidence,localResidency,requireResidency}=require('./incremental-sync'),{hasExactIdentity,sameIdentity}=require('./safe-install'),{isPaused}=require('./watch-pause'),{samePath}=require('../shared/path-key');
 const intervals=new Set([15,30,60,120,360,1440]);
 const fail=(message,code='AUTO_SYNC_INVALID')=>Object.assign(Error('自动增量同步：'+message),{code});
 const paused=()=>fail('全局/目录/任务已暂停或正在退出','AUTO_SYNC_PAUSED');
 class AutoSyncJobs{
- constructor({file,settings,history,save,broadcast=()=>{},trash,cloudCheck,progress=()=>{},fileTasks,isQuitting=()=>false,isRecoveryBlocked=()=>false,now=()=>Date.now(),onError=()=>{}}){
-  Object.assign(this,{file,settings,history,save,broadcast,trash,cloudCheck,progress,fileTasks,isQuitting,isRecoveryBlocked,now,onError});this.db=null;this.active=null;this.timer=null;this.closed=false;
+ constructor({file,settings,history,save,broadcast=()=>{},trash,cloudCheck,progress=()=>{},fileTasks,isQuitting=()=>false,isRecoveryBlocked=()=>false,now=()=>Date.now(),onError=()=>{},residency=localResidency,privateRoots=()=>[]}){
+  Object.assign(this,{file,settings,history,save,broadcast,trash,cloudCheck,progress,fileTasks,isQuitting,isRecoveryBlocked,now,onError,residency,privateRoots});this.db=null;this.active=null;this.timer=null;this.closed=false;
  }
  open(create=false){
   if(this.closed)throw fail('任务库已关闭');if(this.db)return this.db;
@@ -27,17 +27,17 @@ class AutoSyncJobs{
   if(confirmed!==true||!intervals.has(interval)||typeof includeEmptyFolders!=='boolean')throw fail('需要明确确认仅新增任务及有效检查间隔');
   if(typeof source!=='string'||typeof target!=='string'||!path.isAbsolute(source)||!path.isAbsolute(target)||/[\x00-\x1f]/.test(source+target)||process.platform==='win32'&&(/^\\\\/.test(source)||/^\\\\/.test(target)))throw fail('仅支持明确选择的本机绝对目录');
   source=path.resolve(source);target=path.resolve(target);const cfg=this.settings();
-  eligibleRoots(source,target,cfg.syncProtectedRoots||[],cfg.watches||[]);
+  eligibleRoots(source,target,cfg.syncProtectedRoots||[],cfg.watches||[],this.privateRoots());
   const [a,b]=await Promise.all([rootProof(source),rootProof(target)]);if(!hasExactIdentity(a)||!hasExactIdentity(b)||sameIdentity(a,b))throw fail('目录身份不可核验或实际相同');
   if(this.cloudCheck&&(await this.cloudCheck([source,target],{strictRoots:cfg.syncProtectedRoots||[]})).size)throw fail('目录含仅在线或未知状态，不能授权后台同步');
-  await checkedRoots(source,target,{source:a,target:b});
+  await requireResidency(this.residency,[source,target],true);await checkedRoots(source,target,{source:a,target:b});
   const db=this.open(true);const all=db.prepare('SELECT source,target FROM jobs').all();if(all.length>=32)throw fail('最多32项本机任务');
-  const {contains}=require('./sync-protection');if(all.some(r=>[r.source,r.target].some(root=>[source,target].some(p=>contains(root,p)||contains(p,root)))))throw fail('任务与已有自动同步目录重叠，避免循环或重复');
-  const id=randomUUID(),now=this.now();db.prepare('INSERT INTO jobs(id,source,target,source_proof,target_proof,interval_minutes,enabled,next_run,last_run,status,last_result,created_at,empty_folders) VALUES(?,?,?,?,?,?,1,?,NULL,?,NULL,?,?)').run(id,source,target,JSON.stringify(proofOf(a)),JSON.stringify(proofOf(b)),interval,now+interval*60000,'scheduled',now,includeEmptyFolders?1:0);return this.list();
+  const {protectionContains}=require('./sync-protection');if(all.some(r=>[r.source,r.target].some(root=>[source,target].some(p=>protectionContains(root,p)||protectionContains(p,root)))))throw fail('任务与已有自动同步目录重叠，避免循环或重复');
+  const id=randomUUID(),now=this.now();db.prepare('INSERT INTO jobs(id,source,target,source_proof,target_proof,interval_minutes,enabled,next_run,last_run,status,last_result,created_at,empty_folders) VALUES(?,?,?,?,?,?,1,?,NULL,?,NULL,?,?)').run(id,source,target,JSON.stringify(rootEvidence(a)),JSON.stringify(rootEvidence(b)),interval,now+interval*60000,'scheduled',now,includeEmptyFolders?1:0);return this.list();
  }
  async toggle(id,enabled){
   if(typeof enabled!=='boolean')throw fail('无效的启停设置');const row=this.row(id);if(!row)throw fail('任务不存在');
-  if(enabled){const cfg=this.settings();eligibleRoots(row.source,row.target,cfg.syncProtectedRoots||[],cfg.watches||[]);await checkedRoots(row.source,row.target,{source:JSON.parse(row.source_proof),target:JSON.parse(row.target_proof)});
+  if(enabled){const cfg=this.settings();eligibleRoots(row.source,row.target,cfg.syncProtectedRoots||[],cfg.watches||[],this.privateRoots());await checkedRoots(row.source,row.target,{source:JSON.parse(row.source_proof),target:JSON.parse(row.target_proof)});
    if(this.active===id)throw fail('等待本次任务结束再启用');if(this.open().prepare("UPDATE jobs SET enabled=1,status='scheduled',next_run=? WHERE id=?").run(this.now()+row.interval_minutes*60000,id).changes!==1)throw fail('任务已变化');
   }else this.open().prepare("UPDATE jobs SET enabled=0,status=CASE WHEN status='running' THEN status ELSE 'paused' END WHERE id=?").run(id);
   return this.list();
@@ -46,7 +46,7 @@ class AutoSyncJobs{
  runSoon(id){if(this.active===id)throw fail('任务已在执行');const row=this.row(id);if(!row?.enabled)throw fail('任务未启用');this.open().prepare('UPDATE jobs SET next_run=? WHERE id=?').run(this.now(),id);return this.list();}
  checkAllowed(row){
   const cfg=this.settings();if(this.closed||this.isQuitting()||this.isRecoveryBlocked()||cfg.paused||!this.row(row.id)?.enabled||isPaused(row.source,cfg.pausedWatchRoots||[])||isPaused(row.target,cfg.pausedWatchRoots||[]))throw paused();
-  eligibleRoots(row.source,row.target,cfg.syncProtectedRoots||[],cfg.watches||[]);
+  eligibleRoots(row.source,row.target,cfg.syncProtectedRoots||[],cfg.watches||[],this.privateRoots());
  }
  start(){if(this.timer||this.closed)return;this.timer=setInterval(()=>this.tick().catch(this.onError),30000);this.timer.unref?.();}
  close(){clearInterval(this.timer);this.timer=null;this.closed=true;if(this.db){this.db.close();this.db=null;}}
@@ -62,7 +62,7 @@ class AutoSyncJobs{
    const roots={source:JSON.parse(row.source_proof),target:JSON.parse(row.target_proof)};
    const guard=async()=>{this.checkAllowed(row);await checkedRoots(row.source,row.target,roots);};
    try{
-    await guard();const instance=new IncrementalSync({settings:this.settings,history:this.history,save:this.save,broadcast:this.broadcast,trash:this.trash,cloudCheck:this.cloudCheck,progress:this.progress,guard});
+    await guard();const instance=new IncrementalSync({settings:this.settings,history:this.history,save:this.save,broadcast:this.broadcast,trash:this.trash,cloudCheck:this.cloudCheck,progress:this.progress,guard,residency:this.residency,privateRoots:this.privateRoots});
     const plan=await instance.preview(row.source,row.target,false,Boolean(row.empty_folders));await guard();
     const result=plan.counts.add?await instance.confirm(plan.token,this.fileTasks.current):{counts:plan.counts,copied:0,updated:0,blocked:0};
     const enabled=this.row(row.id)?.enabled;const status=result.blocked?'blocked':result.paused||!enabled?'paused':plan.counts.conflict?'conflicts':'completed';
