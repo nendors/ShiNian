@@ -143,7 +143,8 @@ test('explicit SFTP recovery creates one durably recorded fresh upload, preserve
 test('failed SFTP fresh retry against occupied final makes no new remote write and durable attempt refuses replay',async t=>{
  const f=await fixture(t,{race:true}),{WorkflowJournal}=require('../../src/main/workflow-journal'),{lstatExact}=require('../../src/main/exact-stat'),{retryRecovery}=require('../../src/main/sftp-recovery');let intent;
  await assert.rejects(uploadSftp(f.file,f.profile,{prepare:async x=>intent=x}));const db=path.join(f.root,'retry.sqlite'),journal=new WorkflowJournal(db);
- t.after(()=>journal.close());const item={source:f.file,ruleId:'test-rule',workflowPlan:{ruleVersion:'v1',steps:[{type:'sftp',profileId:'fixture',confirmExternal:true}]}},stat=await lstatExact(f.file);stat.workflowFingerprint='0'.repeat(64);
+ // The fixture removes its directory in its first after-hook. Close SQLite before that removal, including on Windows.
+ f.cleanup.push(()=>journal.close());const item={source:f.file,ruleId:'test-rule',workflowPlan:{ruleVersion:'v1',steps:[{type:'sftp',profileId:'fixture',confirmExternal:true}]}},stat=await lstatExact(f.file);stat.workflowFingerprint='0'.repeat(64);
  const begun=journal.begin(item,stat),run=begun.id;const rows=[{index:0,type:'primary',status:'completed'},{index:1,type:'sftp',status:'failed',input:f.file,remoteIntent:intent}];journal.update(run,'running',0,rows);journal.update(run,'failed',1,rows);
  const profiles={info:()=>({url:f.profile.url}),credentials:async()=>f.profile},opts={confirmed:true,residency:async()=>true};
  await assert.rejects(retryRecovery(journal,run,1,profiles,opts),/已存在/);const retry=journal.sftpRetry(run,1);assert.equal(retry.state,'failed');assert.equal(retry.intent,null);assert.equal(f.state.opens,1);assert.equal(f.state.renames,1);
