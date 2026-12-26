@@ -1,5 +1,5 @@
 'use strict';
-// Private append-only Finder edit records. No IPC exposure yet; record an
+// Private append-only Finder edit records. Only opaque results leave the journal; record an
 // exact durable intent BEFORE the native mutation. A partial/uncertain
 // operation is never replayed, even if the current bytes appear correct.
 const fs=require('node:fs/promises'),path=require('node:path'),{constants}=require('node:fs'),{createHash}=require('node:crypto');
@@ -79,10 +79,10 @@ class FinderEditJournal {
   await this.write(id,'committed',{post:proof(st),fingerprint:after.hash});
   return{eventId:id,status:'committed',fingerprint:after.hash};
  }
- async undo(id,{confirmNative=false}={}){
+ async undo(id,{confirmNative=false,expectedFile=null,expectedFingerprint=null}={}){
   if(process.platform!=='darwin'||confirmNative!==true)throw fail('需要明确原生撤销授权');
   await this.ensure();const i=await this.read(id,'intent'),c=await this.read(id,'committed');if(!i||!c)throw fail('没有完整成功证据，禁止自动恢复');
-  validIntent(i);if(!sameProof(i.pre,validIdentity(c.post),false)||!HEX.test(c.fingerprint))throw fail('成功指纹无效');
+  validIntent(i);if(expectedFile!==null&&i.file!==expectedFile||expectedFingerprint!==null&&c.fingerprint!==expectedFingerprint||!sameProof(i.pre,validIdentity(c.post),false)||!HEX.test(c.fingerprint))throw fail('成功指纹或历史文件无效');
   if(await this.read(id,'undo-intent'))throw fail('撤销已经登记，禁止自动重试');
   const st=await lstatExact(i.file);if(!sameProof(c.post,proof(st)))throw fail('文件或元数据已经变化，不覆盖');
   const before=await this.evidence(i.file,st,i.attr);if(before.content!==i.content||before.otherAttrs!==i.otherAttrs||before.hash!==c.fingerprint)throw fail('文件或元数据已经变化，不覆盖');
@@ -93,4 +93,7 @@ class FinderEditJournal {
   return{eventId:id,status:'undone',fingerprint:after.hash};
  }
 }
-module.exports={FinderEditJournal};
+let instance=null;
+function configureFinderEditJournal(root){instance=new FinderEditJournal(root);}
+function getFinderEditJournal(){if(!instance)throw fail('私有登记尚未配置');return instance;}
+module.exports={FinderEditJournal,configureFinderEditJournal,getFinderEditJournal};

@@ -54,6 +54,7 @@ async function preflightWorkflow(item,roots=[],notifyWorkflow,watchRoots=[],desk
   }else if(step.type==='tags'&&process.platform!=='darwin')throw Error('Finder标签尚不适用于当前平台');
   else if(step.type==='notify'&&typeof notifyWorkflow!=='function')throw Error('当前系统通知接口不可用');
   else if(['webdav','sftp','ftps'].includes(step.type)){if(activeDirectory||typeof webdavWorkflow!=='function')throw Error('远端动作要求普通文件和本机已授权目标');remoteDestination=(await webdavWorkflow('preview',step.profileId,active,undefined,undefined,step.type)).destination;}
+  else if(step.type==='finderMetadata'){if(process.platform!=='darwin'||activeDirectory)throw Error('原生Finder编辑仅支持macOS普通文件');require('./mac-finder-edit-journal').getFinderEditJournal();}
   else if(step.type==='hiddenExtension'&&(process.platform!=='darwin'||activeDirectory||!path.extname(active)||path.basename(active).startsWith('.')))throw Error('Finder扩展名显示仅支持macOS有扩展名普通文件');
   else if(step.type==='nativeReadonly'&&activeDirectory)throw Error('只读属性仅适用于普通文件');
   else if(step.type==='openWith'){await checkJavaScriptPath(step.application.path,roots);openType(active,activeDirectory);applicationPreview=await require('./open-application').preflightApplication(step.application);}
@@ -61,7 +62,7 @@ async function preflightWorkflow(item,roots=[],notifyWorkflow,watchRoots=[],desk
    if(typeof desktopWorkflow!=='function')throw Error('当前系统桌面调用不可用');
    if(step.type==='openDefault')openType(active,activeDirectory);
   }
-  ensurePath(next,roots);preview.push({id:step.id,type:step.type,input:active,target:next,...(remoteDestination?{remoteDestination}:{}),...(scriptPreview?{scriptPreview}:{}),...(applicationPreview?{applicationPreview}:{}),...(shortcutPreview?{shortcutPreview}:{}),...(mediaPreview?{mediaPreview}:{}),...(step.type==='nativeReadonly'?{nativePreview:{readonly:step.readonly}}:{}),...(step.type==='hiddenExtension'?{hiddenPreview:{hidden:step.hidden}}:{}),...(step.type==='localMetadata'?{metadataPreview:{mode:step.mode,...(step.tags?{tags:step.tags}:{}),...(step.comment?{commentLength:step.comment.length}:{})}}:{})});active=next;if(step.type==='zip')activeDirectory=false;else if(step.type==='unzip')activeDirectory=true;
+  ensurePath(next,roots);preview.push({id:step.id,type:step.type,input:active,target:next,...(remoteDestination?{remoteDestination}:{}),...(scriptPreview?{scriptPreview}:{}),...(applicationPreview?{applicationPreview}:{}),...(shortcutPreview?{shortcutPreview}:{}),...(mediaPreview?{mediaPreview}:{}),...(step.type==='nativeReadonly'?{nativePreview:{readonly:step.readonly}}:{}),...(step.type==='finderMetadata'?{finderPreview:{mode:step.mode,tag:step.tag,color:step.color,commentLength:step.comment?.length}}:{}),...(step.type==='hiddenExtension'?{hiddenPreview:{hidden:step.hidden}}:{}),...(step.type==='localMetadata'?{metadataPreview:{mode:step.mode,...(step.tags?{tags:step.tags}:{}),...(step.comment?{commentLength:step.comment.length}:{})}}:{})});active=next;if(step.type==='zip')activeDirectory=false;else if(step.type==='unzip')activeDirectory=true;
  }
  return preview;
 }
@@ -247,6 +248,10 @@ async function runWorkflow(item,{executePrimary,protectedRoots=[],watchRoots=[],
     await checkedActive(active,activeStat,activeFingerprint);
     await desktopWorkflow(step.type,active);
     complete(row,active,{externalEffects:true,desktopRequest:'submitted',applicationOpened:'unverified'});
+   }else if(step.type==='finderMetadata'){
+    // Only after history is durable and temporary recovery hardlinks are removed.
+    row.finderIntent={proof:require('./native-hidden-extension').intentOf(activeStat,activeFingerprint,false),action:require('./mac-finder-metadata-edit').validateAction(step)};
+    row.status='pending-finalize';journal.update(attempt.id,'running',stepIndex,evidence);
    }else if(step.type==='hiddenExtension'){
     row.hiddenIntent=require('./native-hidden-extension').intentOf(activeStat,activeFingerprint,step.hidden);row.status='pending-finalize';journal.update(attempt.id,'running',stepIndex,evidence);
    }else if(step.type==='nativeReadonly'){
@@ -301,6 +306,22 @@ async function finalizeWorkflow(item,trash,protectedRoots=[]){
  // A pending native last step may change permissions and impede cleanup;
  // the first complete history record is durable before cleaning, and no
  // native write is performed until the recovery links are gone.
+ if(last?.type==='finderMetadata'&&last.status==='pending-finalize'){
+  try{
+   await cleanupWorkflowRecoveries(item,trash);
+   if(item.replacementWarnings?.length)throw Error('恢复暂存未完全清理，不修改Finder元数据');
+   ensurePath(last.input,protectedRoots);await checkedParent(last.input);
+   const before=await fs.lstat(last.input),intent=last.finderIntent;
+   if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||!sameContentRevision(intent.proof,before)||before.mode!==intent.proof.mode||await fingerprint(last.input)!==intent.proof.fingerprint||!sameRevision(before,await fs.lstat(last.input)))throw changedError(last.input);
+   last.status='running';journal.update(item.workflowRunId,'steps-completed',step,item.workflowSteps);
+   last.finderEvidence=await require('./mac-finder-edit-journal').getFinderEditJournal().apply(item.workflowRunId,last.input,before,intent.action);
+   last.output=last.input;last.status='completed';last.endedAt=new Date().toISOString();journal.update(item.workflowRunId,'done',step,item.workflowSteps);item.workflowStatus='completed';
+  }catch(error){
+   last.status='failed';last.error=error.message;last.endedAt=new Date().toISOString();item.workflowStatus='partial';item.error='Finder元数据修改未确认，保留实际文件和私有登记，不自动重试：'+error.message;
+   try{journal.update(item.workflowRunId,'failed',step,item.workflowSteps);}catch(e){item.workflowJournalError=e.message;}
+  }
+  return true;
+ }
  if(last?.type==='hiddenExtension'&&last.status==='pending-finalize'){
   try{
    await cleanupWorkflowRecoveries(item,trash);

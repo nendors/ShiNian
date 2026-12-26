@@ -1,6 +1,6 @@
 'use strict';
-// Dedicated native metadata edit primitive, not exposed to automation or IPC.
-// A future caller must durably record the exact bounded before/after bytes
+// Dedicated native metadata edit primitive, invoked only through the private journal.
+// The journal must durably record the exact bounded before/after bytes
 // before applying. Never route changes through the create-only copy helper.
 const path=require('node:path'),{spawnSync}=require('node:child_process');
 const {ATTRS,COLORS,decodeBinary}=require('./mac-finder-metadata');
@@ -27,6 +27,17 @@ function encodeBinary(value){
  const width=off<256?1:2,trailer=Buffer.alloc(32);trailer[6]=width;trailer[7]=1;trailer.writeBigUInt64BE(BigInt(objects.length),8);trailer.writeBigUInt64BE(BigInt(off),24);
  const b=Buffer.concat([Buffer.from('bplist00'),...objects,...offsets.map(x=>uint(x,width)),trailer]);if(b.length>MAX)throw fail('清单超限');
  if(JSON.stringify(decodeBinary(b))!==JSON.stringify(value))throw fail('清单回读验证失败');return b;
+}
+function validateAction(action){
+ if(action?.confirmNative!==true)throw fail('需要明确确认原生元数据编辑');
+ const mode=action.mode,confirmed={mode,confirmNative:true};
+ if(['setComment','appendComment'].includes(mode)){const comment=stringValue(action.comment,1024);if(!comment.trim())throw fail('请提供明确的非空注释');return {...confirmed,comment};}
+ if(!['addTag','removeTag','setTagColor'].includes(mode))throw fail('不支持的编辑方式');
+ const tag=tagName(action.tag);
+ if(mode==='removeTag')return {...confirmed,tag};
+ const color=action.color??(mode==='addTag'?'none':null);
+ if(color!=='none'&&!Object.hasOwn(COLORS,color))throw fail('颜色无效');
+ return {...confirmed,tag,color};
 }
 function planEdit(before,action){
  if(before!==null&&(!Buffer.isBuffer(before)||before.length>MAX))throw fail('旧属性无效');
@@ -79,4 +90,4 @@ async function applyRecorded(file,st,attr,before,after){
  await recheck(parents);if(!sameRevision(actual,await lstatExact(file)))throw fail('核验期间文件变化');
  return actual;
 }
-module.exports={encodeBinary,planEdit,inspect,applyRecorded};
+module.exports={encodeBinary,planEdit,inspect,applyRecorded,validateAction};

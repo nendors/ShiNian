@@ -433,6 +433,23 @@ app.whenReady().then(async()=>{
       const restored=await main.webContents.executeJavaScript('api.undoHiddenExtension('+JSON.stringify(hiddenHistory.id)+','+JSON.stringify(hiddenDone.workflowSteps.at(-1).index)+')');
       if(restored.after||await fs.readFile(hiddenDone.target,'utf8')!=='Finder extension test'||!restored.contentVerified)throw Error('Actual Finder extension history restoration failed');
       console.log('NATIVE FINDER EXTENSION AND HISTORY UNDO PASS');
+      const finderSource=path.join(folder,'finder-edit-source'),finderArchive=path.join(folder,'finder-edit-archive');await fs.mkdir(finderSource);const finderFile=path.join(finderSource,'fixture.txt');await fs.writeFile(finderFile,'Finder metadata test');
+      const finderRule={id:'desktop-finder-edit',name:'原生Finder元数据',enabled:true,kind:'file',sources:[finderSource],destination:finderArchive,action:'copy',grouping:'year',workflowVersion:1,workflow:[{id:'finder',type:'finderMetadata',mode:'appendComment',comment:'synthetic fixture',confirmNative:true}]};
+      await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(finderRule)+'],paused:true})');
+      const finderPreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-finder-edit')");
+      if(!finderPreview.some(x=>x.workflowPlan?.preview?.[0]?.finderPreview?.commentLength===17))throw Error('Finder edit preview missing intent');
+      await fs.access(finderArchive).then(()=>{throw Error('Finder edit preview wrote archive');},()=>{});
+      await fs.access(path.join(profile,'.shinian-finder-edits')).then(()=>{throw Error('Finder edit preview wrote journal');},()=>{});
+      const finderRun=await main.webContents.executeJavaScript("api.scan(false,'desktop-finder-edit')"),finderDone=finderRun.find(r=>r.source===finderFile);
+      if(finderDone?.workflowStatus!=='completed'||finderDone.workflowSteps.at(-1).finderEvidence?.status!=='committed'||await fs.readFile(finderDone.target,'utf8')!=='Finder metadata test')throw Error('Actual Finder metadata workflow failed '+JSON.stringify(finderDone));
+      const finderHistory=(await main.webContents.executeJavaScript('api.state()')).history.find(h=>h.workflowRunId===finderDone.workflowRunId),finderIndex=finderDone.workflowSteps.at(-1).index;
+      if(!finderHistory)throw Error('Finder edit history missing');
+      const args=JSON.stringify(finderHistory.id)+','+JSON.stringify(finderIndex);
+      const denied=await main.webContents.executeJavaScript('api.undoFinderMetadata('+args+',false).then(()=>false,()=>true)');if(!denied)throw Error('Finder edit undo accepted missing confirmation');
+      const undoResult=await main.webContents.executeJavaScript('api.undoFinderMetadata('+args+',true)');
+      if(undoResult.status!=='undone'||await fs.readFile(finderFile,'utf8')!=='Finder metadata test'||await fs.readFile(finderDone.target,'utf8')!=='Finder metadata test')throw Error('Actual Finder edit history restoration failed');
+      const noReplay=await main.webContents.executeJavaScript('api.undoFinderMetadata('+args+',true).then(()=>false,()=>true)');if(!noReplay)throw Error('Finder edit undo replay accepted');
+      console.log('NATIVE FINDER METADATA JOURNAL WORKFLOW AND HISTORY UNDO PASS');
     }
     // Numbering preview allocates no durable numbers; actual rule archive
     // reserves distinct values, avoids replay after source remains.

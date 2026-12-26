@@ -208,6 +208,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     configureRecoveryRegistry(path.join(app.getPath('userData'), 'recovery-registry'));
     configureWorkflowJournal(path.join(app.getPath('userData'),'.shinian-workflow-state.sqlite'));
+    require('./mac-finder-edit-journal').configureFinderEditJournal(path.join(app.getPath('userData'),'.shinian-finder-edits'));
     configureLocalMetadata(path.join(app.getPath('userData'),'.shinian-local-metadata.sqlite'));
     require('./sequence-counter').configureCounter(path.join(app.getPath('userData'),'.shinian-counter.sqlite'));
     ruleState.configureRuleState(path.join(app.getPath('userData'),'.shinian-rule-state.sqlite'));

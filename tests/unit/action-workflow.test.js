@@ -295,3 +295,43 @@ test('Automator wrong platform is refused before the archive is made',{skip:proc
  f.rule.workflow=[{id:'automator',type:'automator',automator:{path:workflow,sha256:'a'.repeat(64)},confirmExternal:true}];
  const [r]=await f.run();assert.match(r.skipped,/不支持原生Automator/);await assert.rejects(fs.access(f.destination));assert.equal(await fs.readFile(f.source,'utf8'),'workflow content');
 });
+
+test('native Finder rule requires explicit authorization, is terminal, and never carries local mutation through rule sync',()=>{
+ const step={id:'finder',type:'finderMetadata',mode:'addTag',tag:'项目',color:'blue',confirmNative:true},rule={id:'r',name:'Rule',action:'copy',enabled:true,workflowVersion:1,workflow:[step]};
+ assert.deepEqual(validateWorkflow(rule),[step]);
+ assert.throws(()=>validateWorkflow({...rule,workflow:[{...step,confirmNative:false}]}),/明确确认/);
+ assert.throws(()=>validateWorkflow({...rule,workflow:[step,{id:'later',type:'notify',message:'done'}]}),/最后一步/);
+ assert.throws(()=>validateWorkflow({...rule,workflow:[{...step,tag:'bad\nname'}]}),/标签名称/);
+ assert.throws(()=>validateWorkflow({...rule,workflow:[{...step,color:'constructor'}]}),/颜色无效/);
+ const exported=require('../../src/main/rule-sync').makeSnapshot([rule]).rules[0];
+ assert.equal(exported.enabled,false);assert.equal(exported.workflow,undefined);
+});
+
+test('native Finder terminal workflow preview is read-only; real Mac executes after durable history, restores exact metadata and preserves source',async t=>{
+ const f=await fixture(t),j=require('../../src/main/mac-finder-edit-journal'),privateRoot=path.join(f.root,'finder-private');
+ j.configureFinderEditJournal(privateRoot);
+ const step={id:'finder',type:'finderMetadata',mode:'addTag',tag:'项目',color:'blue',confirmNative:true};
+ f.rule.workflow=[step];
+ const [preview]=await f.run(true,async()=>assert.fail('preview writes history'));
+ await assert.rejects(fs.access(privateRoot));await assert.rejects(fs.access(f.destination));
+ if(process.platform!=='darwin'){assert.match(preview.skipped,/macOS/);return;}
+ assert.equal(preview.workflowPlan.preview[0].finderPreview.tag,'项目');
+ const attrs=require('../../src/main/posix-xattrs'),native=require('../../src/main/mac-finder-metadata'),tag=native.ATTRS.macFinderTag;
+ assert.equal(attrs.list(f.source).includes(tag),false);
+ let saves=0;
+ const [r]=await f.run(false,async()=>{if(++saves===1){assert.equal(f.config.history[0].workflowSteps.at(-1).status,'pending-finalize');await assert.rejects(fs.access(privateRoot));}});
+ assert.equal(r.workflowStatus,'completed',r.error);assert.equal(saves,2);
+ const row=r.workflowSteps.at(-1);
+ assert.equal(row.finderEvidence.status,'committed');assert.equal(row.finderEvidence.eventId,r.workflowRunId);
+ assert.deepEqual(native.decodeBinary(attrs.get(r.target,tag)),['项目\n4']);
+ assert.equal(attrs.list(f.source).includes(tag),false);
+ assert.equal(await fs.readFile(r.target,'utf8'),'workflow content');
+ assert.equal(await fs.readFile(f.source,'utf8'),'workflow content');
+ assert.equal(JSON.stringify(row).includes('bplist00'),false);
+ const journal=j.getFinderEditJournal();
+ await assert.rejects(journal.undo(r.workflowRunId,{confirmNative:true,expectedFile:f.source,expectedFingerprint:row.finderEvidence.fingerprint}),/历史文件/);
+ const restored=await journal.undo(r.workflowRunId,{confirmNative:true,expectedFile:r.target,expectedFingerprint:row.finderEvidence.fingerprint});
+ assert.equal(restored.status,'undone');assert.equal(attrs.list(r.target).includes(tag),false);
+ await assert.rejects(journal.undo(r.workflowRunId,{confirmNative:true}),/禁止自动重试/);
+ const [again]=await f.run();assert.equal(again.workflowStatus,'already-done');
+});

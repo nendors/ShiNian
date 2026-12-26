@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('api', {
   appSweepLocate:token=>ipcRenderer.invoke('appSweepLocate',token),
   reviewRecycle:options=>ipcRenderer.invoke('reviewRecycle',options),
   openRecycle:()=>ipcRenderer.invoke('openRecycle'),
+  undoFinderMetadata:(id,index,confirmed)=>ipcRenderer.invoke('undoFinderMetadata',id,index,confirmed),
   undoHiddenExtension:(id,index)=>ipcRenderer.invoke('undoHiddenExtension',id,index),
   undoNativeReadonly:(id,index)=>ipcRenderer.invoke('undoNativeReadonly',id,index),
   undoLocalMetadata:(id,eventId)=>ipcRenderer.invoke('undoLocalMetadata',id,eventId),

@@ -340,6 +340,20 @@ function registerIpc({
   ipcMain.handle('appSweepLocate',async(_,token)=>{const file=await appSweep.locate(token);shell.showItemInFolder(file);return true;});
   ipcMain.handle('reviewRecycle',(_,options)=>require('./recycle-review').reviewRecycle(options));
   ipcMain.handle('openRecycle',()=>require('./recycle-review').openRecycle());
+  ipcMain.handle('undoFinderMetadata',(_,id,index,confirmed)=>{
+    if(confirmed!==true||isQuitting()||configStore.recoveryBlocked)throw Error('须明确确认并处于可修改状态');
+    return fileTasks.run(async()=>{
+      const h=configStore.config.history.find(h=>h.id===String(id)),row=h?.workflowSteps?.find(s=>s.index===Number(index)&&s.status==='completed'&&s.type==='finderMetadata');
+      if(!h||h.workflowStatus!=='completed'||!row?.output||row.finderEvidence?.status!=='committed'||row.finderEvidence.eventId!==h.workflowRunId||row.finderUndoAt||row.finderUndoPending||h.replacedAt||h.undoneAt)throw Error('Finder编辑历史不存在或不再有效');
+      const saved=getWorkflowJournal().get(h.workflowRunId),original=saved?.evidence?.find(s=>s.index===row.index);
+      if(saved?.phase!=='done'||original?.output!==row.output||original?.finderEvidence?.fingerprint!==row.finderEvidence.fingerprint)throw Error('本机动作链登记不一致');
+      const roots=[...new Set([...(configStore.config.syncProtectedRoots||[]),...require('./cloud-files').syncRoots()])];
+      if(intersectsProtected(row.output,roots)||require('./temporary-files').hasRecoveryPath(row.output))throw Error('同步保护或恢复目录禁止修改');
+      row.finderUndoPending=new Date().toISOString();await configStore.save();
+      const result=await require('./mac-finder-edit-journal').getFinderEditJournal().undo(row.finderEvidence.eventId,{confirmNative:true,expectedFile:row.output,expectedFingerprint:row.finderEvidence.fingerprint});
+      row.finderUndoAt=new Date().toISOString();delete row.finderUndoPending;row.finderUndoEvidence=result;await configStore.save();broadcast();return result;
+    },'恢复Finder标签或注释');
+  });
   ipcMain.handle('undoHiddenExtension',(_,id,index)=>{
     if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改历史记录');
     return fileTasks.run(async()=>{
@@ -576,12 +590,12 @@ function registerIpc({
     if (!Array.isArray(list)) throw new Error('无效的规则文件格式');
     let strippedScripts = 0, disabledDesktopRules=0;
     const imported = migrateSources(list, []).map(rule => {
-      const scriptSteps=Array.isArray(rule.workflow)?rule.workflow.filter(step=>['script','javascript','appleScript','macShortcut','automator','openWith'].includes(step?.type)).length:0;
+      const scriptSteps=Array.isArray(rule.workflow)?rule.workflow.filter(step=>['script','javascript','appleScript','macShortcut','automator','openWith','finderMetadata'].includes(step?.type)).length:0;
       if (rule.script) strippedScripts++;
       strippedScripts+=scriptSteps;
       const desktopSteps=Array.isArray(rule.workflow)&&rule.workflow.some(step=>['openDefault','reveal','webdav','sftp','ftps','nativeReadonly','hiddenExtension','mediaLibrary'].includes(step?.type));
       if(desktopSteps)disabledDesktopRules++;
-      const workflow=scriptSteps?rule.workflow.filter(step=>!['script','javascript','appleScript','macShortcut','automator','openWith'].includes(step?.type)):rule.workflow;
+      const workflow=scriptSteps?rule.workflow.filter(step=>!['script','javascript','appleScript','macShortcut','automator','openWith','finderMetadata'].includes(step?.type)):rule.workflow;
       return validateRuleRegex({
         ...rule,
         id: randomUUID(),
