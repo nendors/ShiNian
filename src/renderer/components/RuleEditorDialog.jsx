@@ -85,7 +85,7 @@ export function RuleEditorDialog({ open, rule, state, onSaveRule, onOpenExclusio
     setKeywordDialogOpen(false);
   }, [open, rule]);
 
-  const updateField = (key, value) => setForm(prev => ({ ...prev, [key]: value, ...((key==='action'&&value!=='copy'||key==='conflictPolicy'&&value==='overwrite'||['captureEnabled','script','tags'].includes(key)&&value)?{continueAfterCopy:false}:{}), ...(key==='action'&&['trash','ignore','continue'].includes(value)?{captureEnabled:false,counterEnabled:false,...(['ignore','continue'].includes(value)?{workflowVersion:null,workflow:null,script:'',tags:''}:{})}:{}) }));
+  const updateField = (key, value) => setForm(prev => ({ ...prev, [key]: value, ...((key==='action'&&value!=='copy'||key==='conflictPolicy'&&value==='overwrite'||['captureEnabled','script','tags'].includes(key)&&value)?{continueAfterCopy:false}:{}), ...(key==='action'&&value==='rename'?{destination:'',grouping:'year',subfolderTemplate:'',conflictPolicy:'skip',renameTemplate:'',cleanNumberSuffix:true,workflowVersion:null,workflow:null,script:'',tags:'',captureEnabled:false,counterEnabled:false,pruneEmptyDirs:false,continueAfterCopy:false}:{}), ...(key==='action'&&['trash','ignore','continue'].includes(value)?{captureEnabled:false,counterEnabled:false,...(['ignore','continue'].includes(value)?{workflowVersion:null,workflow:null,script:'',tags:''}:{})}:{}) }));
   const treeMode = form.conditionVersion === 2;
   const [migrating,setMigrating] = useState(false);
   const [migrationError,setMigrationError] = useState('');
@@ -131,7 +131,7 @@ export function RuleEditorDialog({ open, rule, state, onSaveRule, onOpenExclusio
       contentContains: treeMode?'':form.contentContains,
       recursive: !!form.recursive,
       maxDepth: Number(form.maxDepth || 0),
-      pruneEmptyDirs: Boolean(form.recursive && form.pruneEmptyDirs),
+      pruneEmptyDirs: Boolean(form.action!=='rename' && form.recursive && form.pruneEmptyDirs),
       ...(form.workflowVersion===1?{workflowVersion:1,workflow:(Array.isArray(form.workflow)?form.workflow.filter(s=>s&&typeof s==='object'):[]).map(({tagsText,localTagsText,...step})=>step.type==='tags'?{...step,tags:(tagsText??step.tags?.join('，')??'').split(/[,，]/).map(t=>t.trim()).filter(Boolean)}:step)}:{}),
       script: form.workflowVersion===1?'':form.script,
       tags: form.workflowVersion===1?[]:state.tagsAvailable ? form.tags.split(/[,，]/).map(t => t.trim()).filter(Boolean) : [],
@@ -228,7 +228,7 @@ export function RuleEditorDialog({ open, rule, state, onSaveRule, onOpenExclusio
             </p>
             {form.recursive && (
               <div style={{ paddingLeft: 20, marginTop: 6 }}>
-                <p style={{ margin: '0 0 8px' }}>
+                <p style={{ margin: '0 0 8px' }} hidden={form.action==='rename'}>
                   <label className="check">
                     <input
                       name="pruneEmptyDirs"
@@ -308,11 +308,11 @@ export function RuleEditorDialog({ open, rule, state, onSaveRule, onOpenExclusio
               执行动作
               <select name="action" value={form.action} onChange={e => updateField('action', e.target.value)}>
                 <option value="move">移动</option>
-                <option value="copy">复制</option>
+                <option value="copy">复制</option><option value="rename">原地重命名（不归档）</option>
                 <option value="trash" disabled={form.workflowVersion===1}>移入回收站</option><option value="ignore">忽略（保留原件、不修改日期）</option><option value="continue">无副作用，继续匹配下一条</option>
               </select>
             </label>
-            <label hidden={['trash','ignore','continue'].includes(form.action)}>
+            <label hidden={['trash','ignore','continue','rename'].includes(form.action)}>
               分组方式
               <select name="grouping" value={form.grouping} onChange={e => updateField('grouping', e.target.value)}>
                 <option value="year">归档年份</option>
@@ -323,8 +323,9 @@ export function RuleEditorDialog({ open, rule, state, onSaveRule, onOpenExclusio
             </label>
           </div>
 
-          {!['ignore','continue'].includes(form.action)&&<WorkflowEditor form={form} setForm={setForm} tagsAvailable={state.tagsAvailable} shortcutAvailable={state.shortcutAvailable} platform={state.startupPlatform} onMessage={onMessage}/>}
-          {!['trash','ignore','continue'].includes(form.action) && form.grouping === 'custom' && (
+          {form.action==='rename'&&<section className="panel"><h3>原地重命名</h3><p>在原目录内改名，不整理日期、不覆盖、不回收重复文件。每个文件身份和命名模板只执行一次，重启亦不重复。</p><label className="check"><input type="checkbox" checked={form.cleanNumberSuffix} onChange={e=>setForm(prev=>({...prev,cleanNumberSuffix:e.target.checked,renameTemplate:e.target.checked?'':(prev.renameTemplate||'{name}{ext}')}))}/>仅清理末尾重名编号</label>{!form.cleanNumberSuffix&&<label>命名模板<input id="standaloneRenameTemplate" required maxLength={512} value={form.renameTemplate} onChange={e=>updateField('renameTemplate',e.target.value)} placeholder="{year}-{name}{ext}"/></label>}<small>支持 name、ext、year、month、day；必须保留原扩展名，冲突时保留原件。仅普通文件，不支持同步保护目录或额外硬链接。</small></section>}
+          {!['ignore','continue','rename'].includes(form.action)&&<WorkflowEditor form={form} setForm={setForm} tagsAvailable={state.tagsAvailable} shortcutAvailable={state.shortcutAvailable} platform={state.startupPlatform} onMessage={onMessage}/>}
+          {!['trash','ignore','continue','rename'].includes(form.action) && form.grouping === 'custom' && (
             <label>
               自定义子目录模板
               <input
@@ -339,7 +340,7 @@ export function RuleEditorDialog({ open, rule, state, onSaveRule, onOpenExclusio
           <article
             className="panel keyword-panel"
             id="keywordPanel"
-            hidden={['trash','ignore','continue'].includes(form.action) || (form.grouping !== 'year' && form.grouping !== 'custom')}
+            hidden={['trash','ignore','continue','rename'].includes(form.action) || (form.grouping !== 'year' && form.grouping !== 'custom')}
           >
             <div className="row">
               <h3>年份内的关键词分类 <span>KEYWORDS</span></h3>
@@ -366,7 +367,7 @@ export function RuleEditorDialog({ open, rule, state, onSaveRule, onOpenExclusio
             </div>
           </article>
 
-          <div hidden={['trash','ignore','continue'].includes(form.action)}>
+          <div hidden={['trash','ignore','continue','rename'].includes(form.action)}>
             <label>
               规则专用目标目录
               <input name="destination" readOnly placeholder="使用工作台归档位置" value={form.destination} />
@@ -417,7 +418,7 @@ export function RuleEditorDialog({ open, rule, state, onSaveRule, onOpenExclusio
               </label>
             </div>
             <div className="form-grid">
-              <label hidden={['trash','ignore','continue'].includes(form.action)}>
+              <label hidden={['trash','ignore','continue','rename'].includes(form.action)}>
                 同名冲突策略
                 <select name="conflictPolicy" disabled={form.counterEnabled} value={form.conflictPolicy} onChange={e => updateField('conflictPolicy', e.target.value)}>
                   <option value="rename">自动重命名（保留双方）</option>
@@ -425,7 +426,7 @@ export function RuleEditorDialog({ open, rule, state, onSaveRule, onOpenExclusio
                   <option value="overwrite">覆盖目标文件</option>
                 </select>
               </label>
-              <label hidden={['trash','ignore','continue'].includes(form.action)}>
+              <label hidden={['trash','ignore','continue','rename'].includes(form.action)}>
                 文件重命名模板
                 <input
                   name="renameTemplate"
@@ -435,12 +436,12 @@ export function RuleEditorDialog({ open, rule, state, onSaveRule, onOpenExclusio
                 />
               </label>
             </div>
-            <section hidden={['trash','ignore','continue'].includes(form.action)} className="panel"><label className="check"><input type="checkbox" checked={form.counterEnabled} onChange={e=>setForm(prev=>({...prev,counterEnabled:e.target.checked,...(e.target.checked?{continueAfterCopy:false,conflictPolicy:'skip',renameTemplate:prev.renameTemplate.includes('{counter}')?prev.renameTemplate:'{counter}_'+(prev.renameTemplate||'{name}{ext}')}:{})}))}/>启用持久文件序号</label>{form.counterEnabled&&<><div className="form-grid"><label>序号范围<select value={form.counterScope} onChange={e=>updateField('counterScope',e.target.value)}><option value="lifetime">本规则永久递增</option><option value="year">按归档年份独立递增</option><option value="month">按归档年月独立递增</option></select></label><label>起始号<input type="number" min={1} max={99999999} required value={form.counterStart} onChange={e=>updateField('counterStart',e.target.value)}/></label><label>最小补零位数<input type="number" min={1} max={8} required value={form.counterWidth} onChange={e=>updateField('counterWidth',e.target.value)}/></label></div><small>文件名模板使用 {'{counter}'}，必须保留原扩展名；预览不占号，正式归档前本机持久预留。同一身份与内容重复使用相同号、失败允许空号不重用、同名必跳过。修改起始号不倒退，按年/月为归档日期；不自动同步本机序号状态。</small></>}{!form.counterEnabled&&form.renameTemplate.includes('{counter}')&&<small role="alert">请启用持久序号或删除文件名中的 {'{counter}'}。</small>}</section>
-            <section hidden={['trash','ignore','continue'].includes(form.action)} className="panel"><label className="check"><input type="checkbox" checked={form.captureEnabled} onChange={e=>updateField('captureEnabled',e.target.checked)}/> 启用文件名命名捕获变量</label>{form.captureEnabled&&<><label>捕获正则（命名组）<input required maxLength={256} value={form.capturePattern} onChange={e=>updateField('capturePattern',e.target.value)} placeholder="例如 ^(?<school>.+?)_(?<seq>\d+)\.pdf$"/></label><label>变量定义（每行 名称:类型）<textarea required value={form.captureDefinitionsText} onChange={e=>updateField('captureDefinitionsText',e.target.value)} placeholder={'school:text\nseq:integer\nexamDate:date'}/></label><small>类型 text / integer / date；可在路径或文件名模板使用 {'{capture.school}'}、{'{capture.seq:pad4}'}、{'{capture.examDate:yyyy-MM}'}。不匹配或类型不正确则保留文件，不继续后续规则。</small></>}</section>
+            <section hidden={['trash','ignore','continue','rename'].includes(form.action)} className="panel"><label className="check"><input type="checkbox" checked={form.counterEnabled} onChange={e=>setForm(prev=>({...prev,counterEnabled:e.target.checked,...(e.target.checked?{continueAfterCopy:false,conflictPolicy:'skip',renameTemplate:prev.renameTemplate.includes('{counter}')?prev.renameTemplate:'{counter}_'+(prev.renameTemplate||'{name}{ext}')}:{})}))}/>启用持久文件序号</label>{form.counterEnabled&&<><div className="form-grid"><label>序号范围<select value={form.counterScope} onChange={e=>updateField('counterScope',e.target.value)}><option value="lifetime">本规则永久递增</option><option value="year">按归档年份独立递增</option><option value="month">按归档年月独立递增</option></select></label><label>起始号<input type="number" min={1} max={99999999} required value={form.counterStart} onChange={e=>updateField('counterStart',e.target.value)}/></label><label>最小补零位数<input type="number" min={1} max={8} required value={form.counterWidth} onChange={e=>updateField('counterWidth',e.target.value)}/></label></div><small>文件名模板使用 {'{counter}'}，必须保留原扩展名；预览不占号，正式归档前本机持久预留。同一身份与内容重复使用相同号、失败允许空号不重用、同名必跳过。修改起始号不倒退，按年/月为归档日期；不自动同步本机序号状态。</small></>}{!form.counterEnabled&&form.renameTemplate.includes('{counter}')&&<small role="alert">请启用持久序号或删除文件名中的 {'{counter}'}。</small>}</section>
+            <section hidden={['trash','ignore','continue','rename'].includes(form.action)} className="panel"><label className="check"><input type="checkbox" checked={form.captureEnabled} onChange={e=>updateField('captureEnabled',e.target.checked)}/> 启用文件名命名捕获变量</label>{form.captureEnabled&&<><label>捕获正则（命名组）<input required maxLength={256} value={form.capturePattern} onChange={e=>updateField('capturePattern',e.target.value)} placeholder="例如 ^(?<school>.+?)_(?<seq>\d+)\.pdf$"/></label><label>变量定义（每行 名称:类型）<textarea required value={form.captureDefinitionsText} onChange={e=>updateField('captureDefinitionsText',e.target.value)} placeholder={'school:text\nseq:integer\nexamDate:date'}/></label><small>类型 text / integer / date；可在路径或文件名模板使用 {'{capture.school}'}、{'{capture.seq:pad4}'}、{'{capture.examDate:yyyy-MM}'}。不匹配或类型不正确则保留文件，不继续后续规则。</small></>}</section>
             {form.action==='copy'&&<section className="panel"><label className="check"><input type="checkbox" checked={form.continueAfterCopy===true} disabled={form.workflowVersion===1||form.conflictPolicy==='overwrite'||form.counterEnabled||form.captureEnabled||Boolean(form.script||form.tags.trim())} onChange={e=>updateField('continueAfterCopy',e.target.checked)}/>运行全部规则时，复制成功后继续匹配剩余规则</label><small>只在首个复制的历史、文件摘要和恢复事务均已确认后，重新匹配原始文件。后续只允许普通复制/移动，不覆盖、不回收旧副本、不自动执行脚本；发现规则或文件变化立即停止。单独运行此规则不会继续。</small></section>}
-            <label hidden={['trash','ignore','continue'].includes(form.action)} className="check"><input type="checkbox" name="cleanNumberSuffix" checked={form.cleanNumberSuffix} onChange={e=>updateField('cleanNumberSuffix',e.target.checked)} disabled={Boolean(form.renameTemplate)} /> 清理末尾重名编号（如 (1)、（2））</label>
+            <label hidden={['trash','ignore','continue','rename'].includes(form.action)} className="check"><input type="checkbox" name="cleanNumberSuffix" checked={form.cleanNumberSuffix} onChange={e=>updateField('cleanNumberSuffix',e.target.checked)} disabled={Boolean(form.renameTemplate)} /> 清理末尾重名编号（如 (1)、（2））</label>
             {form.cleanNumberSuffix && <small>仅未设置重命名模板时生效。原名空闲才清理；有冲突时保留编号，不覆盖原名；不移除年份或裸数字。</small>}
-            <div hidden={form.workflowVersion===1||['ignore','continue'].includes(form.action)}><label>
+            <div hidden={form.workflowVersion===1||['ignore','continue','rename'].includes(form.action)}><label>
               归档后脚本
               <input name="script" readOnly placeholder="可选：在归档成功后执行" value={form.script} />
               <small>参数 1 为原路径，参数 2 为归档路径。超时 60 秒；脚本外部副作用不支持撤销。</small>

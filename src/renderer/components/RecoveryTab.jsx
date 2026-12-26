@@ -43,6 +43,7 @@ export function RecoveryTab({ hidden }) {
   const [error, setError] = useState('');
   const [workflows,setWorkflows]=useState(null),[workflowDone,setWorkflowDone]=useState(false),[workflowError,setWorkflowError]=useState(''),[workflowBusy,setWorkflowBusy]=useState(false);
   const [attempts,setAttempts]=useState(null),[attemptDone,setAttemptDone]=useState(false),[attemptBusy,setAttemptBusy]=useState(false),[attemptError,setAttemptError]=useState('');
+  const [renames,setRenames]=useState(null),[renameDone,setRenameDone]=useState(false),[renameBusy,setRenameBusy]=useState(false),[renameError,setRenameError]=useState('');
   const requestId = useRef(0);
   async function request(fn, setter) {
     const id = ++requestId.current;
@@ -71,6 +72,7 @@ export function RecoveryTab({ hidden }) {
     if(!window.confirm('停止未执行的后续动作并保留文件、恢复证据？相同文件修订不会重新执行，自动整理将暂停。'))return;
     setWorkflowBusy(true);setWorkflowError('');try{await backend.acknowledgeWorkflowRun(id);await loadWorkflows(workflowDone,workflows?.offset||0);}catch(e){setWorkflowError(e.message);}finally{setWorkflowBusy(false);}
   }
+  async function loadRenames(done=renameDone,offset=0){setRenameBusy(true);setRenameError('');try{setRenames(await backend.renameAttempts({includeCompleted:done,limit:20,offset}));}catch(e){setRenameError(e.message);}finally{setRenameBusy(false);}}
   async function loadAttempts(done=attemptDone,offset=0){
     setAttemptBusy(true);setAttemptError('');
     try{setAttempts(await backend.copyAttempts({includeCompleted:done,limit:20,offset}));}catch(e){setAttemptError(e.message);}finally{setAttemptBusy(false);}
@@ -82,6 +84,7 @@ export function RecoveryTab({ hidden }) {
   return <section id="recovery"  className={`tab${hidden ? ' hidden' : ''}`}>
     <div className="section-head"><div><h2>事务恢复中心</h2><p>只读取拾年的恢复登记、真实路径身份和事件记录，不会自动删除或移动文件。</p></div></div>
     <HistoryArchivePanel/>
+    <article className="panel"><div className="row"><div><h3>独立原地改名登记</h3><p>改名尚未核实完成时禁止自动重放或其他规则处理相同文件。原件、目标及暂存由事务恢复中心核查。</p></div><button disabled={renameBusy} onClick={()=>loadRenames()}>查看改名登记</button></div>{renameError&&<p role="alert">{renameError}</p>}{renames&&<><label className="check"><input type="checkbox" checked={renameDone} onChange={e=>{setRenameDone(e.target.checked);loadRenames(e.target.checked,0);}}/>显示已完成</label><p>共 {renames.total} 条</p>{renames.rows.map(r=><article className="rule-card" key={r.id}><strong>{({running:'执行结果未确认',failed:'需人工核验',done:'已完成'})[r.phase]||r.phase}</strong><p className="path">{r.source} → {r.target}</p>{r.detail&&<p>{r.detail}</p>}<small>{r.id} · {new Date(r.updated_at).toLocaleString()}</small></article>)}<div className="preview-pager"><button disabled={renameBusy||!renames.offset} onClick={()=>loadRenames(renameDone,Math.max(0,renames.offset-20))}>上一页</button><span>第 {Math.floor(renames.offset/20)+1} 页</span><button disabled={renameBusy||renames.nextOffset==null} onClick={()=>loadRenames(renameDone,renames.nextOffset)}>下一页</button></div></>}</article>
     <article className="panel">
       <div className="row"><div><h3>普通规则复制登记</h3><p>同一来源身份、内容与规则修订只允许一次自动复制；中断后保留全部文件，不会自动重跑。</p></div><button disabled={attemptBusy} onClick={()=>loadAttempts()}>查看复制登记</button></div>
       {attemptError&&<p role="alert" className="recovery-warning">{attemptError}</p>}

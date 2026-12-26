@@ -188,7 +188,7 @@ class ConfigStore {
       const rel = path.relative(candidate, watchRoot);
       return !rel || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
     });
-    const roots = [this.config.destination, ...this.config.rules.flatMap(rule => [!['trash','ignore','continue'].includes(rule.action)?rule.destination:null,...(rule.enabled&&rule.workflowVersion===1&&Array.isArray(rule.workflow)?rule.workflow.filter(s=>s&&['move','copy','zip','unzip','shortcut','macAlias','linuxLink','mediaLibrary'].includes(s.type)&&typeof s.directory==='string'&&path.isAbsolute(s.directory)).map(s=>s.directory):[])])].filter(Boolean);
+    const roots = [this.config.destination, ...this.config.rules.flatMap(rule => [!['trash','ignore','continue','rename'].includes(rule.action)?rule.destination:null,...(rule.enabled&&rule.workflowVersion===1&&Array.isArray(rule.workflow)?rule.workflow.filter(s=>s&&['move','copy','zip','unzip','shortcut','macAlias','linuxLink','mediaLibrary'].includes(s.type)&&typeof s.directory==='string'&&path.isAbsolute(s.directory)).map(s=>s.directory):[])])].filter(Boolean);
     for (const folder of roots) {
       const resolved = path.resolve(folder);
       if (!isWatchOrAncestor(resolved)) this.destinationSubtrees.add(pathKey(resolved));

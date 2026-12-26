@@ -327,6 +327,7 @@ function registerIpc({
     }, '撤销整理');
   });
 
+  ipcMain.handle('renameAttempts',(_,options={})=>require('./rule-state').listRenameAttempts(options));
   ipcMain.handle('copyAttempts',(_,options={})=>require('./rule-state').listCopyAttempts(options));
   ipcMain.handle('abandonCopyAttempt',(_,id)=>{
     if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改历史记录');

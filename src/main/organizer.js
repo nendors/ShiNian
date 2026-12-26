@@ -204,7 +204,7 @@ function buildPlanTarget(source, stat, date, rule, config, captures=null, counte
 function archiveRootsForConfig(config) {
   const raw = [
     config?.destination,
-    ...(config?.rules || []).filter(r => r.enabled && r.destination && !['trash','ignore','continue'].includes(r.action)).map(r => r.destination),
+    ...(config?.rules || []).filter(r => r.enabled && r.destination && !['trash','ignore','continue','rename'].includes(r.action)).map(r => r.destination),
   ].filter(Boolean);
   return [...new Map(raw.map(folder => {
     const resolved = path.resolve(folder);
@@ -263,8 +263,8 @@ async function plan(source, config, rules = true, extractText = null, dateOverri
     const evaluated = await evaluateOrderedRules(config.rules || [], source, evaluationStat, {
       mode, extractText, scope: r => {
         const destination=r.destination||config.destination;
-        const matched=Boolean(!['trash','ignore','continue'].includes(r.action)&&destination&&samePath(path.resolve(destination),archiveRoot));
-        return{kind:'archive-destination',matched,sources:Array.isArray(r.sources)?r.sources:null,recursive:Boolean(r.recursive),maxDepth:Number(r.maxDepth||0),destination:destination||null,archiveRoot,detail:matched?'归档纠偏目标与规则归档根一致':['trash','ignore','continue'].includes(r.action)?'归档纠偏不启用回收站、忽略或继续匹配规则':'归档根与规则不一致'};
+        const matched=Boolean(!['trash','ignore','continue','rename'].includes(r.action)&&destination&&samePath(path.resolve(destination),archiveRoot));
+        return{kind:'archive-destination',matched,sources:Array.isArray(r.sources)?r.sources:null,recursive:Boolean(r.recursive),maxDepth:Number(r.maxDepth||0),destination:destination||null,archiveRoot,detail:matched?'归档纠偏目标与规则归档根一致':['trash','ignore','continue','rename'].includes(r.action)?'归档纠偏不启用回收站、忽略或继续匹配规则':'归档根与规则不一致'};
       },
     });
     ruleEvidence=evaluated.evidence;
@@ -288,6 +288,10 @@ async function plan(source, config, rules = true, extractText = null, dateOverri
 
   if(!archiveMode&&rule?.action==='ignore')return {source,action:'ignore',ignoredByRule:true,skipped:'命中忽略规则，原件与日期保持不变',ruleId:rule.id,rule:rule.name,ruleEvidence};
   if(archiveMode&&(rule?.captureVersion===1||rule?.counterVersion===1))return {source,skipped:'捕获或序号模板规则的归档纠偏需人工核对，避免改名后再次错误匹配',ruleEvidence};
+  if(!archiveMode&&rule?.action==='rename'){
+    const item=await require('./in-place-rename-plan').planInPlaceRename(source,rule,{protectedRoots:[...(config.syncProtectedRoots||[]),...require('./cloud-files').syncRoots()],tokens:{year:String(date.getFullYear()),month:String(date.getMonth()+1).padStart(2,'0'),day:String(date.getDate()).padStart(2,'0')}});
+    return {...item,ruleEvidence,date:date.toISOString(),dateSource,filenameYear:dateInfo.filenameYear};
+  }
   if(!archiveMode&&rule)validateWorkflow(rule);
   let captures=null;try{if(!archiveMode&&rule){captureConfig(rule);captures=await extractCaptures(rule,source);if(captures)ruleEvidence.capture={status:'matched',variables:Object.keys(captures)};}}catch(error){ruleEvidence.capture={status:'error',reason:error.message};ruleEvidence.blocked=true;ruleEvidence.blockedByRuleId=rule?.id;ruleEvidence.blockedReason=error.message;ruleEvidence.outcome='blocked';error.ruleEvidence=ruleEvidence;throw error;}
   if (rule?.action === 'trash') {
@@ -365,7 +369,7 @@ async function diagnose(source, config, extractText = null, ruleId = null) {
     if(entry.status==='matched-continue')previewTarget='无操作，继续匹配';
     else if(entry.status==='matched'){
       const r=evaluated.winner;
-      try{captureConfig(r);if(r.action==='trash')previewTarget='移入系统回收站';else if(r.action==='ignore')previewTarget='保留原件，不修改日期';else if(r.action==='continue')previewTarget='无操作，继续匹配';else{const captures=await extractCaptures(r,source);if(captures)evaluated.evidence.capture={status:'matched',variables:Object.keys(captures)};const counter=await counters.reserveCounter(r,source,new Date(dateInfo.date),counters.createCounterContext(true));if(counter)evaluated.evidence.counter={number:counter.value,text:counter.text,period:counter.period,preview:true};const original=buildPlanTarget(source,stat,new Date(dateInfo.date),r,config,captures,counter).target;previewTarget=(await chooseSuffixTarget(original,source,stat,r)).preferredTarget;}}
+      try{captureConfig(r);if(r.action==='rename'){const d=new Date(dateInfo.date);const p=await require('./in-place-rename-plan').planInPlaceRename(source,r,{protectedRoots:strictRoots,tokens:{year:String(d.getFullYear()),month:String(d.getMonth()+1).padStart(2,'0'),day:String(d.getDate()).padStart(2,'0')}});previewTarget=p.skipped||p.target;}else if(r.action==='trash')previewTarget='移入系统回收站';else if(r.action==='ignore')previewTarget='保留原件，不修改日期';else if(r.action==='continue')previewTarget='无操作，继续匹配';else{const captures=await extractCaptures(r,source);if(captures)evaluated.evidence.capture={status:'matched',variables:Object.keys(captures)};const counter=await counters.reserveCounter(r,source,new Date(dateInfo.date),counters.createCounterContext(true));if(counter)evaluated.evidence.counter={number:counter.value,text:counter.text,period:counter.period,preview:true};const original=buildPlanTarget(source,stat,new Date(dateInfo.date),r,config,captures,counter).target;previewTarget=(await chooseSuffixTarget(original,source,stat,r)).preferredTarget;}}
       catch(error){previewTarget=`目标路径错误：${error.message}`;if(r.captureVersion===1||['RULE_CAPTURE_INVALID','RULE_COUNTER_INVALID'].includes(error.code)){if(error.code==='RULE_COUNTER_INVALID'||r.counterVersion===1)evaluated.evidence.counter={status:'error',reason:error.message};else evaluated.evidence.capture={status:'error',reason:error.message};evaluated.evidence.blocked=true;evaluated.evidence.blockedByRuleId=r.id;evaluated.evidence.blockedReason=error.message;}}
     }
     return{...entry,previewTarget};
@@ -376,6 +380,11 @@ async function diagnose(source, config, extractText = null, ruleId = null) {
 
 async function execute(item, validateSource = null, restoreDates = null, progress = () => {}, verifyCopy = null, trash = null, skipOverwrite = false) {
   if (item.skipped) return item;
+  if(item.inPlaceRename){
+    const current=await fs.lstat(item.source);
+    if(!current.isFile()||current.isSymbolicLink()||current.nlink!==1||!require('./safe-install').hasExactIdentity(current)||!samePath(path.dirname(item.source),path.dirname(item.target))||item.action!=='move'||item.conflictPolicy!=='skip'||item.syncProtection||await optionalStat(fs,item.target))throw Error('原地改名执行条件变化，保留原件');
+    return executeVerifiedCopy(item,current,validateSource,null,progress,verifyCopy,{fast:true});
+  }
   if(item.syncProtection)return executeSyncArchive(item,validateSource,restoreDates,progress,verifyCopy);
   const stat = await fs.lstat(item.source);
   if (stat.isSymbolicLink() || (!stat.isDirectory() && !stat.isFile())) throw new Error('暂不整理符号链接或特殊文件');

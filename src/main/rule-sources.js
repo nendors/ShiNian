@@ -237,6 +237,7 @@ function validatePattern(pattern,name){
 }
 function validateRuleConditions(rule){
   require('./rule-continuation').validateContinuation(rule);
+  if(rule.action==='rename')require('./in-place-rename-plan').validateRenameRule(rule);
   if(['ignore','continue'].includes(rule.action)&&(rule.script||rule.tags?.length||rule.workflowVersion!=null||rule.workflow!=null||rule.captureVersion!=null||rule.capturePattern))throw Error('忽略或继续匹配规则只能使用无副作用条件，不得绑定脚本、标签、动作链或命名捕获');
   if(tree.hasTreeConfig(rule))tree.validateConditionTree(rule,{validateRegex:pattern=>validatePattern(pattern,rule.name)});
   else if(rule.nameRegex)validatePattern(rule.nameRegex,rule.name);

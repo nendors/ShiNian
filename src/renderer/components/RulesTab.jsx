@@ -4,7 +4,7 @@ import {IncrementalSyncPanel} from './IncrementalSyncPanel.jsx';
 import {RemoteProfilePanel} from './RemoteProfilePanel.jsx';
 
 const GROUPING_LABELS = { year: '归档年份', month: '归档年月', extension: '扩展名', custom: '自定义模板' };
-const ACTION_LABELS = { move: '移动', copy: '复制', trash: '移入回收站',ignore:'忽略',continue:'继续匹配' };
+const ACTION_LABELS = { move: '移动', copy: '复制', trash: '移入回收站',ignore:'忽略',continue:'继续匹配',rename:'原地重命名' };
 
 export function RulesTab({
   hidden,
@@ -100,7 +100,7 @@ export function RulesTab({
             + (r.keywords?.length > 8 ? ' 等 ' + r.keywords.length + ' 类' : '');
           const kindLabel = r.kind === 'any' ? '所有项目' : r.kind === 'file' ? '文件' : '文件夹';
           const actionLabel = ACTION_LABELS[r.action] || '移动';
-          const destSummary = r.action === 'ignore' ? '保留原件' : r.action === 'continue' ? '不执行，继续匹配' : r.action === 'trash' ? '系统回收站' : (r.destination || state.destination || '来源目录内');
+          const destSummary = r.action === 'rename' ? '原目录（不归档）' : r.action === 'ignore' ? '保留原件' : r.action === 'continue' ? '不执行，继续匹配' : r.action === 'trash' ? '系统回收站' : (r.destination || state.destination || '来源目录内');
 
           return (
             <article key={r.id || i} className="rule-card">
@@ -130,9 +130,9 @@ export function RulesTab({
               </div>
               <p>{'去向：' + destSummary}</p>
               {r.workflowVersion===1&&<p>{'有序动作链：主动作 + '+(r.workflow?.length||0)+' 个后续动作'}</p>}{r.continueAfterCopy&&<p>普通复制完成后继续匹配余下规则</p>}
-              {!['trash','ignore','continue'].includes(r.action) && <p>{'年份关键词：' + (keywordPreview || '未设置')}</p>}
+              {!['trash','ignore','continue','rename'].includes(r.action) && <p>{'年份关键词：' + (keywordPreview || '未设置')}</p>}
               <p>
-                {`${r.conditionVersion === 2 ? '复合条件树 ('+({all:'AND',any:'OR',none:'NONE'}[r.conditionTree?.op] || '未知')+') · ' : r.matchMode === 'any' ? '任一条件 · ' : ''}${r.conditionVersion === 2 ? '已配置嵌套条件' : kindLabel}${r.contains ? ' · 名称包含 ' + r.contains : ''}${r.notContains ? ' · 不包含 ' + r.notContains : ''}${r.nameRegex ? ' · 正则 /' + r.nameRegex + '/' : ''}${r.extension ? ' · ' + r.extension : ''}${r.contentContains ? ' · 内容包含 ' + r.contentContains : ''}${Number(r.age) ? ` · ${r.ageType === 'created' ? '创建' : '修改'}超过 ${r.age} 天` : ''}${Number(r.minSizeMB) ? ` · ≥${r.minSizeMB}MB` : ''}${Number(r.maxSizeMB) ? ` · ≤${r.maxSizeMB}MB` : ''} → ${actionLabel}${['trash','ignore','continue'].includes(r.action) ? '' : ' / ' + (GROUPING_LABELS[r.grouping] || '归档年份')}${r.renameTemplate ? ' · 重命名' : ''}${r.cleanNumberSuffix&&!r.renameTemplate ? ' · 清理末尾编号' : ''}${r.recursive ? (Number(r.maxDepth) > 0 ? ` · 递归 ${r.maxDepth} 层` : ' · 递归全部文件') : ''}${r.recursive && r.pruneEmptyDirs ? ' · 清理空目录' : ''}${r.script ? ' · 执行脚本' : ''}${state.tagsAvailable && r.tags?.length ? ' · Finder 标签 ' + r.tags.join('、') : ''}`}
+                {`${r.conditionVersion === 2 ? '复合条件树 ('+({all:'AND',any:'OR',none:'NONE'}[r.conditionTree?.op] || '未知')+') · ' : r.matchMode === 'any' ? '任一条件 · ' : ''}${r.conditionVersion === 2 ? '已配置嵌套条件' : kindLabel}${r.contains ? ' · 名称包含 ' + r.contains : ''}${r.notContains ? ' · 不包含 ' + r.notContains : ''}${r.nameRegex ? ' · 正则 /' + r.nameRegex + '/' : ''}${r.extension ? ' · ' + r.extension : ''}${r.contentContains ? ' · 内容包含 ' + r.contentContains : ''}${Number(r.age) ? ` · ${r.ageType === 'created' ? '创建' : '修改'}超过 ${r.age} 天` : ''}${Number(r.minSizeMB) ? ` · ≥${r.minSizeMB}MB` : ''}${Number(r.maxSizeMB) ? ` · ≤${r.maxSizeMB}MB` : ''} → ${actionLabel}${['trash','ignore','continue','rename'].includes(r.action) ? '' : ' / ' + (GROUPING_LABELS[r.grouping] || '归档年份')}${r.renameTemplate ? ' · 重命名' : ''}${r.cleanNumberSuffix&&!r.renameTemplate ? ' · 清理末尾编号' : ''}${r.recursive ? (Number(r.maxDepth) > 0 ? ` · 递归 ${r.maxDepth} 层` : ' · 递归全部文件') : ''}${r.recursive && r.pruneEmptyDirs ? ' · 清理空目录' : ''}${r.script ? ' · 执行脚本' : ''}${state.tagsAvailable && r.tags?.length ? ' · Finder 标签 ' + r.tags.join('、') : ''}`}
               </p>
               <div className="row rule-card-footer">
                 <div className="rule-btn-group">

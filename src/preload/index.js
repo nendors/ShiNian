@@ -91,6 +91,7 @@ contextBridge.exposeInMainWorld('api', {
   cancelPrefetch: () => ipcRenderer.invoke('cancelPrefetch'),
   undo: id => ipcRenderer.invoke('undo', id),
   acknowledgeWorkflow: id=>ipcRenderer.invoke('acknowledgeWorkflow',id),
+  renameAttempts: options=>ipcRenderer.invoke('renameAttempts',options),
   copyAttempts: options=>ipcRenderer.invoke('copyAttempts',options),
   abandonCopyAttempt: id=>ipcRenderer.invoke('abandonCopyAttempt',id),
   resumeWorkflowWait:(id,confirmed)=>ipcRenderer.invoke('resumeWorkflowWait',id,confirmed),

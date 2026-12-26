@@ -64,3 +64,33 @@ test('ordinary copy attempt is recovered only from durable successful history wi
  await state.reconcileHistory([{id:'actual-history',copyAttemptId:a.id,target,undoFingerprint:content,time:new Date().toISOString()}]);
  assert.equal(state.listCopyAttempts({includeCompleted:true}).rows[0].phase,'done');assert.equal(state.priorCopy({source:f.file},r,st,content).phase,'done');
 });
+
+test('real standalone rename previews without dates or state writes; commits once and undo survives reopen',async t=>{
+ const f=await fixture(t),file=path.join(f.root,'2020-report (2).txt');await fs.rename(f.file,file);
+ const before=await filesystem.lstat(file),r={id:'rename-rule',name:'原地模板',enabled:true,kind:'file',sources:[f.root],action:'rename',conflictPolicy:'skip',renameTemplate:'prefix-{name}{ext}',pruneEmptyDirs:false};
+ const cfg={rules:[r],watches:[f.root],history:[],datePolicy:{enabled:true}},dates=new DateNormalizer(),index=new DuplicateIndex(path.join(f.root,'index.sqlite'));
+ const store={config:cfg,save:async()=>{}},run=(p,preview=false)=>processPathsNow({paths:[p],rules:true,preview,configStore:store,dateNormalizer:dates,duplicateIndex:index,reportProgress:()=>{},currentTask:{id:'rename',label:'rename'},broadcast:()=>{},trash:async()=>assert.fail('no recycle')});
+ try{
+  const [preview]=await run(file,true);assert.equal(preview.target,path.join(f.root,'prefix-2020-report (2).txt'));assert.equal(preview.dateNormalization.changed,0);assert.equal(cfg.history.length,0);await assert.rejects(fs.access(f.db));assert.equal(await fs.readFile(file,'utf8'),'real file');
+  const [done]=await run(file);assert.equal(done.error,undefined);assert.equal(done.skipped,undefined);assert.ok(done.renameAttemptId);assert.equal(done.fastMove,true);assert.equal(done.dateNormalization.changed,0);await assert.rejects(fs.access(file));assert.equal(await fs.readFile(done.target,'utf8'),'real file');
+  const after=await filesystem.lstat(done.target);assert.equal(after.inoExact,before.inoExact);assert.equal(after.mtimeNsExact,before.mtimeNsExact);
+  state.closeRuleState();state.configureRuleState(f.db);r.enabled=false;r.enabled=true;r.name='修改显示名';
+  const [again]=await run(done.target);assert.equal(again.renameAttemptBlocked,true);assert.equal(again.renameAttemptId,done.renameAttemptId);assert.equal(cfg.history.length,1);
+  const undone=await require('../../src/main/undo').undo(done);assert.equal(await fs.readFile(file,'utf8'),'real file');await require('../../src/main/undo').persistUndoHistory(store,[undone]);
+  assert.equal((await run(file))[0].renameAttemptBlocked,true);
+  await fs.rename(file,path.join(f.root,'old.txt'));await fs.writeFile(file,'new distinct content');const [fresh]=await run(file);assert.notEqual(fresh.renameAttemptId,done.renameAttemptId);assert.equal(await fs.readFile(fresh.target,'utf8'),'new distinct content');
+ }finally{await dates.close();await index.close();}
+});
+test('interrupted standalone rename cannot replay a different template after state restart',async t=>{
+ const f=await fixture(t),r={id:'rename',name:'rename',enabled:true,kind:'file',sources:[f.root],action:'rename',conflictPolicy:'skip',renameTemplate:'new-{name}{ext}',pruneEmptyDirs:false};
+ const cfg={rules:[r],watches:[f.root],history:[],datePolicy:{enabled:false}},dates=new DateNormalizer(),index=new DuplicateIndex(path.join(f.root,'index.sqlite'));let failSave=true;
+ const run=p=>processPathsNow({paths:[p],rules:true,configStore:{config:cfg,save:async()=>{if(failSave)throw Error('power failure');}},dateNormalizer:dates,duplicateIndex:index,reportProgress:()=>{},currentTask:{id:'rename',label:'rename'},broadcast:()=>{},trash:async()=>assert.fail('no recycle')});
+ try{await assert.rejects(run(f.file),/power failure/);const target=path.join(f.root,'new-file.txt');assert.equal(await fs.readFile(target,'utf8'),'real file');state.closeRuleState();state.configureRuleState(f.db);cfg.history=[];failSave=false;r.renameTemplate='other-{name}{ext}';const [blocked]=await run(target);assert.ok(blocked.renameAttemptBlocked||blocked.error||blocked.skipped);await assert.rejects(fs.access(path.join(f.root,'other-new-file.txt')));assert.equal(await fs.readFile(target,'utf8'),'real file');assert.equal(state.listRenameAttempts().rows[0].phase,'running');r.action='move';r.destination=path.join(f.root,'must-not-move');const [other]=await run(target);assert.equal(other.renameAttemptBlocked,true);await assert.rejects(fs.access(r.destination));}finally{await dates.close();await index.close();}
+});
+
+test('standalone numeric suffix rule skips an occupied name without retiring duplicate bytes and leaves dates intact',async t=>{
+ const f=await fixture(t),source=path.join(f.root,'report 2012 (1).txt'),target=path.join(f.root,'report 2012.txt');await fs.rename(f.file,source);await fs.writeFile(target,'real file');
+ const r={id:'clean',name:'clean',enabled:true,kind:'file',sources:[f.root],action:'rename',conflictPolicy:'skip',cleanNumberSuffix:true,pruneEmptyDirs:false},cfg={rules:[r],watches:[f.root],history:[],datePolicy:{enabled:true,fixModified:true}},dates=new DateNormalizer(),index=new DuplicateIndex(path.join(f.root,'index.sqlite'));
+ const run=()=>processPathsNow({paths:[source],rules:true,configStore:{config:cfg,save:async()=>{}},dateNormalizer:dates,duplicateIndex:index,reportProgress:()=>{},currentTask:{id:'rename',label:'rename'},broadcast:()=>{},trash:async()=>assert.fail('no recycle')});
+ try{const st=await filesystem.lstat(source),[blocked]=await run();assert.match(blocked.skipped,/已存在/);assert.equal(await fs.readFile(source,'utf8'),'real file');assert.equal(await fs.readFile(target,'utf8'),'real file');assert.equal((await filesystem.lstat(source)).mtimeNsExact,st.mtimeNsExact);await fs.unlink(target);const [done]=await run();assert.equal(done.error,undefined);assert.equal(done.target,target);assert.equal(await fs.readFile(target,'utf8'),'real file');assert.equal((await filesystem.lstat(target)).mtimeNsExact,st.mtimeNsExact);await assert.rejects(fs.access(source));}finally{await dates.close();await index.close();}
+});

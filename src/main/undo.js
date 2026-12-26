@@ -40,7 +40,7 @@ async function undo(item) {
   if (item.action === 'move') {
     try { await fs.lstat(item.source); throw new Error('原位置已有同名项目，已停止撤销'); }
     catch (e) { if (e.code !== 'ENOENT') throw e; }
-    const reversed=await execute({ source: item.target, target: item.source, action: 'move' }, confirmUnchanged);
+    const reversed=await execute({ source:item.target,target:item.source,action:'move',...(item.inPlaceRename?{inPlaceRename:true,conflictPolicy:'skip'}:{}) }, confirmUnchanged);
     if(reversed.copyRecovery?.id)undoRecovery={kind:'move',source:reversed.source,target:reversed.target,copyRecovery:reversed.copyRecovery,undoFingerprint:reversed.undoFingerprint};
     if(item.tagsBefore&&process.platform==='darwin')try{await writeTags(item.source,item.tagsBefore);}catch(e){undoTagError=e.message;}
   } else if (item.action === 'copy') {

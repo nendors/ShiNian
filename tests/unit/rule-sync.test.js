@@ -69,3 +69,10 @@ test('local Automator package authorization is stripped from rule synchronizatio
  const payload=sync.makeSnapshot(local);assert.equal(payload.rules[0].workflow,undefined);assert.doesNotMatch(JSON.stringify(payload),/private\.workflow/);
  const newer=sync.makeSnapshot([{...base,name:'remote revision'}],first.channel,first.revision);assert.equal(sync.buildPlan(local,newer,initial.sync).rows[0].status,'conflict');
 });
+
+test('standalone rename rule sync validates no overwrite or side effects, imports stopped and excludes private attempts',()=>{
+ const r={id:'rename',name:'rename',enabled:true,sources:[root],action:'rename',conflictPolicy:'skip',renameTemplate:'new-{name}{ext}',renameAttemptId:'private-attempt'};
+ const snapshot=sync.makeSnapshot([r]);assert.doesNotMatch(JSON.stringify(snapshot),/private-attempt/);assert.equal(snapshot.rules[0].action,'rename');assert.equal(sync.mergePlan([],snapshot,{}).rules[0].enabled,false);
+ assert.throws(()=>sync.makeSnapshot([{...r,conflictPolicy:'overwrite'}]),/单一命名动作/);
+ assert.throws(()=>sync.makeSnapshot([{...r,destination:root}]),/单一命名动作/);
+});

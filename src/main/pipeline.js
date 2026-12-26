@@ -191,9 +191,9 @@ async function recordResults({ configStore, results, rulesFor, automaticRetry, c
     }
   }
 
-  const ignoredKeys=new Set(results.filter(r=>r.ignoredByRule&&r.source).map(r=>pathKey(r.source)));
+  const ignoredKeys=new Set(results.filter(r=>(r.ignoredByRule||r.renameAttemptBlocked)&&r.source).map(r=>pathKey(r.source)));
   if(ignoredKeys.size)for(const item of config.history)if(item.source&&ignoredKeys.has(pathKey(item.source))&&taskHistory.isPending(item)){item.resolvedAt=new Date().toISOString();item.resolution='当前明确无副作用规则保留源项目；停止旧待办重试';item.retryAfter=null;item.retryExhausted=true;purged=true;}
-  const recorded = results.filter(r => !r.missingSource && !r.pauseBlocked && !r.ignoredByRule && !r.copyAttemptBlocked && !r.counterCompleted && r.workflowStatus!=='already-done' && !(r.workflowStatus==='blocked'&&config.history.some(h=>h.workflowRunId===r.workflowRunId)) && !(rulesFor(r.source) === 'archive' && r.skipped === '已位于目标目录'));
+  const recorded = results.filter(r => !r.missingSource && !r.pauseBlocked && !r.ignoredByRule && !r.copyAttemptBlocked && !r.renameAttemptBlocked && !r.counterCompleted && r.workflowStatus!=='already-done' && !(r.workflowStatus==='blocked'&&config.history.some(h=>h.workflowRunId===r.workflowRunId)) && !(rulesFor(r.source) === 'archive' && r.skipped === '已位于目标目录'));
   if (!recorded.length) {
     if (purged) {
       await configStore.save();
@@ -239,8 +239,10 @@ async function recordResults({ configStore, results, rulesFor, automaticRetry, c
       retirementChanged=true;
     }
     for(const reverse of item.postMoveRecoveries||[])await finalizeVerifiedCopy(reverse);
-    if(item.copyRecovery?.id)await finalizeVerifiedCopy(item);
+    if(item.copyRecovery?.id){const outcome=await finalizeVerifiedCopy(item);if(item.renameAttemptId)ruleState.finishRename(item,outcome?.complete===true);}
+    else if(item.renameAttemptId)ruleState.finishRename(item,false);
   }
+  for(const item of recorded)if(item.renameAttemptId&&(item.error||item.skipped))ruleState.finishRename(item,false);
   if(retirementChanged){resolvePending(config.history,recorded);taskHistory.stamp(recorded,currentTask);await configStore.save();}
   try{for(const item of recorded)if(item.counterEvidence&&!item.error&&!item.skipped&&(!item.workflowPlan||item.workflowStatus==='completed'))require('./sequence-counter').markCounterCompleted(item.counterEvidence);}catch(error){config.ruleStateWarning='序号归档历史已保存，但完成登记异常：'+error.message;console.error(config.ruleStateWarning);}
   try{ruleState.recordSuccess(recorded);ruleState.recordCopyHistory(recorded);}catch(error){config.ruleStateWarning='成功历史已保存，但文件状态登记异常：'+error.message;console.error(config.ruleStateWarning);}
@@ -294,7 +296,7 @@ async function processBatchNow({
     const protectedRoots=config.syncProtectedRoots||[];
     const syncCompleted=new Map();
     for(const h of config.history||[])if(h.syncProtection?.sourceRevision&&h.source&&!h.error&&!h.skipped&&!h.replacedAt&&!h.undoneAt&&!syncCompleted.has(pathKey(h.source)))syncCompleted.set(pathKey(h.source),h);
-    const unique = [];
+    const unique = [],pendingRenames=ruleState.hasPendingRenames();
     const discoveryFailures=paths.ruleFailures instanceof Map?[...paths.ruleFailures]:[];
     for (const source of new Map(paths.map(file => {
       const resolved = path.resolve(file);
@@ -313,6 +315,7 @@ async function processBatchNow({
       if (sourcePolicy||intersectsProtected(source,protectedRoots)) {
         results.push({source,skipped:sourcePolicy?.reason||'来源目录包含同步保护目录，已跳过，避免同步传播',syncProtection:{sourceRetained:true,remoteStatus:'unverified'},time:new Date().toISOString()});continue;
       }
+      if(pendingRenames){try{const st=await filesystem.lstat(source),pending=st.isFile()?ruleState.pendingRename(st):null;if(pending){results.push({source,renameAttemptId:pending.id,renameAttemptBlocked:true,skipped:'此前原地改名结果未确认，请查看恢复中心'});continue;}}catch(error){results.push(await classifyFailure({source},error,preview?null:stable));continue;}}
       const prior=syncCompleted.get(pathKey(source));
       if(prior){
         try {const st=await filesystem.lstat(source);if(signature(st)===prior.syncProtection.sourceRevision||!prior.syncProtection.sourceRevision.startsWith('v2:')&&legacySignature(st)===prior.syncProtection.sourceRevision){results.push({source,skipped:'该版本已完成本地同步安全归档，保留原件等待同步确认',syncProtection:{sourceRetained:true,remoteStatus:'unverified'},time:new Date().toISOString()});continue;}}catch{}
@@ -387,8 +390,8 @@ async function processBatchNow({
     // Ignore must be decided before any date write, not after an otherwise
     // harmless-looking metadata normalization. Where an ignore rule exists,
     // first project date metadata read-only and select ordered rules.
-    const precheckSignatures=new Map();
-    if(continuationContext||config.rules?.some(rule=>rule.enabled&&(['ignore','continue'].includes(rule.action)||rule.continueAfterCopy===true))){
+    const precheckSignatures=new Map(),renameReadOnly=new Map();
+    if(continuationContext||config.rules?.some(rule=>rule.enabled&&(['ignore','continue','rename'].includes(rule.action)||rule.continueAfterCopy===true))){
       const candidates=sources.filter(source=>exclusionsApply(source)||rulesFor(source)==='fallback');
       if(candidates.length){
         let readOnly;
@@ -403,6 +406,7 @@ async function processBatchNow({
             if(continuationContext&&!evaluated.winner)return {source,ignoredByRule:true,continuationNoMatch:true,skipped:'后续规则无匹配，原件保持不变',ruleEvidence:evaluated.evidence};
             if(continuationContext&&evaluated.winner&&!continuationPolicy.eligibleNext(evaluated.winner))return {source,ignoredByRule:true,continuationBlocked:true,skipped:'后续规则含回收、覆盖或其他外部动作，须单独人工执行',ruleId:evaluated.winner.id,ruleEvidence:evaluated.evidence};
             if(evaluated.winner?.continueAfterCopy===true&&mode===true&&(!continuationPolicy.safeArchivalRule(evaluated.winner)||stat.type!=='file'))return {source,ignoredByRule:true,continuationBlocked:true,skipped:'复制后继续仅支持普通文件与安全复制规则，原件不变',ruleEvidence:evaluated.evidence};
+            if(evaluated.winner?.action==='rename')return{source,renameReadOnly:true,ruleId:evaluated.winner.id,ruleEvidence:evaluated.evidence};
             if(evaluated.winner?.action==='ignore')return {source,action:'ignore',ignoredByRule:true,skipped:'命中忽略规则，原件与日期保持不变',ruleId:evaluated.winner.id,rule:evaluated.winner.name,ruleEvidence:evaluated.evidence};
             if(!evaluated.winner&&mode!=='fallback'&&evaluated.evidence.rules.some(r=>r.continued))return{source,action:'continue',ignoredByRule:true,skipped:'继续匹配后无执行规则，原件与日期保持不变',ruleEvidence:evaluated.evidence};
             return null;
@@ -412,6 +416,7 @@ async function processBatchNow({
             if(continuationContext&&!preview){const proof=continuationContext.sourceProof,current=await workflowRevision(source);if(!proof||!require('./safe-install').sameRevision(proof.stat,current)||current.workflowFingerprint!==proof.fingerprint)throw Error('继续匹配读取期间源文件变化');}
             const mode=rulesFor(source);
             let ignored=await evaluateIgnore(source,report.metadata,mode);
+            if(ignored?.renameReadOnly){renameReadOnly.set(source,{report,ruleId:ignored.ruleId});ignored=null;}
             // A matching ignored folder protects descendants discovered by
             // flattened recursive real-time monitoring as well.
             const roots=config.rules.filter(r=>r.enabled&&(typeof mode!=='string'||mode==='fallback'||r.id===mode)).flatMap(r=>r.sources||[]);
@@ -424,7 +429,7 @@ async function processBatchNow({
             if(!ignored&&report.metadata.type==='directory'&&config.rules.some(rule=>rule.enabled&&rule.action==='ignore'&&(typeof mode!=='string'||mode==='fallback'||mode===rule.id)&&(rule.sources||[]).some(root=>inside(source,root)||rule.recursive&&inside(root,source)))){
               ignored={source,action:'ignore',ignoredByRule:true,skipped:'整个文件夹的子项可能受忽略规则保护，保留文件夹；请调整为逐文件整理'};
             }
-            if(ignored){rejected.add(source);results.push(ignored);}else if(report.sourceRevision)precheckSignatures.set(source,report.sourceRevision);else if(!preview)throw Error('无副作用规则的来源身份凭证缺失，保留源件');
+            if(ignored){renameReadOnly.delete(source);rejected.add(source);results.push(ignored);}else if(report.sourceRevision)precheckSignatures.set(source,report.sourceRevision);else if(!preview)throw Error('无副作用规则的来源身份凭证缺失，保留源件');
           }catch(error){rejected.add(source);results.push(await classifyFailure({source},error,stable));}
           sources=sources.filter(source=>!rejected.has(source));
         }
@@ -434,7 +439,9 @@ async function processBatchNow({
     let dates = new Map();
     if (sources.length) {
       try {
-        dates = await dateNormalizer.prepare(sources, config.datePolicy, preview,precheckSignatures.size?precheckSignatures:null);
+        const normal=sources.filter(source=>!renameReadOnly.has(source));
+        if(normal.length)dates=await dateNormalizer.prepare(normal,config.datePolicy,preview,precheckSignatures.size?precheckSignatures:null);
+        for(const [source,{report}] of renameReadOnly)dates.set(source,{...report,changed:0,proposed:0,creationUnsupported:0});
         preparedDates = true;
       } catch (error) {
         for (const source of sources) {
@@ -480,6 +487,12 @@ async function processBatchNow({
           dateNormalization: { changed: report.changed, proposed: report.proposed, creationUnsupported:report.creationUnsupported||0 },
         };
         const matchedRule=(config.rules||[]).find(r=>r.id===plannedItem.ruleId);
+        if(renameReadOnly.has(source)&&(!plannedItem.inPlaceRename||plannedItem.ruleId!==renameReadOnly.get(source).ruleId))throw Error('原地改名预检后规则结果变化，保留原件');
+        if(plannedItem.inPlaceRename&&!renameReadOnly.has(source))throw Error('原地改名缺少无写入预检，保留原件');
+        if(plannedItem.inPlaceRename&&!plannedItem.skipped){
+          const revision=await filesystem.lstat(source),prior=ruleState.priorRename(matchedRule,revision);
+          if(prior){plannedItem.renameAttemptId=prior.id;plannedItem.renameAttemptBlocked=true;plannedItem.skipped=prior.phase==='done'?'此文件身份与命名模板已完成，不重复改名':'此前改名结果未确认，保留原件并核查恢复记录';}
+        }
         if(continuationContext){plannedItem.continuationFrom=continuationContext.parentId;plannedItem.continuationChainId=continuationContext.chainId;plannedItem.noRetireCopies=true;
           if(!plannedItem.skipped&&(!continuationPolicy.eligibleNext(matchedRule)||plannedItem.directory))plannedItem.skipped='后续规则非安全普通文件归档，停止继续匹配';}
         if(plannedItem.continueAfterCopy&&rulesFor(source)===true&&!plannedItem.skipped){
@@ -496,7 +509,8 @@ async function processBatchNow({
         }
         if(!plannedItem.skipped&&plannedItem.target){
           const sync=syncDestinationPolicy(plannedItem,protectedRoots);
-          if(sync&&(plannedItem.continuationIntent||continuationContext)){plannedItem.skipped='继续匹配不支持同步保护目标，已保留原件';}
+          if(sync&&plannedItem.inPlaceRename)plannedItem.skipped='同步保护目录禁止自动原地改名';
+          else if(sync&&(plannedItem.continuationIntent||continuationContext)){plannedItem.skipped='继续匹配不支持同步保护目标，已保留原件';}
           else if(sync){
             plannedItem.syncProtection=sync;
             plannedItem.action='copy';plannedItem.conflictPolicy='rename';plannedItem.script='';plannedItem.tags=[];
@@ -515,7 +529,7 @@ async function processBatchNow({
 
     const sourceSnapshots = new Map([...dates].map(([source, report]) => [source, report.snapshot]));
     let checked = { groups: [], issues: [], snapshots: sourceSnapshots };
-    const nonSyncPlans=plans.filter(item=>!item.syncProtection&&!item.skipSyncDuplicateIndex);
+    const nonSyncPlans=plans.filter(item=>!item.syncProtection&&!item.skipSyncDuplicateIndex&&!item.inPlaceRename);
     const hasTargetsToVerify = nonSyncPlans.some(item => item.target && !item.error && !item.skipped);
     if (hasTargetsToVerify) {
       reportProgress('正在检查重复文件…', { phase: 'verification', source: '', processed: null, total: null, bytesRead: null, bytesTotal: null });
@@ -664,6 +678,14 @@ async function processBatchNow({
           if(attempt.blocked){results.push({...item,copyAttemptId:attempt.id,copyAttemptBlocked:true,skipped:attempt.phase==='done'?'该文件内容与规则修订已经复制，不重复执行':'此前复制结果未确认或已人工终止，保留源件；请查看恢复中心',time:new Date().toISOString()});continue;}
           item.copyAttemptId=attempt.id;
         }
+        if(!item.skipped&&item.inPlaceRename){
+          const matched=(config.rules||[]).find(rule=>rule.id===item.ruleId);
+          if(!matched||matched.action!=='rename'||ruleHash(configStore.config.rules||[])!==allRuleHash)throw Error('原地改名规则已变化');
+          const revision=await workflowRevision(item.source);await verifyPlannedSource();
+          const attempt=ruleState.beginRename(item,matched,revision,revision.workflowFingerprint);
+          if(attempt.blocked){results.push({...item,renameAttemptId:attempt.id,renameAttemptBlocked:true,skipped:'此前已应用或未确认改名，保留源件',time:new Date().toISOString()});continue;}
+          item.renameAttemptId=attempt.id;
+        }
         const completed = {
           ...await execute(
             item,
@@ -750,7 +772,8 @@ async function processBatchNow({
       } catch (e) {
         // Once a durable attempt exists the effect is ambiguous, even for
         // transient IO errors. Never feed it to the automatic retry queue.
-        if(item.copyAttemptId)results.push({...item,error:'复制结果待人工核验：'+e.message,retainedTarget:e.retainedTarget,time:new Date().toISOString(),id:randomUUID()});
+        if(item.renameAttemptId)results.push({...item,error:'原地改名结果待人工核验：'+e.message,retainedTarget:e.retainedTarget,time:new Date().toISOString(),id:randomUUID()});
+        else if(item.copyAttemptId)results.push({...item,error:'复制结果待人工核验：'+e.message,retainedTarget:e.retainedTarget,time:new Date().toISOString(),id:randomUUID()});
         else results.push(await classifyFailure(item, e, stable));
       } finally {
         processed++;
@@ -768,6 +791,7 @@ async function processBatchNow({
       const archiveRoots = archiveRootsForConfig(config);
       for (const completed of results) {
         if (completed.skipped || completed.error || completed.missingSource) continue;
+        if(completed.inPlaceRename)continue;
         if (completed.action !== 'move' && !completed.trashed) continue;
         if (rulesFor(completed.source) === 'archive') {
           await pruneEmptyParentDirs(completed.source, archiveRoots);

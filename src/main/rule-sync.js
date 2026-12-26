@@ -17,7 +17,7 @@ function publicRule(rule){
  result.sources=Array.isArray(result.sources)?result.sources:[];
  if(result.sources.length>100||result.sources.some(p=>typeof p!=='string'||!path.isAbsolute(p)||p.length>4096||/[\x00-\x1f]/.test(p)))fail('来源目录无效或与当前平台不兼容');
  if(result.destination!==undefined&&result.destination!==''&&(typeof result.destination!=='string'||!path.isAbsolute(result.destination)||result.destination.length>4096||/[\x00-\x1f]/.test(result.destination)))fail('目标目录无效或平台不兼容');
- if(result.action!==undefined&&!['move','copy','trash','ignore','continue'].includes(result.action))fail('规则动作未知');
+ if(result.action!==undefined&&!['move','copy','trash','ignore','continue','rename'].includes(result.action))fail('规则动作未知');
  if(result.workflowVersion===1&&Array.isArray(result.workflow)){
   if(result.workflow.some(s=>s?.type==='finderMetadata'))result.enabled=false;
   result.workflow=result.workflow.filter(s=>!['script','javascript','appleScript','macShortcut','automator','openWith','finderMetadata'].includes(s?.type));
