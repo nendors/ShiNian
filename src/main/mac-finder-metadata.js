@@ -1,7 +1,6 @@
 'use strict';
 // Read-only Finder tag and comment xattrs. Return only a boolean, not raw
 // metadata. Missing/unsupported/malformed evidence fails closed.
-const {spawnSync}=require('node:child_process');
 const {lstatExact}=require('./exact-stat'),{sameRevision,hasExactIdentity}=require('./safe-install');
 const {checkedParent,recheck}=require('./verified-copy'),attrs=require('./posix-xattrs');
 const ATTRS={macFinderTag:Buffer.from('com.apple.metadata:_kMDItemUserTags').toString('hex'),macFinderColor:Buffer.from('com.apple.metadata:_kMDItemUserTags').toString('hex'),macFinderCommentContains:Buffer.from('com.apple.metadata:kMDItemFinderComment').toString('hex')};
@@ -27,11 +26,50 @@ function matches(key,value,raw){
  });
  return key==='macFinderTag'?tags.some(t=>t.name===value.normalize('NFC')):tags.some(t=>t.color===COLORS[value]);
 }
+// Finder emits a root string or a flat array of strings. plutil JSON
+// conversion rejects scalar roots on macOS; decode only this small subset.
+// No recursive objects, arbitrary types, external references or subprocess.
 function decodeBinary(bytes){
- if(!Buffer.isBuffer(bytes)||bytes.length<8||bytes.length>MAX||bytes.subarray(0,8).toString('ascii')!=='bplist00')throw fail('仅支持有界二进制清单');
- const r=spawnSync('/usr/bin/plutil',['-convert','json','-o','-','-'],{input:bytes,timeout:3000,maxBuffer:MAX*3,encoding:'utf8'});
- if(r.error||r.status!==0)throw fail('本机属性清单无法解码');
- try{return JSON.parse(r.stdout);}catch{throw fail('本机属性清单无法解码');}
+ const invalid=()=>fail('本机属性清单无法解码');
+ if(!Buffer.isBuffer(bytes)||bytes.length<41||bytes.length>MAX||bytes.subarray(0,8).toString('ascii')!=='bplist00')throw invalid();
+ const trailer=bytes.length-32;
+ function uint(pos,width,end){
+  if(!Number.isSafeInteger(pos)||!Number.isInteger(width)||width<1||width>8||pos<0||pos+width>end)throw invalid();
+  let n=0;for(let i=0;i<width;i++){n=n*256+bytes[pos+i];if(!Number.isSafeInteger(n))throw invalid();}return n;
+ }
+ const offsetWidth=bytes[trailer+6],refWidth=bytes[trailer+7];
+ const count=uint(trailer+8,8,bytes.length),root=uint(trailer+16,8,bytes.length),table=uint(trailer+24,8,bytes.length);
+ if(offsetWidth<1||offsetWidth>8||refWidth<1||refWidth>8||count<1||count>129||root>=count||table<8||table+count*offsetWidth!==trailer)throw invalid();
+ const offsets=Array.from({length:count},(_,i)=>uint(table+i*offsetWidth,offsetWidth,trailer));
+ const sorted=[...offsets].sort((a,b)=>a-b);
+ if(sorted[0]!==8||sorted.some((v,i)=>v>=table||(i>0&&v===sorted[i-1])))throw invalid();
+ const ends=new Map(sorted.map((v,i)=>[v,sorted[i+1]??table]));
+ const visited=new Set();
+ function object(index,allowArray){
+  if(index>=count)throw invalid();
+  visited.add(index);
+  let pos=offsets[index];const end=ends.get(pos),marker=bytes[pos++],kind=marker>>4;
+  let size=marker&15;
+  if(size===15){
+   if(pos>=end)throw invalid();
+   const lengthMarker=bytes[pos++];
+   if(lengthMarker<0x10||lengthMarker>0x13)throw invalid();
+   const width=2**(lengthMarker&15);size=uint(pos,width,end);pos+=width;
+  }
+  if(kind===0xa&&allowArray){
+   if(size>128||pos+size*refWidth!==end)throw invalid();
+   return Array.from({length:size},(_,i)=>object(uint(pos+i*refWidth,refWidth,end),false));
+  }
+  if(kind!==5&&kind!==6)throw invalid();
+  const width=kind===5?1:2;
+  if(size>16384||pos+size*width!==end)throw invalid();
+  const v=bytes.subarray(pos,end);
+  if(kind===5){if(v.some(x=>x>127))throw invalid();return v.toString('ascii');}
+  try{return new TextDecoder('utf-16be',{fatal:true,ignoreBOM:true}).decode(v);}catch{throw invalid();}
+ }
+ const result=object(root,true);
+ if(visited.size!==count)throw invalid();
+ return result;
 }
 async function matchFinder(file,key,value){
  if(process.platform!=='darwin')throw fail('当前平台不支持原生Finder属性');

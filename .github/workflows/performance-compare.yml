@@ -10,6 +10,8 @@ on:
       - 'src/main/duplicate-index.js'
       - 'src/main/source-monitor.js'
       - 'src/main/cloud-files.js'
+      - 'tests/unit/sync-protection.test.js'
+      - 'src/main/sync-archive.js'
       - 'src/main/sync-protection.js'
   workflow_dispatch:
   workflow_call:

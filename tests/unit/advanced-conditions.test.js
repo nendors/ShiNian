@@ -199,6 +199,17 @@ test('Finder tag, color and comment conditions are bounded, fail closed, separat
  }
  if(process.platform!=='darwin')await assert.rejects(finder.matchFinder(path.resolve('nonexistent.txt'),'macFinderTag','Archive'),{code:'RULE_METADATA_UNAVAILABLE'});
 });
+test('Finder binary plist scalar/array decoder validates object bounds and rejects unsupported types on every platform',()=>{
+ const {decodeBinary}=require('../../src/main/mac-finder-metadata');
+ const tags=Buffer.from('YnBsaXN0MDCjAQIDWUFyY2hpdmUKNmRUCFQMAAoANF8QD3ByaXZhdGUtbGFiZWwKMAgMFh8AAAAAAAABAQAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAMQ==','base64');
+ const comment=Buffer.from('YnBsaXN0MDBvEBgAUAByAGkAdgBhAHQAZQAgAGMAbwBtAG0AZQBuAHQAOgAgVAhUDAAgADIAMAAyADYIAAAAAAAAAQEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAADs=','base64');
+ assert.deepEqual(decodeBinary(tags),['Archive\n6','合同\n4','private-label\n0']);
+ assert.equal(decodeBinary(comment),'Private comment: 合同 2026');
+ for(const [source,position,value] of [[tags,8,0xd3],[tags,9,0],[tags,10,255],[tags,tags.length-26,0],[tags,tags.length-25,0],[tags,49,9],[comment,8,0x4f],[comment,10,255],[comment,11,0xd8]]){
+  const bad=Buffer.from(source);bad[position]=value;assert.throws(()=>decodeBinary(bad),{code:'RULE_METADATA_UNAVAILABLE'});
+ }
+ for(const bad of [Buffer.alloc(0),Buffer.alloc(65537),tags.subarray(0,-1),Buffer.from('not a plist')])assert.throws(()=>decodeBinary(bad),{code:'RULE_METADATA_UNAVAILABLE'});
+});
 test('real macOS Finder tag and comment xattrs through worker, no raw values in rule evidence',{skip:process.platform!=='darwin'},async t=>{
  const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'shinian-finder-metadata-'))),file=path.join(root,'plain.txt');
  t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));await fs.writeFile(file,'local fixture');

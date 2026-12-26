@@ -52,6 +52,8 @@ on:
       - 'tests/unit/content.test.js'
       - 'tests/unit/advanced-conditions.test.js'
       - 'src/main/cloud-files.js'
+      - 'tests/unit/sync-protection.test.js'
+      - 'src/main/sync-archive.js'
       - 'tests/unit/cloud-residency-bounds.test.js'
       - 'tests/unit/linux-trash-review.test.js'
   workflow_dispatch:

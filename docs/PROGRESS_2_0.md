@@ -41,3 +41,8 @@
 
 - 候选6fda0ed：版本预览截断、空文本及提取失败专项四架构实际通过；Windows482项457通过/25平台跳过，其他各482项465通过/17跳过，全部0失败。真实安装升级及旧记录保留、合成同步源保留并拒重，远端未验证。双Mac各1未知嵌套替身仍拒写基线，真实Automator Intel11.998秒/ARM7.521秒。114次交互全局P95 Windows48ms、Intel133.7/134.8ms、ARM81.3/69.6ms、Linux50.5/50.5ms。[Windows](https://github.com/nendors/ShiNian/actions/runs/51874258903)、[升级](https://github.com/nendors/ShiNian/actions/runs/51874258925)、[原生](https://github.com/nendors/ShiNian/actions/runs/51874258899)。仍为候选。
 - 本机新增Finder原生标签、颜色、注释规则只读，保留缺失和未知条件阻断、不直接回收。专项18项14通过/4平台跳过、全量双卷484项466通过/18跳过/0失败（155793ms）。需双Mac真实合成xattr原生验收，原生写入未完成。
+
+- 候选4f3b20a：Windows与Linux实际通过，Windows旧版安装升级通过；两种Mac架构均在真实Finder合成xattr测试失败，根字符串的plutil JSON转换不能解码。保留[原始失败记录](https://github.com/nendors/ShiNian/actions/runs/51878024673)，10:00交付上一同提交四架构成功的6fda0ed测试包，不冒称本次四端通过。[同机性能](https://github.com/nendors/ShiNian/actions/runs/51878024705)：10000文件全扫P95 228.832ms vs 1.4的211.691ms，摘要一致；增量5.553ms vs 0.622ms，未宣称速度全面提升。
+- 修复Finder限定二进制属性解析：用有界、非递归、只读的根字符串/平面字符串数组解析取代plutil JSON，严格验证偏移、引用、长度及字符编码；保留原生合成xattr测试，跨平台新增有效及恶意清单fixture。专项19项15通过/4平台跳过/0失败，需真实两Mac复验。
+- 同步归档新增源目录、同步根、目标父链与暂存及安装身份核验，真实合成专项8/8通过；目录替换或链接拒绝写入，保留来源及恢复记录。修复Finder前的同步批次真实本机双卷486项468通过/18平台跳过/0失败（132027ms）；不等同真实同步客户端验收。
+- Finder修复与同步安全合批后，本机完整第二卷回归487项469通过/18平台跳过/0失败（129214ms），八组独立Python plistlib生成的规范字符串/数组向量也通过。保持双Mac真实xattr测试原样，等待原生复验。

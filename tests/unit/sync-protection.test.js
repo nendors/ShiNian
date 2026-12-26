@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
 const {processPathsNow}=require('../../src/main/pipeline'),{DateNormalizer}=require('../../src/main/dates-service'),{DuplicateIndex}=require('../../src/main/duplicate-index-service'),{configureRecoveryRegistry,inspectRecoveryTransaction}=require('../../src/main/recovery-registry'),{findOnlineOnly}=require('../../src/main/cloud-files'),{normalizeRoots,pathPolicy,intersectsProtected}=require('../../src/main/sync-protection'),filesystem=require('../../src/main/filesystem');
 async function fixture(t){
- const base=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-sync-')),root=path.join(base,'Synology Drive'),source=path.join(base,'local.txt');await fs.mkdir(root);await fs.writeFile(source,'verified file content');
+ const base=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'shinian-sync-'))),root=path.join(base,'Synology Drive'),source=path.join(base,'local.txt');await fs.mkdir(root);await fs.writeFile(source,'verified file content');
  const dates=new DateNormalizer(),index=new DuplicateIndex(path.join(base,'index.sqlite')),reg=configureRecoveryRegistry(path.join(base,'registry'));t.after(async()=>{await dates.close();await index.close();await fs.rm(base,{recursive:true,force:true});});
  const config={destination:root,syncProtectedRoots:[root],rules:[],history:[],watches:[],datePolicy:{enabled:false}};
  let duplicateCalls=0;const oldCheck=index.check.bind(index);index.check=(...a)=>{duplicateCalls++;return oldCheck(...a);};
@@ -63,4 +63,29 @@ test('a competing private stage cannot be overwritten by synchronization archive
  const f=await fixture(t),write=filesystem.writeFile;let stage;
  t.mock.method(filesystem,'writeFile',async(file,data,options)=>{const result=await write(file,data,options);if(path.basename(file)==='RECOVERY.json'){stage=path.join(path.dirname(file),'incoming');await fs.writeFile(stage,'private competitor',{flag:'wx'});}return result;});
  const item=(await f.run())[0];assert.ok(item.retainedTarget);assert.equal(await fs.readFile(stage,'utf8'),'private competitor');assert.equal(await fs.readFile(f.source,'utf8'),'verified file content');
+});
+
+test('sync archive rejects a protected root behind a directory alias before staging or publishing',async t=>{
+ const f=await fixture(t),alias=path.join(f.base,'alias'),actual=path.join(f.base,'actual');
+ await fs.mkdir(actual);const realRoot=path.join(actual,'sync');await fs.mkdir(realRoot);
+ await fs.symlink(actual,alias,process.platform==='win32'?'junction':'dir');
+ const logicalRoot=path.join(alias,'sync');f.config.destination=logicalRoot;f.config.syncProtectedRoots=[logicalRoot];
+ const result=(await f.run())[0];assert.ok(result.error||result.skipped);
+ assert.deepEqual(await fs.readdir(realRoot),[]);assert.equal(await fs.readFile(f.source,'utf8'),'verified file content');
+ assert.equal((await f.reg.list()).transactions.length,0);
+});
+test('sync archive does not publish into replaced target ancestor after staging',async t=>{
+ const f=await fixture(t),target=(await f.run([f.source],true))[0].target,parent=path.dirname(target);
+ assert.notEqual(parent,f.root);const moved=parent+'-old';
+ const write=filesystem.writeFile;let swapped=false;
+ t.mock.method(filesystem,'writeFile',async(file,data,options)=>{
+  const result=await write(file,data,options);
+  if(!swapped&&path.basename(file)==='RECOVERY.json'){
+   await fs.rename(parent,moved);await fs.mkdir(parent);await fs.writeFile(path.join(parent,'competitor.txt'),'independent');
+   swapped=true;
+  }return result;
+ });
+ const result=(await f.run())[0];assert.ok(swapped);assert.ok(result.error||result.skipped,JSON.stringify(result));assert.ok(result.retainedTarget);
+ await assert.rejects(fs.access(target));assert.equal(await fs.readFile(path.join(parent,'competitor.txt'),'utf8'),'independent');
+ assert.equal(await fs.readFile(f.source,'utf8'),'verified file content');
 });

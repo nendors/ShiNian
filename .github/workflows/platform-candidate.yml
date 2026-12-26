@@ -43,6 +43,8 @@ on:
       - 'tests/unit/version-review.test.js'
       - 'src/main/mac-download-origin.js'
       - 'src/main/advanced-conditions.js'
+      - 'tests/unit/sync-protection.test.js'
+      - 'src/main/sync-archive.js'
       - 'src/main/mac-finder-metadata.js'
       - 'src/main/condition-tree.js'
       - 'src/main/filesystem.js'

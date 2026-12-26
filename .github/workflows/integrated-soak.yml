@@ -8,6 +8,8 @@ on:
       - 'src/main/exact-stat.js'
       - 'src/main/workflow-wait.js'
       - 'src/main/cloud-files.js'
+      - 'tests/unit/sync-protection.test.js'
+      - 'src/main/sync-archive.js'
       - 'src/main/sync-protection.js'
       - 'tests/unit/cloud-residency-bounds.test.js'
   workflow_dispatch:
