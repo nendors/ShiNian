@@ -1,0 +1,40 @@
+{
+  "electronVersion": "45.3.3",
+  "electronCommit": "6bfc23bf15e7b4ddc76fe6b2c3145418ce79aea4",
+  "depsBlob": "9fe21749b686e563f24d4c5d26c3efd29f4a209d",
+  "nodeVersion": "24.22.3",
+  "nodeCommit": "e63cab040c09d43ceef8cb35508c40044614e906",
+  "chromiumVersion": "156.0.8078.100",
+  "chromiumCommit": "46876a0c2df3492ed67a8846950ba6d37170b58c",
+  "nanCommit": "675cefebca42410733da8a454c8d9391fcebfbc2",
+  "licenses": [
+    {
+      "file": "electron-45.3.3-LICENSE.txt",
+      "url": "https://github.com/electron/electron/blob/6bfc23bf15e7b4ddc76fe6b2c3145418ce79aea4/LICENSE",
+      "gitBlob": "536d54efc3fd36ff7e079f82ce55f82c887758cd",
+      "sha256": "5154e165bd6c2cc0cfbcd8916498c7abab0497923bafcd5cb07673fe8480087d",
+      "bytes": 1096
+    },
+    {
+      "file": "electron-node-24.22.3-LICENSE.txt",
+      "url": "https://github.com/nodejs/node/blob/e63cab040c09d43ceef8cb35508c40044614e906/LICENSE",
+      "gitBlob": "9cc3315dd388a004c225620b30c5806bba3151d5",
+      "sha256": "5888dbb9a1d2b18f2c3e6c5f6af1b39de658372b402a0577b002777f14c62ace",
+      "bytes": 157609
+    },
+    {
+      "file": "electron-chromium-156.0.8078.100-LICENSE.txt",
+      "url": "https://github.com/chromium/chromium/blob/46876a0c2df3492ed67a8846950ba6d37170b58c/LICENSE",
+      "gitBlob": "2249a28657f86c645f8978b75babc1bd52aca318",
+      "sha256": "368cca1106be99d39ecd32a38d8305585d802a475effb66380b91ffc9bcf709b",
+      "bytes": 1536
+    }
+  ],
+  "distributionZipSHA256": {
+    "darwin-arm64": "25ae0ce40ee462433c1029b8fcc485949fc8a89394b62b70887d7793898edc89",
+    "darwin-x64": "151d249b646eb8b99f1bea40aff217b10d8e21246ad8c07bb3a5982e2722660f",
+    "linux-x64": "0a63ce0e2b6a69d6ced7194949934b8414a6dadeca82910f88dc8720a1433269",
+    "win32-x64": "49dd2d3875944f08de03d34595cd30093c588b9edcabb41a0ac481028a3a5a8a"
+  },
+  "scope": "Exact tagged source pins and original umbrella notices; npm packaged release zip checksum references, not a claim that we rebuilt or independently downloaded each Electron binary. Electron downstream generated Chromium credits in every shipping artifact are checked independently."
+}

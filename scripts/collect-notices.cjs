@@ -75,6 +75,9 @@ function collect(project=root){
  add('ShiNian legacy ISC copyright and permission notice',path.join(project,'licenses','ShiNian-1.x-ISC.txt'));
  add('ShiNian third-party attribution',path.join(project,'THIRD_PARTY_NOTICES.md'));
  add('Supplemental license sources',path.join(project,'licenses','README.md'));
+ const runtimeManifest=require('./runtime-notices.cjs').sourceNotices(project);
+ add('Pinned Electron runtime source evidence',path.join(project,'licenses','electron-45.3.3-runtime-sources.json'));
+ for(const row of runtimeManifest.licenses)add('Verified runtime source license '+row.file,path.join(project,'licenses',row.file));
  for(const name of ['canvas-1.1.1-source-manifest.json','MPL-2.0-cssparser.txt','MPL-2.0-dtoa-short.txt'])add('Pinned native source evidence: '+name,path.join(project,'licenses',name));
  // Raw SBOM omissions remain visible; independently matched upstream notices
  // are separate evidence, pinned to the exact canvas version.

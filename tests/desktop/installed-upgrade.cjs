@@ -6,7 +6,8 @@ const {createHash}=require('node:crypto'),{createReadStream}=require('node:fs'),
 const {setTimeout:delay}=require('node:timers/promises');
 const [oldInstaller,newInstaller]=process.argv.slice(2).map(p=>path.resolve(p));
 const version=require('../../package.json').version,report={version,sha:process.env.GITHUB_SHA||'local',steps:[]};
-let root,installed,appProcess=null,connection=null;
+let root,installed,appProcess=null,connection=null,runtimeEvidence=null;
+const runtimeNotices=require("../../scripts/runtime-notices.cjs");
 const exists=async p=>fs.access(p).then(()=>true,()=>false);
 async function sha(file){const hash=createHash('sha256');for await(const chunk of createReadStream(file))hash.update(chunk);return hash.digest('hex');}
 function command(exe,args,timeout=180000,env=process.env){
@@ -34,7 +35,8 @@ async function install(file){
  command(file,['/S','/D='+installed],240000);
  await waitFor(()=>exists(path.join(installed,'ShiNian.exe')),'installed executable',45);
  await terminateInstalled();
- if(file===newInstaller){const packaged=path.join(installed,'resources','THIRD_PARTY_LICENSES.txt'),generated=process.env.HAZEL_NOTICE_EVIDENCE?path.resolve(process.env.HAZEL_NOTICE_EVIDENCE):path.resolve(__dirname,'../../artifacts/THIRD_PARTY_LICENSES.txt');assert.ok(await exists(packaged),'candidate installed third-party notices missing');assert.equal(await sha(packaged),await sha(generated),'installed notices do not match build');mark('actual Windows installed third-party notice verified',{sha256:await sha(packaged)});}
+ if(file===newInstaller){const packaged=path.join(installed,'resources','THIRD_PARTY_LICENSES.txt'),generated=process.env.HAZEL_NOTICE_EVIDENCE?path.resolve(process.env.HAZEL_NOTICE_EVIDENCE):path.resolve(__dirname,'../../artifacts/THIRD_PARTY_LICENSES.txt');assert.ok(await exists(packaged),'candidate installed third-party notices missing');assert.equal(await sha(packaged),await sha(generated),'installed notices do not match build');mark('actual Windows installed third-party notice verified',{sha256:await sha(packaged)});
+  runtimeEvidence=runtimeNotices.verifyInstalled(installed,path.join(installed,'resources'),process.env.HAZEL_RUNTIME_EVIDENCE?path.resolve(process.env.HAZEL_RUNTIME_EVIDENCE):path.resolve(__dirname,'../../artifacts/ELECTRON_RUNTIME_NOTICES.json'));mark('actual Electron and Chromium notices exact',{files:runtimeEvidence.files});}
 }
 class CDP{
  constructor(socket){this.socket=socket;this.next=0;this.pending=new Map();socket.addEventListener('message',event=>{const data=JSON.parse(event.data);if(!data.id)return;const request=this.pending.get(data.id);if(!request)return;this.pending.delete(data.id);clearTimeout(request.timer);data.error?request.reject(Error(data.error.message)):request.resolve(data.result);});}
@@ -51,6 +53,7 @@ async function launch(){
  const target=await waitFor(async()=>{const r=await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(1000)});const list=await r.json();return list.find(t=>t.type==='page'&&t.url?.includes('renderer-dist/index.html')&&t.webSocketDebuggerUrl);},'installed renderer debugging',60);
  connection=await CDP.connect(target.webSocketDebuggerUrl);
  await waitFor(()=>connection.eval('Boolean(window.api&&document.getElementById("drop"))'),'installed renderer preload',45);
+ if(runtimeEvidence){runtimeNotices.verifyVersions(await connection.eval('api.runtimeVersions()'),runtimeEvidence);mark('actual installed runtime versions match source pins',{electron:runtimeEvidence.electron,node:runtimeEvidence.node,chrome:runtimeEvidence.chrome});}
  return connection;
 }
 async function settings(file){return JSON.parse(await fs.readFile(file,'utf8'));}

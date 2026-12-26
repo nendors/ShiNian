@@ -46,3 +46,13 @@ test('actual Mac journal applies and reopens reversible metadata edit, no raw va
  await assert.rejects(reopened.apply(uncertain,file,await lstatExact(file),action('addTag',{tag:'uncertain'})),{code:'FINDER_JOURNAL_UNAVAILABLE'});
  assert.deepEqual(await F.matchFinder(file,'macFinderTag','uncertain'),{matched:true});
 });
+
+test('actual Mac explicit clear removes only requested attribute and journal restores exact old bytes',{skip:process.platform!=='darwin'},async t=>{
+ const {root,journal}=await fixture(t),file=path.join(root,'clear.txt'),j=new FinderEditJournal(journal);await fs.writeFile(file,'synthetic clear fixture');
+ const tag=F.ATTRS.macFinderTag,comment=F.ATTRS.macFinderCommentContains,tagBytes=E.encodeBinary(['one\n6','two\n4']),commentBytes=E.encodeBinary('original comment');
+ attrs.set(file,tag,tagBytes);attrs.set(file,comment,commentBytes);
+ for(const [mode,key,other,old,unrelated] of [['clearTags',tag,comment,tagBytes,commentBytes],['clearComment',comment,tag,commentBytes,tagBytes]]){
+  const id=randomUUID(),r=await j.apply(id,file,await lstatExact(file),action(mode));assert.equal(r.status,'committed');assert.ok(!attrs.list(file).includes(key));assert.deepEqual(attrs.get(file,other),unrelated);
+  const u=await new FinderEditJournal(journal).undo(id,{confirmNative:true});assert.equal(u.status,'undone');assert.deepEqual(attrs.get(file,key),old);assert.deepEqual(attrs.get(file,other),unrelated);assert.equal(await fs.readFile(file,'utf8'),'synthetic clear fixture');
+ }
+});

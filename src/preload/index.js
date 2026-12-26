@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('api', {
   pdfPasswordPick:()=>ipcRenderer.invoke('pdfPasswordPick'),
   pdfPasswordAuthorize:(token,password,remember)=>ipcRenderer.invoke('pdfPasswordAuthorize',token,password,remember),
   pdfPasswordForget:token=>ipcRenderer.invoke('pdfPasswordForget',token),
+  runtimeVersions:()=>ipcRenderer.invoke('runtimeVersions'),
   state: () => ipcRenderer.invoke('state'),
   choose: () => ipcRenderer.invoke('choose'),
   tasks: () => ipcRenderer.invoke('tasks'),

@@ -31,6 +31,7 @@ function encodeBinary(value){
 function validateAction(action){
  if(action?.confirmNative!==true)throw fail('需要明确确认原生元数据编辑');
  const mode=action.mode,confirmed={mode,confirmNative:true};
+ if(['clearTags','clearComment'].includes(mode))return confirmed;
  if(['setComment','appendComment'].includes(mode)){const comment=stringValue(action.comment,1024);if(!comment.trim())throw fail('请提供明确的非空注释');return {...confirmed,comment};}
  if(!['addTag','removeTag','setTagColor'].includes(mode))throw fail('不支持的编辑方式');
  const tag=tagName(action.tag);
@@ -42,7 +43,12 @@ function validateAction(action){
 function planEdit(before,action){
  if(before!==null&&(!Buffer.isBuffer(before)||before.length>MAX))throw fail('旧属性无效');
  if(!action||action.confirmNative!==true)throw fail('需要明确确认原生元数据编辑');
- const mode=action.mode,isComment=mode==='setComment'||mode==='appendComment',attr=isComment?commentAttr:tagAttr;
+ const mode=action.mode,isComment=['setComment','appendComment','clearComment'].includes(mode),attr=isComment?commentAttr:tagAttr;
+ if(['clearTags','clearComment'].includes(mode)){
+  if(before===null)return {attr,before,after:null,changed:false};
+  const decoded=decodeBinary(before);if(isComment)stringValue(decoded,16384);else parseTags(decoded);
+  return {attr,before,after:null,changed:true};
+ }
  let after;
  if(isComment){
   const old=before===null?'':stringValue(decodeBinary(before),16384),value=stringValue(action.comment,16384);
@@ -69,7 +75,7 @@ async function inspect(file,action){
  if(process.platform!=='darwin')throw fail('当前平台不支持原生Finder写入');
  const parents=await checkedParent(file),st=await lstatExact(file);
  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.uid!==process.getuid()||!hasExactIdentity(st))throw fail('仅所有者普通单链接文件');
- const attr=['setComment','appendComment'].includes(action?.mode)?commentAttr:tagAttr,before=readRaw(file,attr),plan=planEdit(before,action);
+ const attr=['setComment','appendComment','clearComment'].includes(action?.mode)?commentAttr:tagAttr,before=readRaw(file,attr),plan=planEdit(before,action);
  await recheck(parents);if(!sameRevision(st,await lstatExact(file))||!equal(before,readRaw(file,attr)))throw fail('属性在核验期间变化');
  return{file,st,parents,...plan};
 }

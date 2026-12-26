@@ -48,3 +48,15 @@ test('actual macOS Finder CAS edits only isolated owned file metadata; exact byt
  const link=path.join(root,'link.txt');await fs.symlink(file,link);await assert.rejects(E.inspect(link,action('addTag',{tag:'no'})),{code:'FINDER_EDIT_UNAVAILABLE'});
  assert.equal(await fs.readFile(file,'utf8'),'private synthetic bytes');
 });
+
+test('explicit clear preserves exact old bytes, missing attribute is no-op, malformed old values refuse',()=>{
+ const tag=E.encodeBinary(['Archive\n6','合同\n4']),comment=E.encodeBinary('Private 注释');
+ assert.deepEqual(E.validateAction(action('clearTags')),{mode:'clearTags',confirmNative:true});
+ assert.deepEqual(E.validateAction(action('clearComment')),{mode:'clearComment',confirmNative:true});
+ assert.throws(()=>E.validateAction({mode:'clearTags'}),/明确确认/);
+ for(const [mode,old,attr] of [['clearTags',tag,F.ATTRS.macFinderTag],['clearComment',comment,F.ATTRS.macFinderCommentContains]]){
+  const plan=E.planEdit(old,action(mode));assert.equal(plan.attr,attr);assert.equal(plan.before,old);assert.equal(plan.after,null);assert.equal(plan.changed,true);assert.equal(E.planEdit(null,action(mode)).changed,false);
+  assert.throws(()=>E.planEdit(Buffer.from('invalid'),action(mode)));
+ }
+ assert.throws(()=>E.planEdit(comment,action('clearTags')));assert.throws(()=>E.planEdit(tag,action('clearComment')));
+});

@@ -2,7 +2,8 @@
 // Actual portable/DMG package acceptance; disposable GitHub POSIX runners only.
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{spawn,spawnSync}=require('node:child_process'),{createHash}=require('node:crypto'),{createReadStream}=require('node:fs'),{setTimeout:delay}=require('node:timers/promises');
 const version=require('../../package.json').version,platform=process.platform,arch=process.arch,report={version,platform,arch,sha:process.env.GITHUB_SHA,steps:[]};
-let root,child,cdp,mount,exe,env;
+let root,child,cdp,mount,exe,env,runtimeEvidence;
+const runtimeNotices=require("../../scripts/runtime-notices.cjs");
 const exists=async file=>fs.access(file).then(()=>true,()=>false);
 async function sha(file){const hash=createHash('sha256');for await(const bytes of createReadStream(file))hash.update(bytes);return hash.digest('hex');}
 function cmd(file,args,cwd=root){const result=spawnSync(file,args,{cwd,encoding:'utf8',timeout:180000,maxBuffer:16*1024*1024});if(result.error)throw result.error;if(result.status!==0)throw Error(path.basename(file)+' failed: '+String(result.stderr||result.stdout).slice(-1000));return result.stdout;}
@@ -40,13 +41,15 @@ async function install(artifact){
  const packaged=platform==='darwin'?path.join(path.dirname(exe),'..','Resources','THIRD_PARTY_LICENSES.txt'):path.join(path.dirname(exe),'resources','THIRD_PARTY_LICENSES.txt');
  const generated=path.resolve(__dirname,'../../artifacts/THIRD_PARTY_LICENSES.txt');assert.ok(await exists(packaged),'actual package must contain third-party notices');
  assert.equal(await sha(packaged),await sha(generated),'installed notices must match build evidence');mark('actual packaged third-party notice verified',{sha256:await sha(packaged)});
+ const resources=path.dirname(packaged),noticeDir=platform==='darwin'?resources:path.dirname(exe);
+ runtimeEvidence=runtimeNotices.verifyInstalled(noticeDir,resources,path.resolve(__dirname,'../../artifacts/ELECTRON_RUNTIME_NOTICES.json'));mark('actual Electron and Chromium notices exact',{files:runtimeEvidence.files});
 }
 async function launch(){
  const server=require('node:net').createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port;await new Promise(resolve=>server.close(resolve));
  child=spawn(exe,['--remote-debugging-port='+port,'--remote-debugging-address=127.0.0.1'],{cwd:root,env,detached:true,stdio:['ignore','ignore','pipe']});
  let errorText='';child.stderr.on('data',d=>{errorText=(errorText+d).slice(-2000);});child.on('error',e=>console.error('package launch',e.message));
  try{const page=await wait(async()=>{if(child.exitCode!==null)throw Error('app exited '+child.exitCode+' '+errorText);const response=await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(1000)});return (await response.json()).find(t=>t.type==='page'&&t.url?.includes('renderer-dist/index.html')&&t.webSocketDebuggerUrl);},'actual package renderer');
-  const ws=new WebSocket(page.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('CDP open timeout')),15000);ws.addEventListener('open',()=>{clearTimeout(timer);resolve();},{once:true});ws.addEventListener('error',()=>{clearTimeout(timer);reject(Error('CDP socket failed'));},{once:true});});cdp=new CDP(ws);await wait(()=>cdp.eval('Boolean(window.api&&document.getElementById("drop"))'),'actual preload');return cdp;
+  const ws=new WebSocket(page.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('CDP open timeout')),15000);ws.addEventListener('open',()=>{clearTimeout(timer);resolve();},{once:true});ws.addEventListener('error',()=>{clearTimeout(timer);reject(Error('CDP socket failed'));},{once:true});});cdp=new CDP(ws);await wait(()=>cdp.eval('Boolean(window.api&&document.getElementById("drop"))'),'actual preload');runtimeNotices.verifyVersions(await cdp.eval('api.runtimeVersions()'),runtimeEvidence);mark('actual packaged runtime versions match source pins',{electron:runtimeEvidence.electron,node:runtimeEvidence.node,chrome:runtimeEvidence.chrome});return cdp;
  }catch(error){throw Error(error.message+' · '+errorText.slice(-800));}
 }
 (async()=>{

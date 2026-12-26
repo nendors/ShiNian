@@ -116,6 +116,7 @@ function registerIpc({
   });
 
   ipcMain.handle('state', () => configStore.config);
+  ipcMain.handle('runtimeVersions',()=>({electron:process.versions.electron,node:process.versions.node,chrome:process.versions.chrome,platform:process.platform,arch:process.arch}));
   ipcMain.handle('tasks', () => fileTasks.status());
   ipcMain.handle('recognition', () => contentRecognizer.status());
   ipcMain.handle('cancelPrefetch', () => {

@@ -85,3 +85,5 @@ Portions of this software are copyright © 1996–2026 The FreeType Project (htt
 This software is based in part on the work of the Independent JPEG Group.
 
 四个发行目标 npm 原生包已实际取得并逐一与锁定 SHA512 比对；从包中读取的 SBOM SHA256、12 项固定版本一致，打包核验这四个实际安装版本的 SBOM 原始字节。此验证不等于已从源码重建复合原生二进制。
+
+Electron 45.3.3 精确源提交及 DEPS 固定 Chromium 156.0.8078.100、Node 24.22.3，三个原始上游总许可（含 Node 附加通知）已取得并双哈希核验，见 [运行时源清单](licenses/electron-45.3.3-runtime-sources.json)。正式构建新增原始 Electron MIT 与生成版 Chromium HTML 通知完整性门禁，实际安装逐字节核对，并核验进程中的三个运行时版本。四原生 ZIP SHA256 为锁定 Electron npm 的校验参考，非独立重建证明；完整原生传递源码及其他许可义务仍须继续复核。

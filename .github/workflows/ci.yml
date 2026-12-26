@@ -44,6 +44,7 @@ jobs:
           path: |
             dist/v*/ShiNian-*-Setup.exe
             artifacts/THIRD_PARTY_LICENSES.txt
+            artifacts/ELECTRON_RUNTIME_NOTICES.json
           if-no-files-found: error
           retention-days: 7
 
@@ -74,6 +75,7 @@ jobs:
         env:
           HAZEL_INSTALL_ACCEPTANCE: '1'
           HAZEL_NOTICE_EVIDENCE: installer-artifacts/artifacts/THIRD_PARTY_LICENSES.txt
+          HAZEL_RUNTIME_EVIDENCE: installer-artifacts/artifacts/ELECTRON_RUNTIME_NOTICES.json
           HAZEL_UPGRADE_REPORT: installed-upgrade-report.json
         shell: pwsh
         run: |
@@ -161,7 +163,7 @@ jobs:
           git archive --format=tar.gz --prefix="ShiNian-$version/" --output="release-output/$source_archive" "$GITHUB_SHA"
           test -s "release-output/$source_archive"
           tar -tzf "release-output/$source_archive" > release-output/source-contents.txt
-          for required in LICENSE.md licenses/ShiNian-1.x-ISC.txt package.json package-lock.json CONTRIBUTING.md electron-builder.config.cjs src/main/index.js scripts/prepare-native-sources.cjs licenses/canvas-1.1.1-source-manifest.json licenses/MPL-2.0-cssparser.txt licenses/MPL-2.0-dtoa-short.txt; do
+          for required in LICENSE.md licenses/ShiNian-1.x-ISC.txt package.json package-lock.json CONTRIBUTING.md electron-builder.config.cjs src/main/index.js scripts/prepare-native-sources.cjs licenses/canvas-1.1.1-source-manifest.json licenses/MPL-2.0-cssparser.txt licenses/MPL-2.0-dtoa-short.txt licenses/electron-45.3.3-runtime-sources.json licenses/electron-node-24.22.3-LICENSE.txt licenses/electron-chromium-156.0.8078.100-LICENSE.txt scripts/runtime-notices.cjs; do
             grep -Fxq "ShiNian-$version/$required" release-output/source-contents.txt || { echo "Missing source: $required"; exit 1; }
           done
           node scripts/prepare-native-sources.cjs native-source-staging --online

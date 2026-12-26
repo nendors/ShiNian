@@ -18,7 +18,7 @@ on:
       - 'src/main/native-hidden-extension.js'
       - 'src/main/mac-shortcuts-action.js'
       - 'src/main/automator-action.js'
-      - 'scripts/test-intel-native.cjs'
+      - 'scripts/run-intel-native.cjs'
       - 'src/main/workflow-wait.js'
       - 'src/main/platform-link.js'
       - 'scripts/start.js'
@@ -28,6 +28,10 @@ on:
       - 'src/main/mac-trash-review.js'
       - 'src/main/release-check.js'
       - 'scripts/collect-notices.cjs'
+      - 'scripts/runtime-notices.cjs'
+      - 'licenses/electron-45.3.3-runtime-sources.json'
+      - 'licenses/electron-*-LICENSE.txt'
+      - 'tests/unit/runtime-notices.test.js'
       - 'scripts/native-license-inventory.cjs'
       - 'scripts/prepare-native-sources.cjs'
       - 'licenses/canvas-1.1.1-source-manifest.json'
@@ -180,7 +184,7 @@ jobs:
             # preserve the production timeout, expected output and no retry.
             if [ "${{ matrix.arch }}" = x64 ]; then
               export HAZEL_CROSS_VOLUME_TEST_ROOT="$mount"
-              node scripts/test-intel-native.cjs
+              node scripts/run-intel-native.cjs
             else
               HAZEL_CROSS_VOLUME_TEST_ROOT="$mount" npm test
             fi
