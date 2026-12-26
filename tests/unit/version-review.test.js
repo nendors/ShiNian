@@ -56,3 +56,13 @@ test('same-object hardlinks are not treated as independent old versions for arch
  const f=await archiveFixture(t);await fs.unlink(f.latest);await fs.link(f.old,f.latest);await f.names.rescan();
  const ids=f.review.list({scope:'selected',crossDirectory:true}).groups[0].items,c=await f.review.compare(ids.find(i=>i.file===f.old).id,ids.find(i=>i.file===f.latest).id);assert.equal(c.sameObject,true);await assert.rejects(f.review.prepareArchive(c.comparisonId,'left',f.archive),/同一文件对象/);
 });
+
+
+test('bounded ordered text comparison preserves duplicate lines and exposes truncation without implying byte equality',()=>{
+ const reordered=textDifferences('one\ntwo\nthree','two\none\nthree');assert.equal(reordered.similarity,67);assert.equal(reordered.removedCount,1);assert.equal(reordered.addedCount,1);assert.equal(reordered.matched,2);
+ const duplicate=textDifferences('same\nsame\nlast','same\nlast');assert.equal(duplicate.removedCount,1);assert.equal(duplicate.removedEntries[0].line,2);assert.equal(duplicate.similarity,80);
+ const sample=textDifferences(Array.from({length:100},(_,i)=>'a'+i).join('\n'),Array.from({length:100},(_,i)=>'b'+i).join('\n'));
+ assert.equal(sample.leftCount,80);assert.equal(sample.removedCount,80);assert.equal(sample.removedEntries.length,8);assert.equal(sample.sampleTruncated,true);
+ const huge=textDifferences('same\n'+'x'.repeat(70000),'same\nsecond');assert.equal(huge.sampleTruncated,true);assert.equal(huge.leftCount,1);
+ assert.equal(textDifferences('  line\n\nend','line\nend').similarity,100);assert.equal(textDifferences('', 'line').available,false);
+});

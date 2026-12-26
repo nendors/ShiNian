@@ -33,10 +33,34 @@ function groupsFromHistory(history,{query='',offset=0,limit=20,crossDirectory=fa
  limit=Math.max(1,Math.min(50,Number(limit)||20));offset=Math.max(0,Math.floor(Number(offset)||0));return{total:matches.length,offset,nextOffset:offset+limit<matches.length?offset+limit:null,groups:matches.slice(offset,offset+limit)};
 }
 function textDifferences(a,b){
- const left=String(a||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean).slice(0,80);
- const right=String(b||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean).slice(0,80);
- const aSet=new Set(left),bSet=new Set(right);const common=[...aSet].filter(s=>bSet.has(s)).length;
- return{removed:left.filter(s=>!bSet.has(s)).slice(0,8).map(s=>s.slice(0,300)),added:right.filter(s=>!aSet.has(s)).slice(0,8).map(s=>s.slice(0,300)),similarity:Math.round(200*common/Math.max(1,aSet.size+bSet.size)),available:!!(left.length&&right.length),limited:true};
+ // Only compare bounded extracted text; never infer file equality from this
+ // excerpt. LCS preserves line order and duplicate occurrences, unlike sets.
+ const maxChars=65536,maxLines=80,maxShown=8;
+ function sample(raw){
+  const text=String(raw||''),prefix=text.slice(0,maxChars),lines=prefix.split(/\r?\n/),items=[];let truncated=text.length>maxChars;
+  // A character-bounded prefix may end partway through a line.
+  if(truncated&&!prefix.endsWith('\n'))lines.pop();
+  for(let i=0;i<lines.length;i++){
+   const line=lines[i].trim();if(!line)continue;
+   if(items.length>=maxLines){truncated=true;break;}
+   items.push({line:i+1,text:line});
+  }
+  return{items,truncated};
+ }
+ const l=sample(a),r=sample(b),left=l.items,right=r.items,m=left.length,n=right.length;
+ const dp=Array.from({length:m+1},()=>new Uint16Array(n+1));
+ for(let i=m-1;i>=0;i--)for(let j=n-1;j>=0;j--)dp[i][j]=left[i].text===right[j].text?1+dp[i+1][j+1]:Math.max(dp[i+1][j],dp[i][j+1]);
+ const removedEntries=[],addedEntries=[];let i=0,j=0;
+ const brief=x=>({line:x.line,text:x.text.slice(0,300),textClipped:x.text.length>300});
+ while(i<m||j<n){
+  if(i<m&&j<n&&left[i].text===right[j].text){i++;j++;}
+  else if(i<m&&(j===n||dp[i+1][j]>=dp[i][j+1])){if(removedEntries.length<maxShown)removedEntries.push(brief(left[i]));i++;}
+  else{if(addedEntries.length<maxShown)addedEntries.push(brief(right[j]));j++;}
+ }
+ const common=dp[0][0];
+ return {removed:removedEntries.map(x=>x.text),added:addedEntries.map(x=>x.text),removedEntries,addedEntries,
+  leftCount:m,rightCount:n,matched:common,removedCount:m-common,addedCount:n-common,
+  similarity:Math.round(200*common/Math.max(1,m+n)),available:!!(m&&n),limited:true,sampleTruncated:l.truncated||r.truncated};
 }
 class VersionReview{
  constructor({history,recognizer,settings=()=>({}),fileSystem=filesystem,nameReview=null,saveHistory=async()=>{},broadcast=()=>{}}){Object.assign(this,{history,recognizer,settings,fileSystem,nameReview,saveHistory,broadcast});this.comparisons=new Map();this.plans=new Map();}
