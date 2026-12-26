@@ -64,5 +64,18 @@ test('bounded ordered text comparison preserves duplicate lines and exposes trun
  const sample=textDifferences(Array.from({length:100},(_,i)=>'a'+i).join('\n'),Array.from({length:100},(_,i)=>'b'+i).join('\n'));
  assert.equal(sample.leftCount,80);assert.equal(sample.removedCount,80);assert.equal(sample.removedEntries.length,8);assert.equal(sample.sampleTruncated,true);
  const huge=textDifferences('same\n'+'x'.repeat(70000),'same\nsecond');assert.equal(huge.sampleTruncated,true);assert.equal(huge.leftCount,1);
- assert.equal(textDifferences('  line\n\nend','line\nend').similarity,100);assert.equal(textDifferences('', 'line').available,false);
+ assert.equal(textDifferences('  line\n\nend','line\nend').similarity,100);assert.equal(textDifferences('', 'line').available,true);
+});
+
+
+test('actual version preview signals upstream clipping, compares true empty text and refuses unavailable text',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-version-clip-')),reader=new ContentRecognizer(path.join(dir,'content.sqlite'));
+ t.after(async()=>{await reader.close();await fs.rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
+ const source=[['base.txt','header\n'+'x'.repeat(25000)],['new.txt','header\n'+'x'.repeat(23993)+'z'],['empty.txt',''],['invalid.txt',Buffer.from([0xff,0xfe,0x61,0,0x62])],['one.txt','one']];
+ const rows=[];for(const [name,data] of source){const target=path.join(dir,name);await fs.writeFile(target,data);rows.push({id:name,target});}
+ const review=new VersionReview({history:()=>rows,recognizer:reader});
+ const raw=await reader.text(rows[0].target,{preview:true,previewTextOnly:true});assert.equal(raw.textTruncated,true);assert.equal(raw.text.length,24000);assert.equal(raw.image,null);
+ const c=await review.compare('base.txt','new.txt');assert.equal(c.identical,false);assert.equal(c.differences.sampleTruncated,true);assert.equal(c.differences.leftCount,1);
+ const e=await review.compare('empty.txt','one.txt');assert.equal(e.differences.available,true);assert.equal(e.differences.leftCount,0);assert.equal(e.differences.addedCount,1);assert.equal(e.differences.similarity,0);
+ const invalid=await review.compare('invalid.txt','one.txt');assert.equal(invalid.differences,null);assert.ok(invalid.issues.length);await assert.rejects(fs.access(path.join(dir,'content.sqlite')));
 });

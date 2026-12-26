@@ -32,12 +32,12 @@ function groupsFromHistory(history,{query='',offset=0,limit=20,crossDirectory=fa
  const matches=[...groups.values()].filter(g=>g.items.length>=2&&g.items.some(i=>i.labels.length)&&[g.baseName,g.folder,...g.items.map(i=>i.file)].join(' ').toLowerCase().includes(String(query).toLowerCase().trim())).map(g=>{const folders=[...new Set(g.items.map(i=>path.dirname(i.file)))];const q=String(query).toLowerCase().trim(),ordered=q?[...g.items].sort((a,b)=>Number(b.file.toLowerCase().includes(q))-Number(a.file.toLowerCase().includes(q))):g.items;return{...g,candidateCount:g.items.length,truncated:g.items.length>100,items:ordered.slice(0,100),folderCount:folders.length,folder:folders.length>1?'跨 '+folders.length+' 个目录':g.folder};});
  limit=Math.max(1,Math.min(50,Number(limit)||20));offset=Math.max(0,Math.floor(Number(offset)||0));return{total:matches.length,offset,nextOffset:offset+limit<matches.length?offset+limit:null,groups:matches.slice(offset,offset+limit)};
 }
-function textDifferences(a,b){
+function textDifferences(a,b,{leftTruncated=false,rightTruncated=false}={}){
  // Only compare bounded extracted text; never infer file equality from this
  // excerpt. LCS preserves line order and duplicate occurrences, unlike sets.
  const maxChars=65536,maxLines=80,maxShown=8;
- function sample(raw){
-  const text=String(raw||''),prefix=text.slice(0,maxChars),lines=prefix.split(/\r?\n/),items=[];let truncated=text.length>maxChars;
+ function sample(raw,upstreamTruncated){
+  const text=String(raw||''),prefix=text.slice(0,maxChars),lines=prefix.split(/\r?\n/),items=[];let truncated=upstreamTruncated||text.length>maxChars;
   // A character-bounded prefix may end partway through a line.
   if(truncated&&!prefix.endsWith('\n'))lines.pop();
   for(let i=0;i<lines.length;i++){
@@ -47,7 +47,7 @@ function textDifferences(a,b){
   }
   return{items,truncated};
  }
- const l=sample(a),r=sample(b),left=l.items,right=r.items,m=left.length,n=right.length;
+ const l=sample(a,leftTruncated),r=sample(b,rightTruncated),left=l.items,right=r.items,m=left.length,n=right.length;
  const dp=Array.from({length:m+1},()=>new Uint16Array(n+1));
  for(let i=m-1;i>=0;i--)for(let j=n-1;j>=0;j--)dp[i][j]=left[i].text===right[j].text?1+dp[i+1][j+1]:Math.max(dp[i+1][j],dp[i][j+1]);
  const removedEntries=[],addedEntries=[];let i=0,j=0;
@@ -60,7 +60,7 @@ function textDifferences(a,b){
  const common=dp[0][0];
  return {removed:removedEntries.map(x=>x.text),added:addedEntries.map(x=>x.text),removedEntries,addedEntries,
   leftCount:m,rightCount:n,matched:common,removedCount:m-common,addedCount:n-common,
-  similarity:Math.round(200*common/Math.max(1,m+n)),available:!!(m&&n),limited:true,sampleTruncated:l.truncated||r.truncated};
+  similarity:Math.round(200*common/Math.max(1,m+n)),available:!!(m||n),limited:true,sampleTruncated:l.truncated||r.truncated};
 }
 class VersionReview{
  constructor({history,recognizer,settings=()=>({}),fileSystem=filesystem,nameReview=null,saveHistory=async()=>{},broadcast=()=>{}}){Object.assign(this,{history,recognizer,settings,fileSystem,nameReview,saveHistory,broadcast});this.comparisons=new Map();this.plans=new Map();}
@@ -125,8 +125,8 @@ class VersionReview{
   if(!/^[a-f0-9]{64}$/i.test(hash1)||!/^[a-f0-9]{64}$/i.test(hash2))throw Error('无法核验内容摘要，不判断重复');
   const identical=hash1===hash2;let differences=null,issues=[];
   if(!identical&&this.settings().nameReviewEnabled!==false){
-   const preview=async file=>{try{return await this.recognizer.text(file,{preview:true});}catch(e){issues.push(e.message);return{}}};
-   const left=await preview(f1),right=await preview(f2);if(left.contentError)issues.push(left.contentError);if(right.contentError)issues.push(right.contentError);differences=textDifferences(left.text,right.text);
+   const preview=async file=>{try{return await this.recognizer.text(file,{preview:true,previewTextOnly:true});}catch(e){issues.push(e.message);return{}}};
+   const left=await preview(f1),right=await preview(f2);if(left.contentError)issues.push(left.contentError);if(right.contentError)issues.push(right.contentError);if(!left.contentError&&!right.contentError&&typeof left.text==='string'&&typeof right.text==='string')differences=textDifferences(left.text,right.text,{leftTruncated:left.textTruncated===true,rightTruncated:right.textTruncated===true});
   }
   await recheck(parents1);await recheck(parents2);
   if(this.item(a).target!==f1||this.item(b).target!==f2||signature(await this.fileSystem.lstat(f1))!==signature(s1)||signature(await this.fileSystem.lstat(f2))!==signature(s2))throw Error('比较期间有文件发生变化，请重新比较');

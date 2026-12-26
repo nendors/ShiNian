@@ -104,14 +104,14 @@ async function extract(file,stat,preview=false,password=null){
 }
 // Name review is interactive and deliberately bypasses the persisted OCR text
 // cache. It returns only a short in-memory preview and a bounded first-page image.
-async function namePreview(file,password=null,expectedRevision=null) {
+async function namePreview(file,password=null,expectedRevision=null,textOnly=false) {
   const start=await fs.lstat(file);
   if(!start.isFile() || start.isSymbolicLink())throw new Error('仅支持普通文件的本地预览');
   if(start.size>FILE_LIMIT)throw new Error('文件超过本地内容预览大小上限');
   const stamp=signature(start),ext=path.extname(file).toLowerCase();if(expectedRevision&&stamp!==expectedRevision)throw Error('受保护PDF版本已变化，请重新授权');
   let text='',image=null,contentError='',imageError='';
   try { text=await extract(file,start,true,password); } catch(error){contentError=password==null?error.message:'受保护PDF无法完整读取，请核对密码和文件状态';}
-  try {
+  if(!textOnly)try {
     const canv=require('@napi-rs/canvas');
     if(['.png','.jpg','.jpeg','.bmp','.tif','.tiff','.webp'].includes(ext)) {
       const img=await canv.loadImage(await readBuffer(file,start,FILE_LIMIT,'图片超限'));
@@ -133,6 +133,6 @@ async function namePreview(file,password=null,expectedRevision=null) {
   }catch(error){imageError=password==null?error.message:'受保护PDF页面无法预览';}
   if(signature(await fs.lstat(file))!==stamp)throw Object.assign(new Error('文件在本地预览期间变化，重新预览后再改名'),{code:'FILE_CHANGED'});
   if(image&&image.length>3000000){image=null;imageError='缩略图超过传输限制';}
-  return {text:String(text||'').slice(0,24000),image,contentError,imageError};
+  const full=String(text||'');return {text:full.slice(0,24000),textTruncated:full.length>24000,image,contentError,imageError};
 }
-let queue=Promise.resolve();parentPort.on('message',({id,file,preview,password,expectedRevision})=>{queue=queue.then(async()=>{try{parentPort.postMessage(preview?{id,preview:await namePreview(file,password,expectedRevision)}:{id,text:await cachedText(file,password,expectedRevision)});}catch(error){parentPort.postMessage({id,error:error.message,code:error.code});}});});
+let queue=Promise.resolve();parentPort.on('message',({id,file,preview,previewTextOnly,password,expectedRevision})=>{queue=queue.then(async()=>{try{parentPort.postMessage(preview?{id,preview:await namePreview(file,password,expectedRevision,previewTextOnly===true)}:{id,text:await cachedText(file,password,expectedRevision)});}catch(error){parentPort.postMessage({id,error:error.message,code:error.code});}});});
