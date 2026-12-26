@@ -5,8 +5,8 @@ const {STATUS_CODE:S,OPEN_MODE:M}=utils.sftp;
 const key=crypto.generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs1',format:'pem'},publicKeyEncoding:{type:'pkcs1',format:'pem'}}).privateKey;
 const pin='SHA256:'+crypto.createHash('sha256').update(utils.parseKey(key).getPublicSSH()).digest('base64').replace(/=+$/,'');
 async function fixture(t,{race=false,corrupt=false,competingTemp=false}={}){
- const root=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-sftp-')),remote=path.join(root,'remote');await fs.mkdir(remote);const file=path.join(root,'示例.txt'),bytes=Buffer.alloc(100321,93);await fs.writeFile(file,bytes);
- const cleanup=[],clients=new Set(),handles=new Set(),state={connections:0,auth:0,opens:0,renames:0,exclusive:false};
+ const root=await fs.realpath(await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'shinian-sftp-'))),remote=path.join(root,'remote');await fs.mkdir(remote);const file=path.join(root,'示例.txt'),bytes=Buffer.alloc(100321,93);await fs.writeFile(file,bytes);
+ const cleanup=[],clients=new Set(),handles=new Set(),state={connections:0,auth:0,opens:0,renames:0,exclusive:false,corrupt,race};
  const server=new Server({hostKeys:[key]},client=>{
   state.connections++;clients.add(client);client.on('error',()=>{});client.on('close',()=>clients.delete(client));client.on('authentication',ctx=>{state.auth++;if(ctx.method==='password'&&ctx.username==='test'&&ctx.password==='synthetic-key')ctx.accept();else ctx.reject();});
   client.on('ready',()=>client.on('session',accept=>accept().on('sftp',accept=>{
@@ -20,9 +20,9 @@ async function fixture(t,{race=false,corrupt=false,competingTemp=false}={}){
    s.on('OPEN',guard(async(id,name,flags)=>{const write=Boolean(flags&M.WRITE);if(write){state.opens++;state.exclusive=Boolean(flags&M.EXCL);if(competingTemp)await fs.writeFile(full(name),'competitor',{flag:'wx'});}
     const fh=await fs.open(full(name),write?(state.exclusive?'wx':'w'):'r');handles.add(fh);const buf=Buffer.alloc(4);buf.writeUInt32BE(++seq);map.set(buf.toString('hex'),fh);s.handle(id,buf);}));
    s.on('WRITE',guard(async(id,h,offset,data)=>{const {bytesWritten}=await get(h).write(data,0,data.length,offset);if(bytesWritten!==data.length)throw Error('short write');s.status(id,S.OK);}));
-   s.on('READ',guard(async(id,h,offset,len)=>{const b=Buffer.alloc(len),{bytesRead}=await get(h).read(b,0,len,offset);if(!bytesRead)return s.status(id,S.EOF);if(corrupt)b[0]^=1;s.data(id,b.subarray(0,bytesRead));}));
+   s.on('READ',guard(async(id,h,offset,len)=>{const b=Buffer.alloc(len),{bytesRead}=await get(h).read(b,0,len,offset);if(!bytesRead)return s.status(id,S.EOF);if(state.corrupt)b[0]^=1;s.data(id,b.subarray(0,bytesRead));}));
    s.on('CLOSE',guard(async(id,h)=>{const fh=get(h);map.delete(h.toString('hex'));handles.delete(fh);await fh.close();s.status(id,S.OK);}));
-   s.on('RENAME',guard(async(id,from,to)=>{state.renames++;if(race)await fs.writeFile(full(to),'competing final',{flag:'wx'});await fs.link(full(from),full(to));await fs.unlink(full(from));s.status(id,S.OK);}));
+   s.on('RENAME',guard(async(id,from,to)=>{state.renames++;if(state.race)await fs.writeFile(full(to),'competing final',{flag:'wx'});await fs.link(full(from),full(to));await fs.unlink(full(from));s.status(id,S.OK);}));
   })));
  });
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
@@ -109,4 +109,43 @@ test('SFTP historical host binding fails closed on same URL with changed pin or 
  await assert.rejects(inspectRecovery({...run,evidence:[{...run.evidence[0],remoteIntent:legacy}]},1,profile),/缺少原主机身份/);assert.equal(creds,1);
  await assert.rejects(inspectSftpIntent(f.file,f.profile,{...intent,hostBinding:'0'.repeat(64)}),/历史登记不一致/);
  assert.deepEqual(f.state,before);assert.deepEqual(await fs.readFile(f.file),f.bytes);assert.deepEqual(await fs.readFile(path.join(f.remote,path.basename(f.file))),f.bytes);
+});
+
+
+test('explicit SFTP recovery creates one durably recorded fresh upload, preserves prior remote stage and does not replay workflow',async t=>{
+ const f=await fixture(t,{corrupt:true}),sourceDir=path.join(f.root,'source'),archive=path.join(f.root,'archive'),profileId='b3610e9d-5c56-4c22-bab9-dba4481201bf';await fs.mkdir(sourceDir);const source=path.join(sourceDir,path.basename(f.file));await fs.copyFile(f.file,source);
+ const {processPathsNow}=require('../../src/main/pipeline'),{DateNormalizer}=require('../../src/main/dates-service'),{DuplicateIndex}=require('../../src/main/duplicate-index-service'),{configureRecoveryRegistry}=require('../../src/main/recovery-registry'),{configureWorkflowJournal,getWorkflowJournal,closeWorkflowJournal}=require('../../src/main/workflow-journal'),{retryRecovery,inspectRecovery}=require('../../src/main/sftp-recovery');
+ const dates=new DateNormalizer(),idx=new DuplicateIndex(path.join(f.root,'index.sqlite')),db=path.join(f.root,'workflow.sqlite');configureRecoveryRegistry(path.join(f.root,'recovery'));configureWorkflowJournal(db);
+ f.cleanup.push(async()=>{closeWorkflowJournal();await dates.close();await idx.close();});
+ const rule={id:'sftp-retry',name:'SFTP retry',enabled:true,kind:'file',sources:[sourceDir],destination:archive,grouping:'year',action:'copy',workflowVersion:1,workflow:[{id:'remote',type:'sftp',profileId,confirmExternal:true},{id:'notify',type:'notify',message:'must not replay'}]},cfg={rules:[rule],history:[],watches:[sourceDir],datePolicy:{enabled:false}};
+ let notices=0;const [done]=await processPathsNow({paths:[source],rules:true,preview:false,configStore:{config:cfg,save:async()=>{}},dateNormalizer:dates,duplicateIndex:idx,reportProgress:()=>{},currentTask:{id:'sftp',label:'SFTP'},broadcast:()=>{},trash:async()=>assert.fail('unexpected recycle'),cloudCheck:async()=>new Set(),notifyWorkflow:async()=>{notices++;},webdavWorkflow:async(type,id,file,prepare,progress)=>type==='preview'?{destination:targetUrls(f.profile.url,path.basename(file)).final.href}:uploadSftp(file,f.profile,{prepare,progress})});
+ assert.equal(done.workflowStatus,'partial');const journal=getWorkflowJournal(),run=journal.get(done.workflowRunId),before=JSON.stringify(run),row=run.evidence[1],oldTemp=path.join(f.remote,decodeURIComponent(new URL(row.remoteIntent.temporary).pathname.split('/').at(-1)));
+ assert.equal(run.phase,'failed');assert.equal(row.status,'failed');assert.equal(run.evidence[2].status,'not-run');assert.equal(f.state.opens,1);assert.deepEqual(await fs.readFile(oldTemp),f.bytes);
+ const profiles={info:id=>{assert.equal(id,profileId);return {url:f.profile.url};},credentials:async id=>{assert.equal(id,profileId);return f.profile;}},options={confirmed:true,residency:async()=>true};
+ const prior=f.state.connections;
+ // Refuse unapproved, protected, altered bytes and wrong host, without any SSH connection or durable attempt.
+ await assert.rejects(retryRecovery(journal,run.id,1,profiles,{...options,confirmed:false}),/授权/);
+ await assert.rejects(retryRecovery(journal,run.id,1,profiles,{...options,protectedRoots:()=>[path.dirname(row.input)]}),/保护/);
+ await fs.writeFile(row.input,Buffer.alloc(f.bytes.length,2));await assert.rejects(retryRecovery(journal,run.id,1,profiles,options),/历史登记/);await fs.writeFile(row.input,f.bytes);
+ await assert.rejects(retryRecovery(journal,run.id,1,{...profiles,credentials:async()=>({...f.profile,hostFingerprint:'SHA256:'+Buffer.alloc(32).toString('base64').replace(/=+$/,'')})},options),/主机指纹/);
+ assert.equal(f.state.connections,prior);assert.equal(journal.sftpRetry(run.id,1),null);
+ f.state.corrupt=false;
+ // Fixture records every write open; observe durable new intention before the write.
+ const originalPrepare=journal.prepareSftpRetry.bind(journal);
+ journal.prepareSftpRetry=(...args)=>{assert.equal(f.state.opens,1);originalPrepare(...args);assert.equal(journal.sftpRetry(run.id,1).state,'running');assert.ok(journal.sftpRetry(run.id,1).intent);};
+ const result=await retryRecovery(journal,run.id,1,profiles,options);assert.equal(result.state,'verified');assert.notEqual(result.intent.temporary,row.remoteIntent.temporary);assert.equal(result.evidence.remoteVerified,true);
+ const snapshot=await inspectRecovery(run,1,profiles,undefined,result.intent);assert.equal(snapshot.final.status,'verified');assert.equal(snapshot.temporary.status,'absent');assert.equal(f.state.opens,2);assert.equal(f.state.renames,1);
+ assert.deepEqual(await fs.readFile(oldTemp),f.bytes);assert.deepEqual(await fs.readFile(path.join(f.remote,path.basename(f.file))),f.bytes);assert.deepEqual(await fs.readFile(row.input),f.bytes);assert.deepEqual(await fs.readFile(source),f.bytes);assert.equal(notices,0);assert.equal(JSON.stringify(journal.get(run.id)),before);
+ closeWorkflowJournal();configureWorkflowJournal(db);const reopened=getWorkflowJournal();assert.equal(reopened.sftpRetry(run.id,1).state,'verified');assert.equal(reopened.list().rows[0].sftpRetries[0].state,'verified');
+ const count=f.state.connections;await assert.rejects(retryRecovery(reopened,run.id,1,profiles,options),/重复/);assert.equal(f.state.connections,count);
+});
+
+test('failed SFTP fresh retry against occupied final makes no new remote write and durable attempt refuses replay',async t=>{
+ const f=await fixture(t,{race:true}),{WorkflowJournal}=require('../../src/main/workflow-journal'),{lstatExact}=require('../../src/main/exact-stat'),{retryRecovery}=require('../../src/main/sftp-recovery');let intent;
+ await assert.rejects(uploadSftp(f.file,f.profile,{prepare:async x=>intent=x}));const db=path.join(f.root,'retry.sqlite'),journal=new WorkflowJournal(db);
+ t.after(()=>journal.close());const item={source:f.file,ruleId:'test-rule',workflowPlan:{ruleVersion:'v1',steps:[{type:'sftp',profileId:'fixture',confirmExternal:true}]}},stat=await lstatExact(f.file);stat.workflowFingerprint='0'.repeat(64);
+ const begun=journal.begin(item,stat),run=begun.id;const rows=[{index:0,type:'primary',status:'completed'},{index:1,type:'sftp',status:'failed',input:f.file,remoteIntent:intent}];journal.update(run,'running',0,rows);journal.update(run,'failed',1,rows);
+ const profiles={info:()=>({url:f.profile.url}),credentials:async()=>f.profile},opts={confirmed:true,residency:async()=>true};
+ await assert.rejects(retryRecovery(journal,run,1,profiles,opts),/已存在/);const retry=journal.sftpRetry(run,1);assert.equal(retry.state,'failed');assert.equal(retry.intent,null);assert.equal(f.state.opens,1);assert.equal(f.state.renames,1);
+ const count=f.state.connections;await assert.rejects(retryRecovery(journal,run,1,profiles,opts),/重复/);assert.equal(f.state.connections,count);assert.equal(await fs.readFile(path.join(f.remote,path.basename(f.file)),'utf8'),'competing final');assert.deepEqual(await fs.readFile(f.file),f.bytes);
 });

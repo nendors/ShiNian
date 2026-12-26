@@ -111,6 +111,8 @@ contextBridge.exposeInMainWorld('api', {
   resumeWorkflowWait:(id,confirmed)=>ipcRenderer.invoke('resumeWorkflowWait',id,confirmed),
   cancelWorkflowWait:id=>ipcRenderer.invoke('cancelWorkflowWait',id),
   workflowRuns: options=>ipcRenderer.invoke('workflowRuns',options),
+  sftpRecoveryRetry:(id,index,confirmed)=>ipcRenderer.invoke('sftpRecoveryRetry',id,index,confirmed),
+  sftpRecoveryRetryInspect:(id,index,confirmed)=>ipcRenderer.invoke('sftpRecoveryRetryInspect',id,index,confirmed),
   sftpRecoveryInspect:(id,index,confirmed)=>ipcRenderer.invoke('sftpRecoveryInspect',id,index,confirmed),
   acknowledgeWorkflowRun: id=>ipcRenderer.invoke('acknowledgeWorkflowRun',id),
   preferences: data => ipcRenderer.invoke('preferences', data),

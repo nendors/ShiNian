@@ -51,10 +51,15 @@ function connect(client,profile,u){
   try{client.connect({host:u.hostname.replace(/^\[|\]$/g,''),port:Number(u.port||22),username:profile.username,password:profile.password,hostVerifier:key=>{const digest=createHash('sha256').update(key).digest();return timingSafeEqual(pin,digest);},tryKeyboard:false,readyTimeout:15000,keepaliveInterval:5000,keepaliveCountMax:2});}catch{reject(fail('SFTP连接配置无效'));}
  });
 }
-async function uploadSftp(file,profile,{prepare=async()=>{},progress=()=>{}}={}){
+async function uploadSftp(file,profile,{prepare=async()=>{},progress=()=>{},expectedIntent=null,validateSource=async()=>{},beforeConnect=async()=>{}}={}){ 
+ if(expectedIntent){recoveryUrls(profile,file,expectedIntent);if(hostBinding(profile.hostFingerprint)!==expectedIntent.hostBinding)throw fail('当前主机指纹与历史登记不一致，不连接');}
+ await validateSource();
  const expected=await lstatExact(file);
  if(!expected.isFile()||expected.isSymbolicLink()||!hasExactIdentity(expected)||expected.size>MAX_BYTES)throw fail('只支持32MiB以内可核验普通文件');
- const urls=targetUrls(profile.url,path.basename(file)),u=baseUrl(profile.url),proof=await sourceProof(file,expected),client=new Client();let timer,aborted=false;const check=()=>{if(aborted)throw fail('已取消超时传输，不发送下一请求','SFTP_TIMEOUT');};
+ const urls=targetUrls(profile.url,path.basename(file)),u=baseUrl(profile.url),proof=await sourceProof(file,expected);
+ if(expectedIntent&&(urls.final.href!==expectedIntent.destination||proof.bytes!==expectedIntent.bytes||proof.sha256!==expectedIntent.sha256||urls.temporary.href===expectedIntent.temporary))throw fail('本机内容或原目标与历史登记不一致，不连接');
+ await validateSource();await beforeConnect();await validateSource();
+ const client=new Client();let timer,aborted=false;const check=()=>{if(aborted)throw fail('已取消超时传输，不发送下一请求','SFTP_TIMEOUT');};
  const transfer=async()=>{
   const sftp=await connect(client,profile,u);await assertAbsent(sftp,urls.finalPath);await assertAbsent(sftp,urls.temporaryPath);
   check();await prepare({destination:urls.final.href,temporary:urls.temporary.href,bytes:proof.bytes,sha256:proof.sha256,hostBinding:hostBinding(profile.hostFingerprint)});check();
@@ -64,7 +69,7 @@ async function uploadSftp(file,profile,{prepare=async()=>{},progress=()=>{}}={})
    for(let offset=0;offset<proof.bytes;offset+=CHUNK){check();const size=Math.min(CHUNK,proof.bytes-offset);await call(sftp,'write',handle,proof.data,offset,size,offset);progress(offset+size);}
   }finally{await call(sftp,'close',handle);}
   await remoteProof(sftp,urls.temporaryPath,proof,progress);
-  const source=await sourceProof(file,expected);if(source.sha256!==proof.sha256)throw fail('来源已改变，保留远端临时文件');
+  await validateSource();const source=await sourceProof(file,expected);if(source.sha256!==proof.sha256)throw fail('来源已改变，保留远端临时文件');
   await assertAbsent(sftp,urls.finalPath);check();await call(sftp,'rename',urls.temporaryPath,urls.finalPath);
   await remoteProof(sftp,urls.finalPath,proof,progress);
   return{destination:urls.final.href,temporary:urls.temporary.href,bytes:proof.bytes,sha256:proof.sha256,remoteVerified:true,sourceRetained:true,protocol:'sftp'};

@@ -485,6 +485,26 @@ function registerIpc({
     return fileTasks.run(()=>require('./sftp-recovery').inspectRecovery(getWorkflowJournal().get(id),index,webdavProfiles,bytes=>reportProgress('正在只读核验原SFTP远端副本…',{phase:'verification',bytesRead:bytes})),'SFTP中断远端只读核验');
   });
 
+  ipcMain.handle('sftpRecoveryRetry',(_,id,index,confirmed)=>{
+    if(confirmed!==true||isQuitting()||configStore.recoveryBlocked||typeof id!=='string'||!Number.isInteger(index))throw Error('须明确授权且恢复中心未阻塞，参数有效');
+    return fileTasks.run(async()=>{
+      if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止重发');
+      return require('./sftp-recovery').retryRecovery(getWorkflowJournal(),id,index,webdavProfiles,{
+        confirmed:true,protectedRoots:()=>syncSettings().syncProtectedRoots,
+        privateRoots:()=>[app.getPath('userData'),...(process.platform==='win32'?[process.env.SystemRoot,process.env.ProgramFiles,process.env['ProgramFiles(x86)'],process.env.ProgramData]:process.platform==='darwin'?['/System','/Library','/Applications']:['/usr','/etc','/var','/proc','/sys','/dev','/boot']).filter(Boolean)],
+        progress:bytes=>reportProgress('正在独立重发并核验原SFTP文件…',{phase:'verification',bytesRead:bytes})
+      });
+    },'人工单次重发原SFTP文件');
+  });
+  ipcMain.handle('sftpRecoveryRetryInspect',(_,id,index,confirmed)=>{
+    if(confirmed!==true||isQuitting()||typeof id!=='string'||!Number.isInteger(index))throw Error('须确认只读核验本次重发登记');
+    return fileTasks.run(()=>{
+      const journal=getWorkflowJournal(),retry=journal.sftpRetry(id,index);
+      if(!retry?.intent)throw Error('本次重发尚无已登记暂存路径');
+      return require('./sftp-recovery').inspectRecovery(journal.get(id),index,webdavProfiles,bytes=>reportProgress('正在核验本次重发远端副本…',{phase:'verification',bytesRead:bytes}),retry.intent);
+    },'只读核验本次SFTP重发');
+  });
+
   function acknowledgeRun(runId,entryId=null){
     if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改历史记录');
     return fileTasks.run(async()=>{

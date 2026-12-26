@@ -75,6 +75,12 @@ async function launch(){
  assert.equal(await c.eval('api.temporaryArchiveConfirm("invalid",true).then(()=>false,()=>true)'),true);
  assert.deepEqual((await c.eval('api.state()')).history.map(h=>h.id),saved.history.map(h=>h.id));
  mark('actual package unfinished download review and authorization denial without history mutation');
+ assert.equal(await c.eval(`typeof api.sftpRecoveryRetry==='function'&&typeof api.sftpRecoveryRetryInspect==='function'`),true);
+ assert.equal(await c.eval('api.sftpRecoveryRetry("invalid",1,false).then(()=>false,()=>true)'),true);
+ assert.equal(await c.eval('api.sftpRecoveryRetryInspect("invalid",1,true).then(()=>false,()=>true)'),true);
+ assert.deepEqual((await c.eval('api.state()')).history.map(h=>h.id),saved.history.map(h=>h.id));
+ mark('actual installed SFTP single-retry authorization and unknown-intent refusal');
+
 
  let macBaseline=null;
  if(platform==='linux'){

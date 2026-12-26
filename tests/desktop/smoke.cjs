@@ -502,6 +502,11 @@ app.whenReady().then(async()=>{
       if(appReview.complete){const captured=await main.webContents.executeJavaScript('api.appSweepCapture()');if(!captured.supported||captured.knownCount<captured.currentCount)throw Error('Native app baseline capture failed');}
 
     }
+    const retryDenied=await main.webContents.executeJavaScript('api.sftpRecoveryRetry("invalid",1,false).then(()=>false,()=>true)');
+    const retryUnknown=await main.webContents.executeJavaScript('api.sftpRecoveryRetry("invalid",1,true).then(()=>false,()=>true)');
+    const verifyUnknown=await main.webContents.executeJavaScript('api.sftpRecoveryRetryInspect("invalid",1,true).then(()=>false,()=>true)');
+    if(!retryDenied||!retryUnknown||!verifyUnknown)throw Error('SFTP recovery retry accepted missing authorization or an unknown journal');
+    console.log('ACTUAL SFTP RECOVERY RETRY DENIAL PASS');
     // Actual preload/IPC download review; only the picker is substituted.
     // A freshly created fragment must never be described as aged.
     const downloadRoot=path.join(await fs.realpath(folder),'download-review'),downloadPick=dialog.showOpenDialog;
