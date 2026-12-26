@@ -202,6 +202,8 @@ module.exports={
   scanNameReview:(folder,recursive,protectedRoots,privateRoots,progress)=>require('./name-scan').scanNameReview(folder,recursive,protectedRoots,privateRoots,progress),
   scanSmartFolder:(folder,recursive,protectedRoots,privateRoots,identity,progress)=>require('./name-scan').scanNameReview(folder,recursive,protectedRoots,privateRoots,progress,identity),
   treeSnapshot:(root,progress)=>require('./directory-tree').snapshotTree(root,progress),
+  syncRootProof:async root=>pack(await require('./sync-file-proof').inspectSyncRoot(root)),
+  syncEntryProof:async(file,expected,directory,progress)=>{const r=await require('./sync-file-proof').inspectSyncEntry(file,expected,directory,progress);return {stat:pack(r.stat),fingerprint:r.fingerprint};},
   cleanupPrivateTree:(source,target,sourceProof,targetProof,expected,progress)=>require('./directory-tree').cleanupPrivateTree(source,target,sourceProof,targetProof,expected,progress),
   fingerprint:async(root,includeHashes,progress)=>require('./undo').fingerprint(root,includeHashes?(file,hash,stat)=>progress('正在核验归档内容…',{file,hash,stat:pack(stat)}):null,progress),
 };

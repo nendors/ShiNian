@@ -23,6 +23,8 @@ module.exports=process.env.SHI_NIAN_SERVICE_WORKER==='1'?{...native,lstat:requir
   scanNameReview:(...args)=>service.call('scanNameReview',args),
   scanSmartFolder:(root,recursive,protectedRoots,privateRoots,identity)=>service.call('scanSmartFolder',[root,recursive,protectedRoots,privateRoots,identity]),
   treeSnapshot:root=>service.call('treeSnapshot',[root]),
+  syncRootProof:async root=>unpack(await service.call('syncRootProof',[root])),
+  syncEntryProof:async (file,expected,directory)=>{const evidence=expected?{kind:expected.kind||expected.type,...Object.fromEntries(['dev','ino','size','mtimeMs','ctimeMs','devExact','inoExact','sizeExact','mtimeNsExact','ctimeNsExact','birthtimeNsExact'].filter(k=>expected[k]!==undefined).map(k=>[k,expected[k]]))}:null;const r=await service.call('syncEntryProof',[file,evidence,directory]);return {stat:unpack(r.stat),fingerprint:r.fingerprint};},
   cleanupPrivateTree:(...args)=>service.call('cleanupPrivateTree',args),
   fingerprint:(root,onFileHash)=>service.call('fingerprint',[root,!!onFileHash],{progress:(_,detail)=>{if(detail.hash)onFileHash?.(detail.file,detail.hash,unpack(detail.stat));}}),
   close:()=>{closing=true;return service.close();},

@@ -4,7 +4,7 @@
 // when user chose that policy. All file writes reuse verified transactions.
 const path=require('node:path'),{randomUUID,createHash}=require('node:crypto'),fs=require('./filesystem');
 const {pathKey,samePath}=require('../shared/path-key'),{contains,protectionContains,hasSyncPrivatePath,intersectsProtected}=require('./sync-protection');
-const {hasRecoveryPath,isTemporaryName}=require('./temporary-files'),{hasExactIdentity,sameIdentity,sameRevision,sameContentRevision,optionalStat,changedError}=require('./safe-install');
+const {hasRecoveryPath,isTemporaryName}=require('./temporary-files'),{sameIdentity,sameRevision,sameContentRevision,optionalStat,changedError}=require('./safe-install');
 const {checkedParent,recheck,finalizeVerifiedCopy}=require('./verified-copy'),{finalizeOverwrite}=require('./verified-overwrite'),{execute}=require('./organizer');
 const {proofOf}=require('./recovery-format'),taskHistory=require('../shared/task-history');
 const {readAttributes,isStrictUnknown,isOnlineOnly}=require('./cloud-files');
@@ -21,10 +21,9 @@ function eligibleRoots(source,target,protectedRoots,watchRoots,privateRoots=[]){
  if(intersectsProtected(source,protectedRoots)||intersectsProtected(target,protectedRoots))throw fail('同步保护或客户端内部目录不参与增量覆盖；使用安全归档功能');
  if(watchRoots.some(root=>protectionContains(target,root)||protectionContains(root,target)))throw fail('增量目标不能位于自动整理来源内或包含来源，避免重复触发');
 }
-const validRoot=s=>hasExactIdentity(s)&&typeof s.birthtimeNsExact==='string'&&/^\d{1,24}$/.test(s.birthtimeNsExact)&&BigInt(s.birthtimeNsExact)>0n;
-const sameRoot=(a,b)=>validRoot(a)&&validRoot(b)&&sameIdentity(a,b)&&a.birthtimeNsExact===b.birthtimeNsExact;
+const {validRoot,sameRoot}=require('./sync-file-proof');
 const rootEvidence=s=>({...proofOf(s),birthtimeNsExact:s.birthtimeNsExact});
-async function rootProof(root){const parents=await checkedParent(path.join(root,'_')),st=await fs.lstat(root);if(!st.isDirectory()||st.isSymbolicLink()||!validRoot(st))throw fail('选择目录不是身份可核验的普通目录');await recheck(parents);if(!sameRoot(st,await fs.lstat(root)))throw fail('目录身份已经变化');return st;}
+async function rootProof(root){return fs.syncRootProof(root);}
 async function checkedRoots(source,target,expected){
  const a=await rootProof(source),b=await rootProof(target);
  if(!validRoot(expected.source)||!validRoot(expected.target))throw fail('原登记缺少可靠创建标记，请重新选择并预览（旧自动任务须重新添加）');
@@ -41,22 +40,8 @@ async function inventory(root){
  for(const row of rows){if(!row.relative)continue;const k=key(row.relative);if(map.has(k))throw fail('目录存在大小写或Unicode名称冲突：'+row.relative);map.set(k,row);}
  return map;
 }
-async function inspectFile(file,expected){
- const parents=await checkedParent(file),stat=await fs.lstat(file);
- if(!stat.isFile()||stat.isSymbolicLink()||!hasExactIdentity(stat)||expected&&!sameRevision(stat,expected))throw changedError(file);
- await recheck(parents);const fingerprint=await fs.fingerprint(file);
- await recheck(parents);const after=await fs.lstat(file);
- if(!sameRevision(stat,after)||stat.birthtimeNsExact!==after.birthtimeNsExact)throw changedError(file);
- return{stat,fingerprint};
-}
-async function inspectEmptyDirectory(file,expected){
- const parents=await checkedParent(path.join(file,'_')),st=await fs.lstat(file);
- if(!st.isDirectory()||st.isSymbolicLink()||!validRoot(st)||expected&&!sameRevision(st,expected)||(await fs.readdir(file)).length)throw changedError(file);
- await recheck(parents);const fingerprint=await fs.fingerprint(file);
- await recheck(parents);const after=await fs.lstat(file);
- if(!sameRevision(st,after)||st.birthtimeNsExact!==after.birthtimeNsExact)throw changedError(file);
- return {stat:st,fingerprint};
-}
+async function inspectFile(file,expected){return fs.syncEntryProof(file,expected||null,false);}
+async function inspectEmptyDirectory(file,expected){return fs.syncEntryProof(file,expected||null,true);}
 function targetRelativeSafe(rel){return rel.split(path.sep).every(n=>n&&n!=='.'&&n!=='..'&&!/[<>:"/\\|?*\x00-\x1f]/.test(n)&&!/[. ]$/.test(n)&&! /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(n));}
 function managed(history,pair){
  const found=new Map();for(const h of history){if(h.localSync?.pair!==pair||h.error||h.skipped||h.undoneAt||h.replacedAt||!h.localSync.targetProof)continue;const k=key(h.localSync.relative);if(!found.has(k))found.set(k,h);}return found;

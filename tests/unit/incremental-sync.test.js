@@ -110,3 +110,13 @@ test('actual Windows metadata-only recursive preflight refuses a client-private 
  assert.equal(await localResidency([f.source,f.target],true),false);assert.equal(await localResidency([f.target],false),true);
  await assert.rejects(f.sync.preview(f.source,f.target),/本机状态未知/);await assert.rejects(fs.access(path.join(f.target,'ordinary.txt')));assert.equal(await fs.readFile(file,'utf8'),'local bytes');
 });
+
+test('filesystem worker returns actual same fingerprint with exact identity, refuses stale inputs and linked ancestor before body proof',async t=>{
+ const f=await fixture(t),native=require('../../src/main/filesystem'),file=path.join(f.source,'sample.txt');await fs.writeFile(file,'real actual file');
+ const original=await native.lstat(file),proof=await native.syncEntryProof(file,original,false);assert.equal(proof.fingerprint,await native.fingerprint(file));assert.equal(proof.stat.inoExact,original.inoExact);assert.equal(proof.stat.birthtimeNsExact,original.birthtimeNsExact);
+ await fs.writeFile(file,'different bytes');await assert.rejects(native.syncEntryProof(file,original,false),/变化/);
+ const alias=path.join(f.root,'alias');await fs.symlink(f.source,alias,process.platform==='win32'?'junction':'dir');
+ await assert.rejects(native.syncEntryProof(path.join(alias,'sample.txt'),null,false),/变化/);
+ await assert.rejects(native.syncRootProof(alias),/变化/);
+ assert.equal(await fs.readFile(file,'utf8'),'different bytes');assert.deepEqual(await fs.readdir(f.target),[]);
+});
