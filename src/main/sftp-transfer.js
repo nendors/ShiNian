@@ -13,6 +13,8 @@ function baseUrl(value){
  return u;
 }
 function fingerprintValue(value){const normalized=String(value||'').trim();if(!/^SHA256:[A-Za-z0-9+/]{43}$/.test(normalized))throw fail('须填写已独立核验的主机SHA256指纹（OpenSSH格式）');const bytes=Buffer.from(normalized.slice(7),'base64');if(bytes.length!==32||bytes.toString('base64').replace(/=+$/,'')!==normalized.slice(7))throw fail('主机指纹无效');return normalized;}
+// Bind the original SSH host identity without putting the vault's raw pin or credentials into journal/IPC history.
+function hostBinding(pin){return createHash('sha256').update('shinian-sftp-host-v1\0').update(fingerprintValue(pin)).digest('hex');}
 function targetUrls(base,name,token=randomUUID()){
  if(typeof name!=='string'||!name||name==='.'||name==='..'||/[\\/\x00-\x1f\x7f]/.test(name)||name.length>240||!(/^[0-9a-f-]{36}$/.test(token)))throw fail('上传文件名无效');
  const u=baseUrl(base),final=new URL(encodeURIComponent(name),u),temporary=new URL('.shinian-upload-'+token,u);
@@ -55,7 +57,7 @@ async function uploadSftp(file,profile,{prepare=async()=>{},progress=()=>{}}={})
  const urls=targetUrls(profile.url,path.basename(file)),u=baseUrl(profile.url),proof=await sourceProof(file,expected),client=new Client();let timer,aborted=false;const check=()=>{if(aborted)throw fail('已取消超时传输，不发送下一请求','SFTP_TIMEOUT');};
  const transfer=async()=>{
   const sftp=await connect(client,profile,u);await assertAbsent(sftp,urls.finalPath);await assertAbsent(sftp,urls.temporaryPath);
-  check();await prepare({destination:urls.final.href,temporary:urls.temporary.href,bytes:proof.bytes,sha256:proof.sha256});check();
+  check();await prepare({destination:urls.final.href,temporary:urls.temporary.href,bytes:proof.bytes,sha256:proof.sha256,hostBinding:hostBinding(profile.hostFingerprint)});check();
   // SFTP OPEN flags wx map to WRITE|CREAT|EXCL. Never overwrite a contested
   // temporary path. In v3 regular RENAME fails when destination exists.
   const [handle]=await call(sftp,'open',urls.temporaryPath,'wx',0o600);try{
@@ -75,13 +77,15 @@ async function uploadSftp(file,profile,{prepare=async()=>{},progress=()=>{}}={})
 // renames, removes, resumes, or treats an ambiguous/partial file as verified.
 function recoveryUrls(profile,input,intent){
  if(typeof input!=='string'||!path.isAbsolute(input)||!intent||!Number.isSafeInteger(intent.bytes)||intent.bytes<0||intent.bytes>MAX_BYTES||typeof intent.sha256!=='string'||!/^[0-9a-f]{64}$/.test(intent.sha256)||typeof intent.temporary!=='string'||typeof intent.destination!=='string')throw fail('远端恢复登记不完整');
+ if(typeof intent.hostBinding!=='string'||!/^[0-9a-f]{64}$/.test(intent.hostBinding))throw fail('历史登记缺少原主机身份绑定，不连接，请人工核对远端');
  let token;try{const m=/^\.shinian-upload-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(decodeURIComponent(new URL(intent.temporary).pathname.split('/').at(-1)));if(!m)throw Error();token=m[1];}catch{throw fail('远端暂存登记无效');}
  const urls=targetUrls(profile.url,path.basename(input),token);
  if(urls.final.href!==intent.destination||urls.temporary.href!==intent.temporary)throw fail('服务器配置或路径与历史登记不一致，不连接');
  return urls;
 }
 async function inspectSftpIntent(input,profile,intent,{progress=()=>{}}={}){
- const urls=recoveryUrls(profile,input,intent),client=new Client(),u=baseUrl(profile.url),proof={bytes:intent.bytes,sha256:intent.sha256};let timer,aborted=false;
+ const urls=recoveryUrls(profile,input,intent);if(hostBinding(profile.hostFingerprint)!==intent.hostBinding)throw fail('当前主机指纹与历史登记不一致，不连接');
+ const client=new Client(),u=baseUrl(profile.url),proof={bytes:intent.bytes,sha256:intent.sha256};let timer,aborted=false;
  const check=()=>{if(aborted)throw fail('远端只读核验超时','SFTP_TIMEOUT');};
  const inspect=async(sftp,file)=>{
   check();let stat;try{[stat]=await call(sftp,'lstat',file);}catch(e){if(absent(e))return{status:'absent'};return{status:'unverified'};}

@@ -6,9 +6,9 @@ const key=crypto.generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncodin
 const pin='SHA256:'+crypto.createHash('sha256').update(utils.parseKey(key).getPublicSSH()).digest('base64').replace(/=+$/,'');
 async function fixture(t,{race=false,corrupt=false,competingTemp=false}={}){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-sftp-')),remote=path.join(root,'remote');await fs.mkdir(remote);const file=path.join(root,'示例.txt'),bytes=Buffer.alloc(100321,93);await fs.writeFile(file,bytes);
- const cleanup=[],clients=new Set(),handles=new Set(),state={auth:0,opens:0,renames:0,exclusive:false};
+ const cleanup=[],clients=new Set(),handles=new Set(),state={connections:0,auth:0,opens:0,renames:0,exclusive:false};
  const server=new Server({hostKeys:[key]},client=>{
-  clients.add(client);client.on('error',()=>{});client.on('close',()=>clients.delete(client));client.on('authentication',ctx=>{state.auth++;if(ctx.method==='password'&&ctx.username==='test'&&ctx.password==='synthetic-key')ctx.accept();else ctx.reject();});
+  state.connections++;clients.add(client);client.on('error',()=>{});client.on('close',()=>clients.delete(client));client.on('authentication',ctx=>{state.auth++;if(ctx.method==='password'&&ctx.username==='test'&&ctx.password==='synthetic-key')ctx.accept();else ctx.reject();});
   client.on('ready',()=>client.on('session',accept=>accept().on('sftp',accept=>{
    const s=accept(),map=new Map();let seq=0;
    const full=name=>{const parsed=path.posix.parse(name);if(parsed.dir!=='/archive'||!parsed.base||parsed.base==='.'||parsed.base==='..'||/[\\/\x00-\x1f]/.test(parsed.base))throw Error('wrong remote path');return path.join(remote,parsed.base);};
@@ -31,7 +31,7 @@ async function fixture(t,{race=false,corrupt=false,competingTemp=false}={}){
 }
 test('actual pinned SSH and SFTP v3 exclusive upload, remote full bytes and source preserved',async t=>{
  const f=await fixture(t);let intent;const result=await uploadSftp(f.file,f.profile,{prepare:async x=>{intent=x;assert.equal(f.state.opens,0);}});
- assert.equal(result.remoteVerified,true);assert.equal(result.sha256,crypto.createHash('sha256').update(f.bytes).digest('hex'));assert.equal(intent.destination,result.destination);assert.equal(f.state.exclusive,true);assert.equal(f.state.renames,1);
+ assert.equal(result.remoteVerified,true);assert.equal(result.sha256,crypto.createHash('sha256').update(f.bytes).digest('hex'));assert.equal(intent.destination,result.destination);assert.match(intent.hostBinding,/^[0-9a-f]{64}$/);assert.doesNotMatch(JSON.stringify(intent),/SHA256:|synthetic-key/);assert.equal(f.state.exclusive,true);assert.equal(f.state.renames,1);
  assert.deepEqual(await fs.readFile(path.join(f.remote,'示例.txt')),f.bytes);assert.deepEqual(await fs.readFile(f.file),f.bytes);assert.deepEqual(await fs.readdir(f.remote),['示例.txt']);
  await assert.rejects(uploadSftp(f.file,f.profile),/已存在/);assert.equal(f.state.opens,1);
 });
@@ -97,4 +97,16 @@ test('interrupted SFTP workflow durable intent can be independently read-checked
  assert.equal(done.workflowStatus,'partial');const journal=getWorkflowJournal(),run=journal.get(done.workflowRunId),before=JSON.stringify(run);assert.equal(run.phase,'failed');assert.ok(run.evidence[1].remoteIntent);
  const result=await require('../../src/main/sftp-recovery').inspectRecovery(run,1,{info:id=>({url:f.profile.url}),credentials:async id=>{assert.equal(id,profileId);return f.profile;}});
  assert.equal(result.temporary.status,'verified');assert.equal(result.final.status,'partial');assert.equal(JSON.stringify(journal.get(run.id)),before);assert.equal(f.state.opens,1);assert.equal(f.state.renames,1);assert.deepEqual(await fs.readFile(source),f.bytes);
+});
+
+test('SFTP historical host binding fails closed on same URL with changed pin or legacy unbound intent, before any SSH connection',async t=>{
+ const f=await fixture(t),{inspectRecovery}=require('../../src/main/sftp-recovery'),{inspectSftpIntent}=require('../../src/main/sftp-transfer');let intent;await uploadSftp(f.file,f.profile,{prepare:async x=>intent=x});
+ const before={...f.state},badPin='SHA256:'+Buffer.alloc(32).toString('base64').replace(/=+$/,'');
+ const run={phase:'failed',plan:{steps:[{type:'sftp',profileId:'fixture-profile',confirmExternal:true}]},evidence:[{index:1,type:'sftp',input:f.file,remoteIntent:intent}]};
+ let creds=0;const profile={info:()=>({url:f.profile.url}),credentials:async()=>{creds++;return {...f.profile,hostFingerprint:badPin};}};
+ await assert.rejects(inspectRecovery(run,1,profile),/历史登记不一致/);assert.equal(creds,1);
+ const legacy={...intent};delete legacy.hostBinding;
+ await assert.rejects(inspectRecovery({...run,evidence:[{...run.evidence[0],remoteIntent:legacy}]},1,profile),/缺少原主机身份/);assert.equal(creds,1);
+ await assert.rejects(inspectSftpIntent(f.file,f.profile,{...intent,hostBinding:'0'.repeat(64)}),/历史登记不一致/);
+ assert.deepEqual(f.state,before);assert.deepEqual(await fs.readFile(f.file),f.bytes);assert.deepEqual(await fs.readFile(path.join(f.remote,path.basename(f.file))),f.bytes);
 });
