@@ -82,3 +82,5 @@ macOS/Linux使用 `npm`。打包输出为 `dist/v<版本>/`；仅隔离合成文
 ## 独立品牌与许可
 
 拾年与 Noodlesoft 公司及其 Hazel 产品无官方关联。不携带其他软件的专有源码、图标或手册；公开比较仅用于说明功能范围。自 2.0 起，自有源码采用 [GNU GPL 3.0（GPL-3.0-only）](LICENSE.md)，Copyright (c) 2026 ShiNian contributors。已经按 ISC 发布的 1.4.0 及其既有授权不变，复用的旧代码保留 [ISC 原版权及许可声明](licenses/ShiNian-1.x-ISC.txt)。第三方组件仍按各自许可证授权，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。二进制正式发布同时提供该版本源码归档、源码构建说明与 SHA256；源码可从 [GitHub Releases](https://github.com/nendors/ShiNian/releases) 同处取得。旧版内部数据目录与应用 ID 保持兼容，不影响历史记录。
+
+纯文本内容规则严格校验 UTF-8 与带 BOM 的 UTF-16（LE/BE）；遇到无效或不完整编码保留文件并提示，不把解码失败误当成内容为空或不存在。

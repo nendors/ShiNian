@@ -18,3 +18,25 @@ test('内容识别串行去重，预识别让位于交互请求，并支持取�
  const controller=new AbortController();controller.abort();await assert.rejects(reader.text(files[1],{signal:controller.signal}),{code:'ABORT_ERR'});
  const values=await Promise.all(files.map(file=>reader.text(file)));assert.deepEqual(values,['a','b','c']);assert.equal(reader.status().waiting,0);assert.equal(reader.status().active,null);
 });
+
+test('strict complete plain-text decoding rejects malformed encodings and old permissive cache',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-strict-text-')),dbPath=path.join(root,'content.sqlite'),reader=new ContentRecognizer(dbPath);
+ t.after(async()=>{await reader.close();await fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
+ const exact=require('../../src/main/exact-stat'),{signature}=require('../../src/shared/file-signature'),{DatabaseSync}=require('node:sqlite');
+ const validText='采购合同 draft',utf16=Buffer.from(validText,'utf16le');
+ const valid=[['utf8',Buffer.from(validText)],['utf8bom',Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),Buffer.from(validText)])],['utf16le',Buffer.concat([Buffer.from([0xff,0xfe]),utf16])],['utf16be',Buffer.concat([Buffer.from([0xfe,0xff]),Buffer.from(utf16).swap16()])]];
+ const malformed=[['odd-le',Buffer.from([0xff,0xfe,0x61,0,0x62])],['odd-be',Buffer.from([0xfe,0xff,0,0x61,0])],['lone-surrogate',Buffer.from([0xff,0xfe,0,0xd8])],['bad-utf8',Buffer.from([0x61,0xc3])],['binary',Buffer.from([0x61,0,0x62])],['utf32',Buffer.from([0xff,0xfe,0,0,0x61,0,0,0])]];
+ const bad=[];
+ for(const [name,bytes] of malformed){const file=path.join(root,name+'.txt');await fs.writeFile(file,bytes);bad.push([file,bytes]);}
+ const legacy=new DatabaseSync(dbPath);legacy.exec('CREATE TABLE content(file TEXT PRIMARY KEY,stamp TEXT NOT NULL,text TEXT NOT NULL)');
+ const insert=legacy.prepare('INSERT INTO content VALUES(?,?,?)');for(const [file] of bad)insert.run(file,signature(await exact.fs.lstat(file)),'formerly accepted');legacy.close();
+ for(const [name,bytes] of valid){const file=path.join(root,name+'.txt');await fs.writeFile(file,bytes);assert.equal(await reader.text(file),validText);assert.equal(await reader.text(file),validText);}
+ for(const [file,bytes] of bad){await assert.rejects(reader.text(file),{code:'RULE_METADATA_UNAVAILABLE'});assert.deepEqual(await fs.readFile(file),bytes);}
+ const first=bad[0][0],destination=path.join(root,'archive'),rule={id:'strict-negative',enabled:true,name:'negative',kind:'any',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'contentNotContains',value:'draft'}]},sources:[root],destination,action:'copy',grouping:'year'};
+ const dates=new (require('../../src/main/dates-service').DateNormalizer)(),index=new (require('../../src/main/duplicate-index-service').DuplicateIndex)(path.join(root,'index.sqlite'));
+ try{
+  const config={rules:[rule,{id:'fallback',enabled:true,name:'trash',action:'trash',kind:'file',sources:[root]}],history:[],watches:[root],destination,datePolicy:{enabled:false}};
+  const result=await require('../../src/main/pipeline').processPathsNow({paths:[first],rules:true,configStore:{config,save:async()=>{}},dateNormalizer:dates,duplicateIndex:index,contentRecognizer:reader,reportProgress:()=>{},currentTask:{id:'strict-text-test',label:'整理'},broadcast:()=>{},trash:async()=>assert.fail('invalid encoding must block fallback'),cloudCheck:async()=>new Set()});
+  assert.match(result[0].error,/编码/);assert.deepEqual(await fs.readFile(first),bad[0][1]);await assert.rejects(fs.stat(destination),{code:'ENOENT'});
+ }finally{await dates.close();await index.close();}
+});

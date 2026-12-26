@@ -9,12 +9,28 @@ const path=require('node:path');
 const {DatabaseSync}=require('node:sqlite');
 const {signature}=require('../shared/file-signature');
 const TEXT_LIMIT=2097152,FILE_LIMIT=100*1024*1024,XML_LIMIT=30000000;
+const PLAIN_TEXT_EXTS=new Set(['.txt','.md','.csv','.json','.xml','.html','.htm','.log','.yaml','.yml','.js','.ts','.css','.sql','.ini']);
+// Strict decoding is required for negative text conditions: Buffer.toString
+// silently drops an incomplete UTF-16 code unit and substitutes invalid UTF-8.
+// Unknown binary/legacy encodings must not be treated as evidence of absence.
+function decodePlainText(bytes){
+  let encoding='utf-8';
+  if(bytes[0]===255&&bytes[1]===254)encoding='utf-16le';
+  else if(bytes[0]===254&&bytes[1]===255)encoding='utf-16be';
+  try{
+    const text=new TextDecoder(encoding,{fatal:true}).decode(bytes);
+    if(text.includes('\u0000'))throw Error('binary-marked');
+    return text;
+  }catch{
+    throw Object.assign(Error('纯文本编码无效或含二进制空字符；仅支持完整 UTF-8 或带 BOM 的 UTF-16，不推断文字缺失'),{code:'RULE_METADATA_UNAVAILABLE'});
+  }
+}
 let database,cacheGet,cachePut;
 async function cachedText(file,password,expectedRevision){
   if(password!==undefined&&password!==null){const stat=await fs.lstat(file);if(!stat.isFile()||stat.isSymbolicLink()||expectedRevision&&signature(stat)!==expectedRevision)throw Error('受保护PDF版本已变化，请重新授权');try{const result=await extract(file,stat,false,password);if(result.length>TEXT_LIMIT||!sameRevision(stat,await fs.lstat(file)))throw Error('PDF内容或身份变化');return result;}catch{throw Error('受保护PDF无法完整读取；请核对密码、文件状态及大小限制');}}
   if(!database){database=new DatabaseSync(workerData.database);database.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS content(file TEXT PRIMARY KEY,stamp TEXT NOT NULL,text TEXT NOT NULL)');cacheGet=database.prepare('SELECT text FROM content WHERE file=? AND stamp=?');cachePut=database.prepare('INSERT INTO content VALUES(?,?,?) ON CONFLICT(file) DO UPDATE SET stamp=excluded.stamp,text=excluded.text');}
-  const stat=await fs.lstat(file);if(!stat.isFile())return '';const stamp=signature(stat),cached=cacheGet.get(file,stamp);if(cached){if(signature(await fs.lstat(file))!==stamp)throw Object.assign(new Error('文件在内容识别期间发生变化'),{code:'FILE_CHANGED',path:file});return cached.text;}
-  const text=await extract(file,stat);if(text.length>TEXT_LIMIT)throw new Error('提取文字超过 2 MB 限制');if(signature(await fs.lstat(file))!==stamp)throw Object.assign(new Error('文件在内容识别期间发生变化'),{code:'FILE_CHANGED',path:file});
+  const stat=await fs.lstat(file);if(!stat.isFile())return '';const revision=signature(stat),stamp=PLAIN_TEXT_EXTS.has(path.extname(file).toLowerCase())?'strict-text-v2:'+revision:revision,cached=cacheGet.get(file,stamp);if(cached){if(signature(await fs.lstat(file))!==revision)throw Object.assign(new Error('文件在内容识别期间发生变化'),{code:'FILE_CHANGED',path:file});return cached.text;}
+  const text=await extract(file,stat);if(text.length>TEXT_LIMIT)throw new Error('提取文字超过 2 MB 限制');if(signature(await fs.lstat(file))!==revision)throw Object.assign(new Error('文件在内容识别期间发生变化'),{code:'FILE_CHANGED',path:file});
   cachePut.run(file,stamp,text);return text;
 }
 let ocr;
@@ -83,7 +99,7 @@ async function extract(file,stat,preview=false,password=null){
     const loading=pdfjs.getDocument({...(password==null?{}:{password}),data:new Uint8Array(await readBuffer(file,stat,FILE_LIMIT,'内容识别仅支持 100 MB 以下文件')),useSystemFonts:true,isImageDecoderSupported:false,isOffscreenCanvasSupported:false,useWasm:false,isEvalSupported:false,cMapUrl:base+'cmaps/',cMapPacked:true,standardFontDataUrl:base+'standard_fonts/'});
     try{const doc=await loading.promise;if(doc.numPages>100)throw new Error('PDF 超过 100 页限制');const text=accumulator(TEXT_LIMIT,'提取文字超过 2 MB 限制');for(let n=1;n<=doc.numPages;n++){const page=await doc.getPage(n);const data=await page.getTextContent();const line=preview?data.items.map(i=>(i.str||'')+(i.hasEOL?'\n':' ')).join('').trimEnd():data.items.map(i=>i.str||'').join(' ');if(line.trim())text.append(line+'\n');else{const viewport=page.getViewport({scale:2});if(viewport.width*viewport.height>40000000)throw new Error('PDF 页面过大');const surface=canvas.createCanvas(Math.ceil(viewport.width),Math.ceil(viewport.height));await page.render({background:"rgb(255,255,255)",canvas:surface,canvasContext:surface.getContext('2d'),viewport}).promise;text.append((await recognize(surface.toBuffer('image/png')))+'\n');}page.cleanup();}return text.text;}finally{await loading.destroy();}
   }
-  if(['.txt','.md','.csv','.json','.xml','.html','.htm','.log','.yaml','.yml','.js','.ts','.css','.sql','.ini'].includes(ext)){if(stat.size>TEXT_LIMIT)throw new Error('文本超过 2 MB 限制');const data=await readBuffer(file,stat,TEXT_LIMIT,'文本超过 2 MB 限制');return data[0]===255&&data[1]===254?data.subarray(2).toString('utf16le'):data.toString('utf8');}
+  if(PLAIN_TEXT_EXTS.has(ext)){if(stat.size>TEXT_LIMIT)throw new Error('文本超过 2 MB 限制');const data=await readBuffer(file,stat,TEXT_LIMIT,'文本超过 2 MB 限制');return decodePlainText(data);}
   throw new Error(`不支持内容识别的格式：${ext||'无扩展名'}（支持 PDF、DOCX、XLSX、PPTX、图片及文本）`);
 }
 // Name review is interactive and deliberately bypasses the persisted OCR text

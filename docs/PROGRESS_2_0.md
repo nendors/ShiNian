@@ -32,3 +32,6 @@
 
 - 候选a9d7e74：Windows 479项454通过/25跳过、Intel Mac及Linux各479项462通过/17跳过，三端0失败，实际覆盖升级通过、保留源且远端未验证。Intel Mac实际未知替身确认为嵌套目标（aliasNested:1），仍禁止写入基线；Mac ARM任务取消且无可读日志，不能判断成功或产品失败。Intel双包P95 134.6/172.1ms（部分视口327.4ms），Linux50.6/50.5ms、Windows48.4ms。[Windows](https://github.com/nendors/ShiNian/actions/runs/51864169064)、[覆盖升级](https://github.com/nendors/ShiNian/actions/runs/51864169094)、[原生](https://github.com/nendors/ShiNian/actions/runs/51864169058)。08:00已交付前一同提交四架构通过的3e8bd134测试包，非正式2.0。
 - 多版本局部比较支持保留行序与重复行的有界LCS，显示双方行号、未对齐行总量及截断提示；完整原始文件哈希与归档/撤销安全门禁不变。本机双卷完整480项463通过/17平台跳过/0失败，真实文件专项7/7通过；Chromium fixture三视口、双主题、七导航与新比较交互通过（fixture往返P95不是Electron性能）。等待同提交四架构安装验收。
+
+- 候选443b8f2：Windows 480项455通过/25平台跳过，Mac Intel/ARM和Linux各480项463通过/17跳过，四架构0失败。实际构建、安装、Windows覆盖升级和卸载重装保留记录；同步保护源保留且远端未验证。两Mac实际嵌套替身各1，均不记录基线；Automator Intel10.390秒、ARM2.725秒。真实使用114次交互全局P95 Windows47.8ms、Intel139.5/133.4ms、ARM83.1/67.2ms、Linux50.5/50.5ms。[Windows](https://github.com/nendors/ShiNian/actions/runs/51868046816)、[升级](https://github.com/nendors/ShiNian/actions/runs/51868046843)、[Mac/Linux](https://github.com/nendors/ShiNian/actions/runs/51868046872)。非正式发布。
+- 纯文本严格解码修复：支持UTF-8和带BOM的UTF-16LE/BE，拒绝无效序列和NUL，旧宽松缓存不能用于此类新证据。真实四种编码、六种坏编码、旧缓存及实际整理链验证通过，保留原件、阻断回收，无目标输出。本机双卷481项464通过/17平台跳过/0失败（111786ms）；等待同提交原生验收。

@@ -43,6 +43,8 @@ on:
       - 'tests/unit/version-review.test.js'
       - 'src/main/mac-download-origin.js'
       - 'src/main/advanced-conditions.js'
+      - 'src/main/content-worker.js'
+      - 'tests/unit/content.test.js'
       - 'tests/unit/advanced-conditions.test.js'
       - 'src/renderer/components/RecycleReviewPanel.jsx'
       - 'src/renderer/components/AppSweepPanel.jsx'
