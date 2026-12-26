@@ -409,6 +409,13 @@ function registerIpc({
     return fileTasks.run(()=>temporaryArchive.confirm(String(planId),true),'手动归档下载碎片');
   });
   ipcMain.handle('reviewRecycle',(_,options)=>require('./recycle-review').reviewRecycle(options));
+  ipcMain.handle('reviewRecycleVolume',async(_,options)=>{
+    if(process.platform!=='linux')throw Error('当前平台不支持独立Linux回收站检查');
+    require('./recycle-review').parseOptions(options);
+    const selection=await dialog.showOpenDialog({title:'选择本机挂载卷的根目录（只读回收站、不删除）',properties:['openDirectory']});
+    if(selection.canceled||selection.filePaths.length!==1)return null;
+    return require('./linux-volume-trash').reviewSelectedLocalVolume(selection.filePaths[0],options);
+  });
   ipcMain.handle('openRecycle',()=>require('./recycle-review').openRecycle());
   ipcMain.handle('undoFinderMetadata',(_,id,index,confirmed)=>{
     if(confirmed!==true||isQuitting()||configStore.recoveryBlocked)throw Error('须明确确认并处于可修改状态');

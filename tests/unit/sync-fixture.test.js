@@ -43,3 +43,18 @@ test('independent verifier detects real local sync output from engine, not merel
  assert.equal((await verify(target,p.manifest,{confirmed:true})).verified,true);
  assert.deepEqual((await sync.preview(p.source,target)).counts,{add:0,update:0,same:3,conflict:0,extra:0});
 });
+test('synthetic fixture verifies output of the actual protected archive custom rule, preserves all originals and does not replay',async t=>{
+ const {processPathsNow}=require('../../src/main/pipeline'),{DateNormalizer}=require('../../src/main/dates-service'),{DuplicateIndex}=require('../../src/main/duplicate-index-service'),{configureRecoveryRegistry}=require('../../src/main/recovery-registry');
+ const parent=await fixture(t),p=await prepare(parent,{confirmed:true}),target=path.join(parent,p.suggestedTargetFolder),sub=path.join(target,p.suggestedArchiveSubfolder),files=expected(p.id).files.map(x=>path.join(p.source,x.name));await fs.mkdir(target);
+ const dates=new DateNormalizer(),index=new DuplicateIndex(path.join(parent,'index.sqlite'));configureRecoveryRegistry(path.join(parent,'recovery'));
+ t.after(async()=>{await dates.close();await index.close();});
+ const rule={id:'isolated-sync-fixture',name:'synthetic independent sync verification',enabled:true,kind:'file',sources:[p.source],destination:target,action:'copy',grouping:'custom',subfolderTemplate:'shinian-fixture',conflictPolicy:'skip',keywords:[]};
+ const config={destination:target,syncProtectedRoots:[target],rules:[rule],history:[],watches:[],keywords:[],datePolicy:{enabled:false}};
+ const run=preview=>processPathsNow({paths:files,preview,rules:true,configStore:{config,save:async()=>{}},dateNormalizer:dates,duplicateIndex:index,reportProgress:()=>{},currentTask:{id:'fixture-sync-archive',label:'synthetic test'},broadcast:()=>{},trash:async()=>assert.fail('no recycling'),cloudCheck:async()=>new Set()});
+ const planned=await run(true);assert.equal(planned.length,3);assert.ok(planned.every(x=>x.action==='copy'&&x.syncProtection?.remoteStatus==='unverified'&&path.dirname(x.target)===sub));await assert.rejects(fs.access(sub));
+ const result=await run(false);assert.equal(result.length,3);assert.ok(result.every(x=>!x.error&&!x.skipped&&x.syncProtection?.sourceRetained&&x.syncProtection.remoteStatus==='unverified'));
+ assert.equal((await verify(p.source,p.manifest,{confirmed:true})).verified,true);assert.equal((await verify(sub,p.manifest,{confirmed:true})).verified,true);
+ assert.deepEqual((await fs.readdir(sub)).sort(),expected(p.id).files.map(x=>x.name).sort());
+ const ancestor=path.join(target,'other');await fs.mkdir(ancestor);await assert.rejects(verify(ancestor,p.manifest,{confirmed:true}),/隔离目录/);
+ const repeat=await run(false);assert.ok(repeat.every(x=>x.skipped));assert.equal((await verify(sub,p.manifest,{confirmed:true})).verified,true);
+});

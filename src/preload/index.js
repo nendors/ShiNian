@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('api', {
   temporaryReviewPage:(token,offset)=>ipcRenderer.invoke('temporaryReviewPage',token,offset),
   temporaryReviewLocate:(token,rowToken)=>ipcRenderer.invoke('temporaryReviewLocate',token,rowToken),
   reviewRecycle:options=>ipcRenderer.invoke('reviewRecycle',options),
+  ...(process.platform==='linux'?{reviewRecycleVolume:options=>ipcRenderer.invoke('reviewRecycleVolume',options)}:{}),
   openRecycle:()=>ipcRenderer.invoke('openRecycle'),
   undoFinderMetadata:(id,index,confirmed)=>ipcRenderer.invoke('undoFinderMetadata',id,index,confirmed),
   undoHiddenExtension:(id,index)=>ipcRenderer.invoke('undoHiddenExtension',id,index),

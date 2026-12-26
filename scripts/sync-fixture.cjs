@@ -38,7 +38,7 @@ async function prepare(parent,{confirmed=false}={}){
  await fs.mkdir(root,{mode:0o700});await fs.mkdir(source,{mode:0o700});const chain=await directoryChain(source);
  for(const item of material(id)){await recheck(parents);await recheck(chain);await exclusiveFile(path.join(source,item.name),item.data);}
  await recheck(chain);await exclusiveFile(manifest,Buffer.from(JSON.stringify(expected(id),null,2)+'\n','utf8'));await recheck(parents);
- return {id,source,manifest,suggestedTargetFolder:'shinian-sync-target-'+id,onlySynthetic:true,cleanupAutomatic:false};
+ return {id,source,manifest,suggestedTargetFolder:'shinian-sync-target-'+id,suggestedArchiveSubfolder:'shinian-fixture',onlySynthetic:true,cleanupAutomatic:false};
 }
 async function readKnown(file,max,chain){
  const before=await fs.lstat(file,{bigint:true});if(!before.isFile()||before.isSymbolicLink()||before.ino===0n||before.nlink!==1n||before.birthtimeNs<=0n||before.size>BigInt(max)||before.size<0n)throw fail('文件不是可核验的小型普通文件');
@@ -58,7 +58,7 @@ async function readManifest(file){
 }
 async function verify(folder,manifestFile,{confirmed=false}={}){
  if(confirmed!==true)throw fail('请先在客户端确认测试文件已本地可用，且仅检查隔离夹 (--confirm-local)');
- const manifest=await readManifest(manifestFile),chain=await directoryChain(folder);const sourceMatch=path.basename(folder)==='source'&&path.basename(path.dirname(folder))==='shinian-sync-fixture-'+manifest.id;if(!sourceMatch&&path.basename(folder)!=='shinian-sync-target-'+manifest.id)throw fail('仅允许生成的 source 或精确测试编号的目标隔离目录');await localAttrs(chain.map(x=>x.file));const rows=[];
+ const manifest=await readManifest(manifestFile),chain=await directoryChain(folder);const targetName='shinian-sync-target-'+manifest.id,sourceMatch=path.basename(folder)==='source'&&path.basename(path.dirname(folder))==='shinian-sync-fixture-'+manifest.id,archiveMatch=path.basename(folder)==='shinian-fixture'&&path.basename(path.dirname(folder))===targetName;if(!sourceMatch&&!archiveMatch&&path.basename(folder)!==targetName)throw fail('仅允许生成的 source 或精确测试编号的目标隔离目录及固定 shinian-fixture 子目录');await localAttrs(chain.map(x=>x.file));const rows=[];
  for(const item of manifest.files){const file=path.join(folder,item.name);await recheck(chain);try{
   const data=await readKnown(file,4096,chain),actualHash=hash(data);rows.push({name:item.name,status:data.length===item.bytes&&actualHash===item.sha256?'verified':'differs',actualBytes:data.length,actualSha256:actualHash});
  }catch(e){rows.push({name:item.name,status:e.code==='ENOENT'?'missing':'unverified',reason:e.code==='ENOENT'?'尚未发现该合成文件':e.message});}}

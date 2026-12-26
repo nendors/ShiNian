@@ -103,6 +103,9 @@ async function launch(){
 
  let macBaseline=null;
  if(platform==='linux'){
+  assert.equal(await c.eval('typeof api.reviewRecycleVolume'), 'function');assert.equal(await c.eval("api.reviewRecycleVolume({days:0,limitGB:1}).then(()=>false,()=>true)"),true);
+  assert.equal(await c.eval("Array.from(document.querySelectorAll('#settings button')).some(b=>b.textContent==='Linux：选择本机卷回收站')"),true);
+  mark('actual installed Linux local volume picker entry and invalid options refusal');
   // Isolated genuine desktop trash directory: test the installed package's
   // preload/IPC route, not the runner's personal trash or a mocked response.
   const files=path.join(env.XDG_DATA_HOME,'Trash','files'),info=path.join(env.XDG_DATA_HOME,'Trash','info');
