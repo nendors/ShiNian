@@ -57,7 +57,11 @@ class NameLearning {
   if(d.version!==1||typeof d.salt!=='string'||!/^[a-f0-9]{32}$/.test(d.salt)||!Array.isArray(d.examples)||d.examples.length>MAX_EXAMPLES||d.examples.some(e=>!STYLES.includes(e.style)||!validVector(e.vector)||typeof e.exampleId!=='string'||!/^[a-f0-9]{64}$/.test(e.exampleId))||new Set(d.examples.map(e=>e.exampleId)).size!==d.examples.length)throw Error('学习记录格式无效');
   this.data=d;this.proof=prior;return d;
  }
- async prepare(text,options,id){return this.enqueue(async()=>{const d=await this.load(),vector=features(text,d.salt);return{vector,generation:generation(d),exampleId:createHash('sha256').update(d.salt+'\0record\0'+String(id)).digest('hex'),prediction:vector.length>=3?predict(d.examples,vector,options):null,count:d.examples.length};});}
+ async prepare(text,options,id,legacyId=null){return this.enqueue(async()=>{
+  const d=await this.load(),vector=features(text,d.salt),digest=value=>createHash('sha256').update(d.salt+'\0record\0'+String(value)).digest('hex');
+  const legacyExampleId=legacyId===null?null:digest(legacyId),legacyAmbiguous=legacyExampleId!==null&&d.examples.some(e=>e.exampleId===legacyExampleId);
+  return{vector,generation:generation(d),exampleId:digest(id),legacyExampleId,legacyAmbiguous,prediction:vector.length>=3?predict(d.examples,vector,options):null,count:d.examples.length};
+ });}
  async save(next){
   const parents=await checkedParent(this.file,true),tmp=this.file+'.'+randomUUID()+'.tmp',bytes=Buffer.from(JSON.stringify(next));
   if(bytes.length>MAX_BYTES)throw Error('学习记录超过大小限制');
@@ -78,9 +82,9 @@ class NameLearning {
   if(!actual.isFile()||actual.isSymbolicLink()||!require('./safe-install').sameIdentity(written,actual))throw Error('本地学习记录发布身份未确认');
   this.data=next;this.proof=actual;
  }
- async add(vector,style,exampleId,expectedGeneration){
-  if(!STYLES.includes(style)||!validVector(vector)||!/^[a-f0-9]{64}$/.test(exampleId||''))return false;
-  return this.enqueue(async()=>{const d=await this.load();if(generation(d)!==expectedGeneration)return false;
+ async add(vector,style,exampleId,expectedGeneration,legacyExampleId=null){
+  if(!STYLES.includes(style)||!validVector(vector)||!/^[a-f0-9]{64}$/.test(exampleId||'')||(legacyExampleId!==null&&!/^[a-f0-9]{64}$/.test(legacyExampleId)))return false;
+  return this.enqueue(async()=>{const d=await this.load();if(generation(d)!==expectedGeneration||legacyExampleId!==null&&d.examples.some(e=>e.exampleId===legacyExampleId))return false;
    const examples=d.examples.filter(x=>x.exampleId!==exampleId);examples.push({style,exampleId,vector:[...vector]});await this.save({...d,examples:examples.slice(-MAX_EXAMPLES)});return true;});
  }
  async reset(){return this.enqueue(async()=>{await this.load();await this.save(fresh());return true;});}

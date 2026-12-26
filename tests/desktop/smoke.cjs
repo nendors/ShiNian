@@ -100,6 +100,9 @@ app.whenReady().then(async()=>{
     await fs.writeFile(legacySource,'legacy fixture bytes');await fs.writeFile(textSource,'different plain file contents');
     const exactNative=await fs.lstat(textSource,{bigint:true}),exactService=await fromApp('filesystem').lstat(textSource);
     if(exactService.inoExact!==String(exactNative.ino)||exactService.devExact!==String(exactNative.dev)||exactService.mtimeNsExact!==String(exactNative.mtimeNs))throw new Error('Actual Electron filesystem worker lost precise NTFS identity');
+    const learningIdentity=fromApp('name-review').learningIdentity,learnA={...exactService,ino:9007199254740992,inoExact:'9007199254740992',birthtimeNsExact:'1700000000000000000'},learnB={...learnA,inoExact:'9007199254740993'};
+    if(!learningIdentity(exactService)||learningIdentity(learnA).id===learningIdentity(learnB).id||learningIdentity(learnA).legacyId!==learningIdentity(learnB).legacyId)throw Error('Actual packaged name learning must distinguish adjacent 64-bit IDs without duplicating rounded legacy samples');
+    console.log('ACTUAL EXACT LEARNING IDENTITY PASS');
     await main.webContents.executeJavaScript(`(async()=>{for(const id of ['smokeLegacy','smokeText']){const input=document.createElement('input');input.type='file';input.id=id;input.hidden=true;document.body.append(input);}window.smokeQueued=false;api.onTasks(value=>{if(value.waiting>0)window.smokeQueued=true;});})()`);
     main.webContents.debugger.attach('1.3');
     try{

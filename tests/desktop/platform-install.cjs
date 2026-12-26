@@ -123,5 +123,19 @@ async function launch(){
  mark('actual native package restart retains read-only file status and contents');
  if(platform==='linux'){const repeat=await c.eval('api.reviewRecycle({days:30,limitGB:1})');assert.equal(repeat.complete,true);assert.equal(repeat.totalCount,2);assert.equal(repeat.cachedDirectoryBytes,8192);assert.ok(repeat.candidates.some(x=>x.name==='final.txt'));assert.equal(await fs.readFile(path.join(env.XDG_DATA_HOME,'Trash','files','id-1'),'utf8'),'local package fixture');mark('actual Linux secondary package preserves isolated trash metadata');}
  else{const review=await c.eval('api.appSweepReview()');assert.equal(review.supported,true);assert.equal(review.knownCount,macBaseline??0);mark('actual macOS secondary package preserves local app baseline',{baseline:macBaseline});}
- const undo=await c.eval('api.undo('+JSON.stringify(result.id)+')');assert.ok(undo.undoneAt);assert.equal(await exists(fixture),true);assert.equal(await exists(result.target),false);mark('actual package replacement, restart and persisted undo worked');report.success=true;
+ const undo=await c.eval('api.undo('+JSON.stringify(result.id)+')');assert.ok(undo.undoneAt);assert.equal(await exists(fixture),true);assert.equal(await exists(result.target),false);mark('actual package replacement, restart and persisted undo worked');
+ // Exercise the installed local learning loop using a new isolated document,
+ // then reopen the actual application to validate persisted feedback.
+ const nameSource=path.join(root,'name-source'),nameDest=path.join(root,'name-archive'),nameBody='标题：项目采购归档通知\n日期：2026年12月25日\n资格审核 组织会议';
+ await fs.mkdir(nameSource);const nameless=path.join(nameSource,'unknown.txt');await fs.writeFile(nameless,nameBody);
+ const nameRule={...rule,id:'name-package-test',name:'本地学习实际验收',sources:[nameSource],destination:nameDest};
+ await c.eval('api.save({rules:['+JSON.stringify(nameRule)+'],paused:true})');
+ await c.eval('api.preferences({nameReviewEnabled:true,nameLearning:true})');
+ assert.equal((await c.eval('api.nameLearningStatus()')).examples,0);
+ const named=(await c.eval("api.scan(false,'name-package-test')")).find(r=>r.source===nameless);assert.ok(named?.target&&!named.error&&!named.skipped);
+ const preview=await c.eval('api.nameReviewPrepare('+JSON.stringify(named.id)+')');assert.equal(preview.offline,true);assert.equal(preview.modelWarning,'');assert.ok(preview.options.some(x=>x.name==='项目采购归档通知.txt'));
+ const learned=await c.eval('api.nameReviewConfirm('+JSON.stringify(preview.token)+',"项目采购归档通知.txt",true)');assert.equal(learned.learned,true);assert.equal(await fs.readFile(learned.updated.target,'utf8'),nameBody);assert.equal(await fs.readFile(nameless,'utf8'),nameBody);
+ assert.equal((await c.eval('api.nameLearningStatus()')).examples,1);
+ await stop();c=await launch();assert.equal((await c.eval('api.nameLearningStatus()')).examples,1);assert.equal(await fs.readFile(learned.updated.target,'utf8'),nameBody);
+ mark('actual installed offline naming feedback survives app restart',{samples:1});report.success=true;
 })().catch(e=>{report.success=false;report.error=e.stack||String(e);console.error('NATIVE PACKAGE FAIL',report.error);process.exitCode=1;}).finally(async()=>{await stop();if(mount){try{cmd('hdiutil',['detach',mount]);}catch{}}if(root)await fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:200}).catch(()=>{});await fs.writeFile(process.env.HAZEL_NATIVE_REPORT||'native-package-report.json',JSON.stringify(report,null,2));console.log('NATIVE PACKAGE RESULT',report.success?'PASS':'FAIL');});

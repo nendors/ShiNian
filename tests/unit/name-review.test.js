@@ -130,3 +130,28 @@ test('metadata-only status page reports real identity history and unsettled tran
   assert.equal(await fs.readFile(file,'utf8'),'different bytes');assert.equal(f.saved(),0);await assert.rejects(fs.access(f.db));
  }finally{rs.closeRuleState();}
 });
+
+test('local learning distinguishes adjacent 64-bit file identities and retains ambiguous legacy samples without double counting',async t=>{
+ const f=await fixture(t),{learningIdentity}=require('../../src/main/name-review'),{lstatExact}=require('../../src/main/exact-stat');
+ const a={dev:1,ino:Number(9007199254740992n),devExact:'1',inoExact:'9007199254740992',birthtimeNsExact:'1700000000000000000'};
+ const b={...a,ino:Number(9007199254740993n),inoExact:'9007199254740993'};
+ assert.equal(a.ino,b.ino);const x=learningIdentity(a),y=learningIdentity(b);assert.notEqual(x.id,y.id);assert.equal(x.legacyId,y.legacyId);
+ assert.deepEqual(learningIdentity({...a,ino:42,inoExact:'42'}),{id:'file:1:42',legacyId:null});
+ assert.equal(learningIdentity({dev:1,ino:42}),null);assert.equal(learningIdentity({...a,birthtimeNsExact:'0'}),null);
+ const text='项目采购归档通知 资格审核 组织会议',model=new NameLearning(path.join(f.dir,'exact-samples.json'));
+ const px=await model.prepare(text,{},x.id,x.legacyId),py=await model.prepare(text,{},y.id,y.legacyId);
+ assert.notEqual(px.exampleId,py.exampleId);assert.equal(px.legacyExampleId,py.legacyExampleId);
+ assert.equal(await model.add(px.vector,'title',px.exampleId,px.generation,px.legacyExampleId),true);
+ assert.equal(await model.add(py.vector,'title',py.exampleId,py.generation,py.legacyExampleId),true);
+ assert.equal(await model.add(px.vector,'title-date',px.exampleId,px.generation,px.legacyExampleId),true);
+ assert.equal((await model.status()).examples,2);
+ const priorModel=new NameLearning(path.join(f.dir,'legacy-samples.json')),prior=await priorModel.prepare(text,{},x.legacyId);
+ assert.equal(await priorModel.add(prior.vector,'title',prior.exampleId,prior.generation),true);
+ const ambiguous=await priorModel.prepare(text,{},x.id,x.legacyId);assert.equal(ambiguous.legacyAmbiguous,true);
+ const old=await fs.readFile(priorModel.file);
+ assert.equal(await priorModel.add(ambiguous.vector,'title-date',ambiguous.exampleId,ambiguous.generation,ambiguous.legacyExampleId),false);
+ assert.equal((await priorModel.status()).examples,1);assert.deepEqual(await fs.readFile(priorModel.file),old);
+ const sf=await f.add('actual','unknown.txt',text),link=path.join(f.dir,'hardlink.txt');await fs.link(sf,link);
+ assert.deepEqual(learningIdentity(await lstatExact(sf)),learningIdentity(await lstatExact(link)));
+ const stored=await fs.readFile(model.file,'utf8');assert.ok(!stored.includes(a.inoExact)&&!stored.includes(b.inoExact)&&!stored.includes(text));
+});

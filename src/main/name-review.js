@@ -3,7 +3,7 @@ const path=require('node:path'),{randomUUID}=require('node:crypto');
 const {signature}=require('../shared/file-signature');
 const {pathKey}=require('../shared/path-key');
 const {analyzeRenameCandidates}=require('../shared/rename-candidates');
-const {isRecoveryArtifact}=require('./safe-install');
+const {isRecoveryArtifact,hasExactIdentity}=require('./safe-install');
 const {NameLearning}=require('./name-learning');
 const {pathPolicy,intersectsProtected,contains,protectionContains}=require('./sync-protection');
 const {findOnlineOnly,syncRoots}=require('./cloud-files');
@@ -13,6 +13,16 @@ const {execute}=require('./organizer');
 const {optionalStat}=require('./safe-install');
 const taskHistory=require('../shared/task-history');
 const filesystem=require('./filesystem');
+// Preserve exact legacy-safe sample IDs. For an unsafe integer, never
+// make two distinct 64-bit identities share one feedback record. A rounded
+// legacy sample is ambiguous: keep it, but do not count the same bucket twice.
+function learningIdentity(stat){
+ if(!hasExactIdentity(stat))return null;
+ const oldId='file:'+stat.dev+':'+stat.ino;
+ if(Number.isSafeInteger(stat.dev)&&Number.isSafeInteger(stat.ino)&&String(stat.dev)===stat.devExact&&String(stat.ino)===stat.inoExact)return {id:oldId,legacyId:null};
+ if(!/^[1-9]\d{0,31}$/.test(stat.birthtimeNsExact||''))return null;
+ return {id:'file-exact:'+stat.devExact+':'+stat.inoExact+':'+stat.birthtimeNsExact,legacyId:oldId};
+}
 const ACTIVE=item=>item?.id&&item.target&&!item.error&&!item.skipped&&!item.undoneAt&&!item.replacedAt&&!item.trashed&&!isRecoveryArtifact(item.target);
 function safeTitle(value){
  let s=String(value||'').normalize('NFKC').replace(/[<>:"/\\|?*\x00-\x1f]/g,' ').replace(/\s+/g,' ').trim().replace(/[. ]+$/,'');
@@ -110,12 +120,16 @@ class NameReview{
   await recheck(parents);
   if(this.item(id).target!==file||signature(await this.fileSystem.lstat(file))!==snapshot)throw Error('文件在预览期间变化，请重新预览');
   const suggestion=candidates(view.text||'',path.basename(file));
-  let learned=null,vector=[],exampleId=null,modelGeneration=null,modelWarning='';
+  let learned=null,vector=[],exampleId=null,modelGeneration=null,legacyExampleId=null,modelWarning='';
   // Learning is opt-in, and only confirmed names influence the local model.
-  if(this.settings().nameLearning===true)try{const m=await this.learner.prepare(view.text||'',{threshold:(this.settings().nameLearningThreshold||30)/100,minExamples:this.settings().nameLearningMinExamples||3},'file:'+before.dev+':'+before.ino);learned=m.prediction;vector=m.vector;exampleId=m.exampleId;modelGeneration=m.generation;}catch(e){modelWarning='本地学习记录不可读；仍可手动命名';}
+  if(this.settings().nameLearning===true)try{
+   const identity=learningIdentity(before);
+   if(!identity)modelWarning='文件精确身份不可用，不记录学习样本；仍可手动命名';
+   else{const m=await this.learner.prepare(view.text||'',{threshold:(this.settings().nameLearningThreshold||30)/100,minExamples:this.settings().nameLearningMinExamples||3},identity.id,identity.legacyId);learned=m.prediction;vector=m.vector;exampleId=m.exampleId;modelGeneration=m.generation;legacyExampleId=m.legacyExampleId;if(m.legacyAmbiguous)modelWarning='旧学习样本身份可能重叠，保留旧记录但不重复学习；仍可手动命名';}
+  }catch(e){modelWarning='本地学习记录不可读；仍可手动命名';}
   if(learned&&suggestion.options.some(x=>x.style===learned.style))suggestion.options.sort((a,b)=>Number(b.style===learned.style)-Number(a.style===learned.style));
   const now=Date.now();for(const [token,v] of this.tokens)if(v.expires<=now)this.tokens.delete(token);if(this.tokens.size>=32)this.tokens.delete(this.tokens.keys().next().value);
-  const token=randomUUID();this.tokens.set(token,{id,file,snapshot,expires:now+15*60000,options:suggestion.options,vector,exampleId,modelGeneration});
+  const token=randomUUID();this.tokens.set(token,{id,file,snapshot,expires:now+15*60000,options:suggestion.options,vector,exampleId,modelGeneration,legacyExampleId});
   return{token,file,localMetadata,localMetadataError,observed,recentRuleSuccess,originalName:path.basename(file),reason:suggestion.reason,options:suggestion.options,learned,modelWarning,excerpt:String(view.text||'').slice(0,4000),image:view.image||null,contentError:view.contentError||'',imageError:view.imageError||'',offline:true};
  }
  async confirm(token,newName,learn){
@@ -152,8 +166,8 @@ class NameReview{
   this.broadcast();
   const updatedRows=[updated];
   let learned=false,learningWarning='';
-  if(updatedRows.length&&learn&&this.settings().nameLearning===true){const style=pending.options.find(x=>x.name===clean)?.style;if(style)try{learned=await this.learner.add(pending.vector,style,pending.exampleId,pending.modelGeneration);}catch(e){learningWarning='已改名，但本地学习保存失败';}}
+  if(updatedRows.length&&learn&&this.settings().nameLearning===true){const style=pending.options.find(x=>x.name===clean)?.style;if(style)try{learned=await this.learner.add(pending.vector,style,pending.exampleId,pending.modelGeneration,pending.legacyExampleId);}catch(e){learningWarning='已改名，但本地学习保存失败';}}
   return{updated:updatedRows[0]||null,learned,learningWarning,cleanupWarning};
  }
 }
-module.exports={NameReview,candidates,safeTitle,findDate};
+module.exports={NameReview,candidates,learningIdentity,safeTitle,findDate};
