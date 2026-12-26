@@ -305,6 +305,16 @@ app.whenReady().then(async()=>{
     const mailResult=(await main.webContents.executeJavaScript("api.scan(false,'desktop-mail-header')")).find(r=>r.source===mailInput);
     if(!mailResult?.target||mailResult.error||mailResult.skipped||await fs.readFile(mailResult.target,'utf8')!==mailBytes||await fs.readFile(mailInput,'utf8')!==mailBytes)throw Error('Actual mail header rule did not safely copy the EML file');
     console.log('LOCAL EML HEADER CONDITION COPY PASS');
+    const dimensionSource=path.join(folder,'dimension-source'),dimensionDest=path.join(folder,'dimension-archive');await fs.mkdir(dimensionSource);
+    const dimensionGood=path.join(dimensionSource,'valid.png'),dimensionBad=path.join(dimensionSource,'invalid.png'),dimensionBytes=require('../fixtures/synthetic-media.cjs')['solid.png'];
+    await fs.writeFile(dimensionGood,dimensionBytes);await fs.writeFile(dimensionBad,'synthetic-invalid-image');
+    const dimensionRule={id:'desktop-image-dimension',name:'图片尺寸真实验收',enabled:true,kind:'any',sources:[dimensionSource],destination:dimensionDest,grouping:'year',action:'copy',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'imageDimension',value:{axis:'width',op:'eq',value:dimensionBytes.readUInt32BE(16)}}]}};
+    await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(dimensionRule)+'],paused:true})');
+    const dimensionPreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-image-dimension')");
+    if(!dimensionPreview.some(r=>r.source===dimensionGood&&r.ruleEvidence?.rules?.[0]?.checks?.some(c=>c.key==='imageDimension'&&c.passed===true))||!dimensionPreview.some(r=>r.source===dimensionBad&&r.error)||await fs.stat(dimensionDest).then(()=>true,()=>false))throw Error('Actual image dimension preview did not preserve source/unknown boundary');
+    const dimensionResults=await main.webContents.executeJavaScript("api.scan(false,'desktop-image-dimension')"),dimensionResult=dimensionResults.find(r=>r.source===dimensionGood);
+    if(!dimensionResult?.target||dimensionResult.error||dimensionResult.skipped||!(await fs.readFile(dimensionResult.target)).equals(dimensionBytes)||!(await fs.readFile(dimensionGood)).equals(dimensionBytes)||!dimensionResults.some(r=>r.source===dimensionBad&&r.error)||await fs.readFile(dimensionBad,'utf8')!=='synthetic-invalid-image')throw Error('Actual image dimension rule did not safely copy the verified image');
+    console.log('LOCAL IMAGE DIMENSION CONDITION PREVIEW COPY AND UNKNOWN REFUSAL PASS');
     const descSource=path.join(folder,'recursive-count-source'),descInput=path.join(descSource,'packet'),descDest=path.join(folder,'recursive-count-archive');
     await fs.mkdir(path.join(descInput,'nested'),{recursive:true});await fs.writeFile(path.join(descInput,'a.txt'),'recursive one');await fs.writeFile(path.join(descInput,'nested','b.txt'),'recursive two');
     const descRule={id:'desktop-descendants',name:'递归目录计数真实验收',enabled:true,kind:'any',sources:[descSource],destination:descDest,grouping:'year',action:'copy',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'kind',value:'folder'},{type:'condition',key:'childCount',value:{scope:'recursive',op:'eq',kind:'file',value:2,includeHidden:true}}]}};

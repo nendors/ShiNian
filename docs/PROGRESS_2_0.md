@@ -135,3 +135,10 @@
 - 52cdf0e4dfc15d404f4b2031aa4c0bd666fa2182：Windows 568/534/0/34；Linux、ARM、Intel 各568/544/0/24（总项/通过/失败/平台跳过；Intel 3项独立执行加565项主套件）。[Windows源版](https://github.com/nendors/ShiNian/actions/runs/51997892115)、[实际覆盖升级、卸载重装](https://github.com/nendors/ShiNian/actions/runs/51997891982)、[三架构原生复验](https://github.com/nendors/ShiNian/actions/runs/51997892036)。Windows、Linux、ARM 整体通过；Intel 单元零失败，但真实桌面在1440×900深色切换时报告 Real theme was not applied，未完成源码烟测和打包，不属于完整四架构候选。
 - 实际界面总P95：Windows48.1ms，Linux源/包50.5/50.5ms，ARM67.9/71.4ms；Intel 未完成整组，1280×720深色视口P95 232.8ms，不补造总值。此前完整565项候选链接仍有效。
 - 修复方向：明确主题在 React 布局阶段应用，只有「跟随系统」订阅媒体查询；实际烟测通过设置控件发起并核验持久状态、DOM与真实背景色，等待连续两帧正确状态，5秒明确失败期限，不依赖60ms固定延迟。主题切换耗时单列，不替代或降低既有114个交互样本 P95≤200ms 门槛。实际构建后的 Chromium 夹具（非真实IPC）使用180ms延迟偏好保存及系统外观切换，1280×720、1440×900、1920×1080 三视口、两主题/七视图通过；其含Playwright往返的P95为227.0/180.2/137.5ms，不能作为原生A06通过证据。四架构原生修复复验待运行。
+
+## 2026-12-27 04:30（北京时间）最新完整开发候选
+
+- 7a88cfed4ea10482c7985b838183c825a7b0ae83 四架构各570项零失败，Windows536通过/34平台跳过；Intel、ARM、Linux各546通过/24平台跳过（Intel 4项独立+566项主套件）。真实原生源码/包各6主题组合验证，Intel 原失败修正实测通过；实际UI全局P95 Windows47.9ms，Linux50.5/50.5ms，ARM67.4/67.1ms，Intel134.6/150.8ms。Intel包版个别视口239.6ms，主题切换最高233.9ms（源码），不声称每视口均小于200ms。两Mac原生Automator实际暂存后拒绝变化输入的专项通过。四架构A03同一61项实际日志各61/61零失败；真实Git索引391项、28 Markdown、59本地链接、155源码模块零错误；Windows覆盖升级及两次安装4件说明/许可、Mac/Linux双包4件说明/许可精确字节均通过。
+- 下载同提交的临时候选：[Windows](https://github.com/nendors/ShiNian/actions/runs/52002027101/artifacts/17933173558)｜[Intel](https://github.com/nendors/ShiNian/actions/runs/52002027203/artifacts/17933569149)｜[ARM](https://github.com/nendors/ShiNian/actions/runs/52002027203/artifacts/17933680712)｜[Linux](https://github.com/nendors/ShiNian/actions/runs/52002027203/artifacts/17933061962)。本轮未完成真实同步客户端及原生系统媒体索引/实际授权Shortcuts验收；正式版仍1.4.0。
+
+- 新增C20本机图片原始宽/高像素条件；PNG/JPEG/GIF/WebP 合成真实文件、边界损坏、预览日期投影时独立版本凭据、实际归档保留来源和同步保护拒绝均通过（5项）。实际构建后的浏览器夹具三视口可选择高度、比较操作与像素值（未连接真实IPC）；同轮浏览器往返导航P95 304.9/263.5/147.5ms，不替代原生交互验收。新Electron源码/包的真实预览、复制与不明头部拒绝已加入烟测，待真实CI。

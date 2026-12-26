@@ -31,7 +31,7 @@ function ruleMetadata(stat,info,preview=false){
   const birthtimeMs=Number.isFinite(stat.birthtimeMs)&&stat.birthtimeMs>0?stat.birthtimeMs:null;
   const modified=preview&&info?.modified?Date.parse(info.modified):null,created=preview&&info?.creation&&birthtimeMs!==null?Date.parse(info.creation):null;
   const mtimeProjected=Number.isFinite(modified)&&modified!==stat.mtimeMs,creationProjected=Number.isFinite(created)&&created!==birthtimeMs;
-  return{type:stat.isDirectory()?'directory':stat.isFile()?'file':'other',size:stat.size,dev:stat.dev,ino:stat.ino,devExact:stat.devExact,inoExact:stat.inoExact,birthtimeNsExact:stat.birthtimeNsExact,mode:Number.isInteger(stat.mode)?stat.mode:null,mtimeMs:mtimeProjected?modified:stat.mtimeMs,birthtimeMs:creationProjected?created:birthtimeMs,ruleTimeProjected:{mtime:mtimeProjected,created:creationProjected}};
+  return{type:stat.isDirectory()?'directory':stat.isFile()?'file':'other',size:stat.size,dev:stat.dev,ino:stat.ino,devExact:stat.devExact,inoExact:stat.inoExact,birthtimeNsExact:stat.birthtimeNsExact,mode:Number.isInteger(stat.mode)?stat.mode:null,mtimeMs:mtimeProjected?modified:stat.mtimeMs,birthtimeMs:creationProjected?created:birthtimeMs,ruleTimeProjected:{mtime:mtimeProjected,created:creationProjected},ruleSourceRevision:require('./recovery-format').proofOf(stat)};
 }
 class DateNormalizer{
   constructor(progress=()=>{},writer=null,{manifestDirectory}={}){this.progress=progress;this.writer=writer;this.windows=new WindowsDateWriter();this.manifestDirectory=manifestDirectory;this.reports=new Map();}

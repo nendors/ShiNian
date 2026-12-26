@@ -14,7 +14,7 @@
 
 | 模块 | 2.0开发候选已经实现的能力 |
 |---|---|
-| 自动化规则 | 多来源和优先级、嵌套 AND/OR/NONE 条件、精确名称/基名/扩展、文件头、真实日期和时间窗口、来源深度、直接子项、内容及本地属性，逐条判定证据和只读预览 |
+| 自动化规则 | 多来源和优先级、嵌套 AND/OR/NONE 条件、精确名称/基名/扩展、文件头、真实日期和时间窗口、图片头部原始像素尺寸（开发候选）、来源深度、直接子项、内容及本地属性，逐条判定证据和只读预览 |
 | 文件整理 | 同盘/跨盘普通文件移动、复制、目录事务、名称模板、命名捕获及持久序号、编号清理、同名保护、显式验证覆盖、回收与安全撤销 |
 | 本地识别 | PDF、常用Office、图片OCR和纯文本；疑似无意义名称待办、手动预览改名、保守本地学习、精确样本去重（保留旧库）、版本比较与旧版安全归档 |
 | 独立原地重命名（2.0开发候选） | 在原目录应用模板或清理末尾编号，保持文件身份及扩展名、同名拒绝、不改日期；可预览、撤销和查看持久尝试登记，已通过四架构源版及包版候选验收 |
@@ -28,12 +28,12 @@
 
 ## 安全试用 2.0 开发候选
 
-截至 2026-12-27，北京时间，提交 `96e4c68` 的四架构候选每端 565 项测试均零失败（含平台专属跳过）；Windows 实际覆盖升级、macOS 两架构和 Linux 实际安装包均通过。该结果不是全72项正式验收通过，也不是最新开发提交自动获得的证据。
+截至 2026-12-27，北京时间，提交 `7a88cfe` 的四架构候选每端 570 项测试均零失败（含平台专属跳过）；Windows 实际覆盖升级、macOS 两架构和 Linux 实际安装包均通过。该结果不是全72项正式验收通过，也不是最新开发提交自动获得的证据。
 
-- [Windows x64](https://github.com/nendors/ShiNian/actions/runs/51990284246/artifacts/17928223435)
-- [macOS Intel](https://github.com/nendors/ShiNian/actions/runs/51990284218/artifacts/17929407198)
-- [macOS Apple Silicon](https://github.com/nendors/ShiNian/actions/runs/51990284218/artifacts/17927719990)
-- [Linux x64](https://github.com/nendors/ShiNian/actions/runs/51990284218/artifacts/17928817583)
+- [Windows x64](https://github.com/nendors/ShiNian/actions/runs/52002027101/artifacts/17933173558)
+- [macOS Intel](https://github.com/nendors/ShiNian/actions/runs/52002027203/artifacts/17933569149)
+- [macOS Apple Silicon](https://github.com/nendors/ShiNian/actions/runs/52002027203/artifacts/17933680712)
+- [Linux x64](https://github.com/nendors/ShiNian/actions/runs/52002027203/artifacts/17933061962)
 
 这些是同一候选提交的 Actions 临时包，可能随保留期限过期；正式发行从 Releases 下载。试用前请按[安全试用指南](docs/TEST_CANDIDATE_2_0.md)备份独立用户数据目录，并使用复制出的合成样本。Mac 仅临时签名、未公证；Windows 未签名；Linux 在 Ubuntu 24.04 x64 真实验证。没有验证所有旧系统、特殊网络盘及真实同步客户端。
 
