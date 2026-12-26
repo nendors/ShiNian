@@ -118,6 +118,8 @@ async function launch(){
 
 
  await stop();await install(secondary);c=await launch();state=await c.eval('api.state()');assert.deepEqual(state.history.map(h=>h.id),saved.history.map(h=>h.id));assert.equal((await c.eval('api.historyArchiveStatus()')).committed.count,1);
+ const restartedStatus=await c.eval('api.nameReviewStatusPage(['+JSON.stringify(result.id)+'])');assert.equal(restartedStatus.readOnly,true);assert.equal(restartedStatus.rows[0].status,statusPage.rows[0].status);assert.equal(restartedStatus.rows[0].id,result.id);assert.equal(await fs.readFile(result.target,'utf8'),'native installed package fixture');
+ mark('actual native package restart retains read-only file status and contents');
  if(platform==='linux'){const repeat=await c.eval('api.reviewRecycle({days:30,limitGB:1})');assert.equal(repeat.complete,true);assert.equal(repeat.totalCount,1);assert.equal(repeat.candidates[0].name,'final.txt');assert.equal(await fs.readFile(path.join(env.XDG_DATA_HOME,'Trash','files','id-1'),'utf8'),'local package fixture');mark('actual Linux secondary package preserves isolated trash metadata');}
  else{const review=await c.eval('api.appSweepReview()');assert.equal(review.supported,true);assert.equal(review.knownCount,macBaseline??0);mark('actual macOS secondary package preserves local app baseline',{baseline:macBaseline});}
  const undo=await c.eval('api.undo('+JSON.stringify(result.id)+')');assert.ok(undo.undoneAt);assert.equal(await exists(fixture),true);assert.equal(await exists(result.target),false);mark('actual package replacement, restart and persisted undo worked');report.success=true;

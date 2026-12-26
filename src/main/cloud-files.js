@@ -50,6 +50,7 @@ function readAttributes(files, { timeoutMs = 20000, recursiveDirectories = true 
   if(!Number.isFinite(timeoutMs)||timeoutMs<=0||timeoutMs>60000)return Promise.reject(new Error('云盘状态查询超时配置无效'));
   const input=Buffer.from(JSON.stringify(files),'utf8').toString('base64');
   if(input.length>16*1024*1024)return Promise.reject(new Error('云盘状态查询输入超过限制'));
+  if(!recursiveDirectories)return require('./windows-direct-attributes').readDirectAttributes(files,{timeoutMs});
   const binary=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
   const script = [
     "$ErrorActionPreference = 'Stop'",

@@ -120,6 +120,14 @@ app.whenReady().then(async()=>{
       const fileStatus=await main.webContents.executeJavaScript(`(async()=>({page:await api.nameReviewStatusPage([${JSON.stringify(text.id)}]),forged:await api.nameReviewStatusPage(['forged-candidate']).then(()=>false,()=>true),button:!!document.querySelector('#names button[aria-label="只读检查本页文件状态"]')}))()`);
       if(!fileStatus.button||!fileStatus.forged||!fileStatus.page.readOnly||fileStatus.page.rows.length!==1||fileStatus.page.rows[0].status==='unknown')throw new Error('Read-only file status page and candidate denial failed: '+JSON.stringify(fileStatus));
       console.log('ACTUAL FILE STATUS PAGE READ ONLY AND FORGED CANDIDATE DENIAL PASS');
+      if(process.platform==='win32'){
+       const {readAttributes,isStrictUnknown,isOnlineOnly}=fromApp('cloud-files'),metaRoot=path.join(folder,'direct-attribute-refresh');await fs.mkdir(metaRoot);
+       const beforeName=path.join(metaRoot,'测试属性.txt'),afterName=path.join(metaRoot,'重命名属性.txt');await fs.writeFile(beforeName,'attribute fixture');
+       const before=await readAttributes([beforeName,afterName],{recursiveDirectories:false,timeoutMs:5000});if(before.length!==2||isStrictUnknown(before[0])||isOnlineOnly(before[0])||before[1]!==0)throw Error('Actual direct metadata initial response invalid');
+       await fs.rename(beforeName,afterName);const after=await readAttributes([beforeName,afterName],{recursiveDirectories:false,timeoutMs:5000});
+       if(after[0]!==0||after[1]!==before[0]||await fs.readFile(afterName,'utf8')!=='attribute fixture')throw Error('Actual direct metadata was stale or wrong');
+       console.log('ACTUAL DIRECT ATTRIBUTE FRESH METADATA PASS');
+      }
       const versionUI=await main.webContents.executeJavaScript(`(async()=>({comparison:await api.versionReviewCompare(${JSON.stringify(legacy.id)},${JSON.stringify(text.id)}),archive:typeof api.versionReviewArchivePrepare==='function'&&typeof api.versionReviewArchiveConfirm==='function'}))()`);
       if(!versionUI.archive||!versionUI.comparison.comparisonId||versionUI.comparison.identical)throw new Error('Real version comparison or archive review interface unavailable');
       if(await fs.readFile(text.target,'utf8')!=='different plain file contents')throw new Error('Local preview must not rename or modify files');
