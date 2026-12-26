@@ -36,6 +36,7 @@ async function install(file){
  await waitFor(()=>exists(path.join(installed,'ShiNian.exe')),'installed executable',45);
  await terminateInstalled();
  if(file===newInstaller){const packaged=path.join(installed,'resources','THIRD_PARTY_LICENSES.txt'),generated=process.env.HAZEL_NOTICE_EVIDENCE?path.resolve(process.env.HAZEL_NOTICE_EVIDENCE):path.resolve(__dirname,'../../artifacts/THIRD_PARTY_LICENSES.txt');assert.ok(await exists(packaged),'candidate installed third-party notices missing');assert.equal(await sha(packaged),await sha(generated),'installed notices do not match build');mark('actual Windows installed third-party notice verified',{sha256:await sha(packaged)});
+  for(const doc of ['README.md','LICENSE.md','THIRD_PARTY_NOTICES.md','licenses/ShiNian-1.x-ISC.txt']){const installedDoc=path.join(installed,'resources','app',doc),expectedDoc=path.resolve(__dirname,'../../',doc);assert.ok(await exists(installedDoc),'installed user manual or license missing: '+doc);assert.equal(await sha(installedDoc),await sha(expectedDoc),'installed document differs from source: '+doc);}mark('actual installed manual and license files match exact source',{files:4});
   runtimeEvidence=runtimeNotices.verifyInstalled(installed,path.join(installed,'resources'),process.env.HAZEL_RUNTIME_EVIDENCE?path.resolve(process.env.HAZEL_RUNTIME_EVIDENCE):path.resolve(__dirname,'../../artifacts/ELECTRON_RUNTIME_NOTICES.json'));mark('actual Electron and Chromium notices exact',{files:runtimeEvidence.files});}
 }
 class CDP{

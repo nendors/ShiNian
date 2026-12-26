@@ -42,6 +42,7 @@ async function install(artifact){
  const generated=path.resolve(__dirname,'../../artifacts/THIRD_PARTY_LICENSES.txt');assert.ok(await exists(packaged),'actual package must contain third-party notices');
  assert.equal(await sha(packaged),await sha(generated),'installed notices must match build evidence');mark('actual packaged third-party notice verified',{sha256:await sha(packaged)});
  const resources=path.dirname(packaged),noticeDir=platform==='darwin'?resources:path.dirname(exe);
+ const appSource=path.join(resources,'app');for(const doc of ['README.md','LICENSE.md','THIRD_PARTY_NOTICES.md','licenses/ShiNian-1.x-ISC.txt']){const installedDoc=path.join(appSource,doc),expectedDoc=path.resolve(__dirname,'../../',doc);assert.ok(await exists(installedDoc),'installed user manual or license missing: '+doc);assert.equal(await sha(installedDoc),await sha(expectedDoc),'installed document differs from source: '+doc);}mark('actual packaged manual and license files match exact source',{files:4});
  runtimeEvidence=runtimeNotices.verifyInstalled(noticeDir,resources,path.resolve(__dirname,'../../artifacts/ELECTRON_RUNTIME_NOTICES.json'));mark('actual Electron and Chromium notices exact',{files:runtimeEvidence.files});
 }
 async function launch(){
