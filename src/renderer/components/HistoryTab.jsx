@@ -244,7 +244,6 @@ function TaskHistoryGroup({ task, query, expandAll, autoRetry, onUndo, onUndoTas
 }
 
 export function HistoryTab({
-  hidden,
   state,
   taskState,
   recognition,
@@ -303,7 +302,7 @@ export function HistoryTab({
       : `内容识别空闲${recognition.waiting ? ' · 等待 ' + recognition.waiting + ' 项' : ''}`;
 
   return (
-    <section id="history" className={`tab${hidden ? ' hidden' : ''}`}>
+    <>
       <article className="panel running-panel">
         <div className="row">
           <h3>进行中的任务</h3>
@@ -432,6 +431,6 @@ export function HistoryTab({
         )}
       </div>
       {pageCount>1 && <div className="preview-pager"><button disabled={safePage===0} onClick={()=>setHistoryPage(safePage-1)}>上一页</button><span>{safePage+1} / {pageCount} · {tasks.length} 个任务</span><button disabled={safePage+1>=pageCount} onClick={()=>setHistoryPage(safePage+1)}>下一页</button></div>}
-    </section>
+    </>
   );
 }

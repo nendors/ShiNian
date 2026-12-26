@@ -15,6 +15,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     const events={},noop=()=>()=>{};
     window.api={webdavProfiles:async()=>({profiles:[],available:false}),pdfPasswordStatus:async()=>({available:false,rememberedCount:0,sessionCount:0}),publicReleaseInfo:async()=>({current:"2.0.0-dev.1"}),state:async()=>structuredClone(state),tasks:async()=>({busy:false,waiting:0,tasks:[]}),recognition:async()=>({active:null,waiting:0}),onState:f=>(events.state=f,()=>{}),onTasks:noop,onRecognition:noop,onProgress:noop,save:async p=>(state={...state,...p},structuredClone(state)),preferences:async p=>{await new Promise(r=>setTimeout(r,180));state={...state,...p};events.state?.(structuredClone(state));return structuredClone(state);},recoveryList:async()=>({transactions:[],totalRegistrations:0,invalid:[]}),nameReviewList:async()=>({total:1,items:[{id:'a',name:'未命名.pdf',file:'D:/测试/未命名.pdf',reason:'默认名称'}]}),nameReviewPrepare:async()=>({token:'fixture',originalName:'未命名.pdf',options:[{style:'title',name:'归档通知.pdf'}],reason:'明确标题',excerpt:'演示本地文本'}),nameReviewConfirm:async(token,name)=>{window.__confirmedName=name;return{updated:{id:'a'},learned:false}},versionReviewList:async()=>({total:1,offset:0,groups:[{key:'v',baseName:'方案.pdf',folder:'D:/测试',items:[{id:'a',name:'方案.pdf'},{id:'b',name:'方案(1).pdf'}]}]}),versionReviewCompare:async()=>({identical:false,left:{name:'方案.pdf',file:'D:/测试/方案.pdf',size:100,modifiedAt:new Date().toISOString(),labels:[]},right:{name:'方案(1).pdf',file:'D:/测试/方案(1).pdf',size:200,modifiedAt:new Date().toISOString(),labels:['编号 1']},advice:'内容不同',issues:[],differences:{available:true,similarity:67,leftCount:3,rightCount:3,matched:2,removedCount:1,addedCount:1,removedEntries:[{line:1,text:'旧行'}],addedEntries:[{line:2,text:'新行'}],sampleTruncated:true}})};
     window.__setTheme=theme=>{state={...state,theme};events.state?.(structuredClone(state));};
+    window.__replaceRuleName=(id,name)=>{state={...state,rules:state.rules.map(r=>r.id===id?{...r,name}:r)};events.state?.(structuredClone(state));};
    });
    await page.goto(origin+'/');await page.locator('#destination').filter({hasText:'D:/测试归档'}).waitFor({timeout:10000}).catch(async e=>{console.error('Fixture startup diagnostics',errors,await page.locator('body').innerText({timeout:3000}));throw e;});
    assert.equal(await page.locator('#count').innerText(),'1');assert.equal(await page.locator('.nav-count').innerText(),'1');
@@ -42,6 +43,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.locator('[data-tab="rules"]').click();assert.equal(await page.locator('#ruleList .rule-card').count(),12);
    await page.getByLabel('搜索规则').fill('25');assert.equal(await page.locator('#ruleList .rule-card').count(),1);
    assert.match(await page.locator('#ruleList').innerText(),/测试规则 25/);
+   await page.locator('[data-tab="history"]').click();
+   await page.evaluate(()=>window.__replaceRuleName('r25','更新规则 25'));
+   await page.locator('[data-tab="rules"]').click();
+   assert.equal(await page.getByLabel('搜索规则').inputValue(),'25');await page.locator('#ruleList').getByText('更新规则 25',{exact:true}).waitFor();
+   await page.locator('#ruleList .status-pill').click();
+   assert.equal(await page.evaluate(async()=>((await api.state()).rules.find(r=>r.id==='r25').enabled)),true);
+   await page.locator('#ruleList .status-pill').click();
+   assert.equal(await page.evaluate(async()=>((await api.state()).rules.find(r=>r.id==='r25').enabled)),false);
+   await page.evaluate(()=>window.__replaceRuleName('r25','测试规则 25'));
    await page.getByLabel('搜索规则').fill('');await page.getByLabel('筛选规则状态').selectOption('enabled');
    assert.equal(await page.locator('#ruleList .rule-card').count(),12);await page.getByRole('button',{name:'下一页',exact:true}).click();assert.equal(await page.locator('#ruleList .rule-card').count(),1);
    await page.getByLabel('筛选规则状态').selectOption('all');await page.locator('#ruleList .rule-card').first().getByRole('button',{name:'编辑',exact:true}).click();

@@ -5,13 +5,13 @@ import {TemporaryReviewPanel} from './TemporaryReviewPanel.jsx';
 import {RecycleReviewPanel} from './RecycleReviewPanel.jsx';
 import {SyncProtectionPanel} from './SyncProtectionPanel.jsx';
 
-export function SettingsTab({ hidden, state, onSavePreferences, onSaveDatePolicy }) {
+export function SettingsTab({ state, onSavePreferences, onSaveDatePolicy }) {
   const updatePref = patch => onSavePreferences(patch);
 
   const updateDate = patch => onSaveDatePolicy(patch);
 
   return (
-    <section id="settings" className={`tab preferences${hidden ? ' hidden' : ''}`}>
+    <>
       <article className="panel">
         <h3>外观</h3>
         <div className="preference-row">
@@ -101,6 +101,6 @@ export function SettingsTab({ hidden, state, onSavePreferences, onSaveDatePolicy
         <p>Copyright © 2026 ShiNian contributors. 2.0 起采用 GNU General Public License v3.0（GPL-3.0-only）。本软件按现状提供，不附带担保；你可以依许可证重新分发和修改。</p>
         <p>完整许可证、旧版 ISC 版权及第三方许可声明均随安装包提供。对应版本源码及构建说明：github.com/nendors/ShiNian/releases。</p>
       </article>
-    </section>
+    </>
   );
 }

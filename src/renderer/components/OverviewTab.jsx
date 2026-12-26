@@ -3,7 +3,7 @@ import {ActivityHeatmap} from './ActivityHeatmap.jsx';
 import HistoryModel from '../../shared/task-history.js';
 
 const EMPTY_HISTORY=[];
-export function OverviewTab({hidden,state,taskState,message,activityDay,onSelectActivityDay,onDropFiles,onPickDestination,onResetDestination,onOpenRules,onOpenHistory,onOpenRecovery,onPreview,previewPending,onTogglePause}){
+export function OverviewTab({state,taskState,message,activityDay,onSelectActivityDay,onDropFiles,onPickDestination,onResetDestination,onOpenRules,onOpenHistory,onOpenRecovery,onPreview,previewPending,onTogglePause}){
   const [dragging,setDragging]=useState(false);
   const history=state.history||EMPTY_HISTORY;
   const {count,pending,recent}=useMemo(()=>({count:history.filter(h=>(h.target||h.trashed)&&!h.error&&!h.skipped&&!h.undoneAt).length,pending:HistoryModel.pending(history).length,recent:history.filter(h=>!h.taskOnly).slice(0,4)}),[history]);
@@ -11,7 +11,7 @@ export function OverviewTab({hidden,state,taskState,message,activityDay,onSelect
   const progress=running?.progress;
   const ratio=Number.isFinite(progress?.processed)&&progress.total>0?Math.max(0,Math.min(1,progress.processed/progress.total)):null;
   const onDrop=e=>{e.preventDefault();setDragging(false);onDropFiles(Array.from(e.dataTransfer.files));};
-  return <section id="overview" className={`tab${hidden?' hidden':''}`}>
+  return <>
     <div className="workspace-metrics">
       <article className="metric"><span>已完成整理</span><strong id="count">{count}</strong><small>全部已保存记录</small><button className="metric-link" onClick={onOpenHistory}>查看活动 →</button></article>
       <article className="metric"><span>监控目录</span><strong id="watchCount">{state.watches?.length||0}</strong><small>{state.rules?.filter(r=>r.enabled).length||0} 条规则启用</small><button className="metric-link" onClick={onOpenRules}>管理规则 →</button></article>
@@ -41,5 +41,5 @@ export function OverviewTab({hidden,state,taskState,message,activityDay,onSelect
       </article>
       <ActivityHeatmap history={history} today={HistoryModel.dayKey(new Date())} selected={activityDay} onSelect={onSelectActivityDay}/>
     </div>
-  </section>;
+  </>;
 }

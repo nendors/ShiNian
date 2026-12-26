@@ -156,7 +156,7 @@ export function App() {
     };
   }, [backend]);
 
-  const handlePreview = async (ruleId = null) => {
+  const handlePreview = useCallback(async (ruleId = null) => {
     setPreviewOpen(true);
     if (previewPendingRef.current) return;
     setPreviewItems([]);
@@ -190,7 +190,7 @@ export function App() {
       previewPendingRef.current = false;
       setPreviewPending(false);
     }
-  };
+  }, [backend, loaded, state.watches, state.rules, taskState]);
 
   const savePreferences = useCallback(async prefs => {
     try {
@@ -247,56 +247,12 @@ export function App() {
     ? `${taskState.active || '准备处理'}${taskState.waiting ? ` · 等待 ${taskState.waiting} 项任务` : ''}`
     : '';
 
-  return (
-    <>
-      <aside>
-        <div className="brand-header">
-          <div className="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 32 32" width="22" height="22" fill="none">
-              <path d="M5 9.5C5 7.84 6.34 6.5 8 6.5h5.2l2.3 2.5H24c1.66 0 3 1.34 3 3v10.5c0 1.66-1.34 3-3 3H8c-1.66 0-3-1.34-3-3V9.5Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-              <path d="M11 16.5h10M11 20.5h6.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-            </svg>
-          </div>
-          <div className="brand-text">
-            <div className="brand"><b>拾年</b><span>SHI NIAN</span></div>
-            <p className="caption">让文件各归其位</p>
-          </div>
-        </div>
-        <nav aria-label="主导航">
-          <span className="nav-label">工作区</span>
-          {[
-            ['overview', '整理工作台'],
-            ['rules', '自动化规则'],
-            ['history', '活动记录'],
-            ['names', '命名整理'],
-            ['versions','版本整理'],
-            ['recovery', '恢复中心'],
-            ['settings', '应用设置'],
-            ...(state.developerMode ? [['developer', '开发者']] : []),
-          ].map(([id, label]) => (
-            <button key={id} className={`nav${tab === id ? ' active' : ''}`} data-tab={id} aria-current={tab===id?'page':undefined} aria-label={label} title={label} onClick={() => setTab(id)}>
-              <NavIcon id={id}/><span className="nav-text">{label}</span>{id==='history'&&pendingCount>0&&<span className="nav-count">{pendingCount>99?'99+':pendingCount}</span>}
-            </button>
-          ))}
-        </nav>
-        <div className="side-bottom" onClick={handleSideBottomClick} title="连续点击 5 次进入开发者模式">
-          <span className="dot"></span> 本地处理 · 隐私优先
-          <p>2.0 开发版 · 本机数据</p>
-        </div>
-      </aside>
-
-      <main>
-        <header className="workspace-header">
-          <div>
-            <span className="eyebrow">拾年 / 工作区</span>
-            <h1 id="title">{pageTitle}</h1>
-            <p id="pageDescription">{pageDescription}</p>
-          </div>
-          <div className="workspace-status"><span className={`system-chip ${state.paused?'chip-paused':'chip-active'}`}><span className="chip-dot"/>自动化{state.paused?'暂停':'运行'}</span><span className="system-chip">{taskState?.busy?'任务处理中':'任务空闲'}{taskState?.waiting?' · '+taskState.waiting+' 排队':''}</span></div>
-        </header>
-
+  // Navigation changes only the section visibility. Keep each mounted
+  // content tree and its draft state, but do not reconstruct unrelated cards
+  // on a tab-only render. Include all live handler/state dependencies.
+  const todayKey=HistoryModel.dayKey(new Date());
+  const overviewContent = useMemo(() => (
         <OverviewTab
-          hidden={tab !== 'overview'}
           state={state}
           taskState={taskState}
           message={message}
@@ -318,9 +274,9 @@ export function App() {
           previewPending={previewPending}
           onTogglePause={()=>act(()=>saveState({paused:!state.paused}))}
         />
-
+  ), [state, taskState, message, activityDay, selectActivityDay, act, backend, handleResults, saveState, handlePreview, previewPending, todayKey]);
+  const rulesContent = useMemo(() => (
         <RulesTab
-          hidden={tab !== 'rules'}
           state={state}
           previewPending={previewPending}
           onNewRule={() => setEditingRule({
@@ -391,9 +347,9 @@ export function App() {
           onPreviewRule={ruleId => handlePreview(ruleId)}
           onRunNow={() => act(async () => handleResults(await backend.scan(false)))}
         />
-
+  ), [state, previewPending, act, backend, handleResults, saveState, handlePreview]);
+  const historyContent = useMemo(() => (
         <HistoryTab
-          hidden={tab !== 'history'}
           state={state}
           taskState={taskState}
           recognition={recognition}
@@ -457,9 +413,9 @@ export function App() {
             });
           }}
         />
-
+  ), [state, taskState, recognition, activityDay, historyView, retryPendingBusy, act, backend, handleResults, todayKey]);
+  const settingsContent = useMemo(() => (
         <SettingsTab
-          hidden={tab !== 'settings'}
           state={state}
           onSavePreferences={savePreferences}
           onSaveDatePolicy={datePolicy => act(async () => {
@@ -467,6 +423,63 @@ export function App() {
             setMessage('日期整理设置已保存');
           })}
         />
+  ), [state, savePreferences, act, saveState]);
+
+  return (
+    <>
+      <aside>
+        <div className="brand-header">
+          <div className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" width="22" height="22" fill="none">
+              <path d="M5 9.5C5 7.84 6.34 6.5 8 6.5h5.2l2.3 2.5H24c1.66 0 3 1.34 3 3v10.5c0 1.66-1.34 3-3 3H8c-1.66 0-3-1.34-3-3V9.5Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+              <path d="M11 16.5h10M11 20.5h6.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+          </div>
+          <div className="brand-text">
+            <div className="brand"><b>拾年</b><span>SHI NIAN</span></div>
+            <p className="caption">让文件各归其位</p>
+          </div>
+        </div>
+        <nav aria-label="主导航">
+          <span className="nav-label">工作区</span>
+          {[
+            ['overview', '整理工作台'],
+            ['rules', '自动化规则'],
+            ['history', '活动记录'],
+            ['names', '命名整理'],
+            ['versions','版本整理'],
+            ['recovery', '恢复中心'],
+            ['settings', '应用设置'],
+            ...(state.developerMode ? [['developer', '开发者']] : []),
+          ].map(([id, label]) => (
+            <button key={id} className={`nav${tab === id ? ' active' : ''}`} data-tab={id} aria-current={tab===id?'page':undefined} aria-label={label} title={label} onClick={() => setTab(id)}>
+              <NavIcon id={id}/><span className="nav-text">{label}</span>{id==='history'&&pendingCount>0&&<span className="nav-count">{pendingCount>99?'99+':pendingCount}</span>}
+            </button>
+          ))}
+        </nav>
+        <div className="side-bottom" onClick={handleSideBottomClick} title="连续点击 5 次进入开发者模式">
+          <span className="dot"></span> 本地处理 · 隐私优先
+          <p>2.0 开发版 · 本机数据</p>
+        </div>
+      </aside>
+
+      <main>
+        <header className="workspace-header">
+          <div>
+            <span className="eyebrow">拾年 / 工作区</span>
+            <h1 id="title">{pageTitle}</h1>
+            <p id="pageDescription">{pageDescription}</p>
+          </div>
+          <div className="workspace-status"><span className={`system-chip ${state.paused?'chip-paused':'chip-active'}`}><span className="chip-dot"/>自动化{state.paused?'暂停':'运行'}</span><span className="system-chip">{taskState?.busy?'任务处理中':'任务空闲'}{taskState?.waiting?' · '+taskState.waiting+' 排队':''}</span></div>
+        </header>
+
+        <section id="overview" className={`tab${tab==='overview'?'':' hidden'}`}>{overviewContent}</section>
+
+        <section id="rules" className={`tab${tab==='rules'?'':' hidden'}`}>{rulesContent}</section>
+
+        <section id="history" className={`tab${tab==='history'?'':' hidden'}`}>{historyContent}</section>
+
+        <section id="settings" className={`tab preferences${tab==='settings'?'':' hidden'}`}>{settingsContent}</section>
 
         {state.developerMode && (
           <DeveloperTab

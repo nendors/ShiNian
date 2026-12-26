@@ -28,12 +28,12 @@
 
 ## 安全试用 2.0 开发候选
 
-截至 2026-12-27，北京时间，提交 `7a88cfe` 的四架构候选每端 570 项测试均零失败（含平台专属跳过）；Windows 实际覆盖升级、macOS 两架构和 Linux 实际安装包均通过。该结果不是全72项正式验收通过，也不是最新开发提交自动获得的证据。
+截至 2026-12-27，北京时间，提交 `bdf70b1` 的四架构候选每端 575 项测试均零失败（含平台专属跳过）；Windows 实际覆盖升级、macOS 两架构和 Linux 实际安装包均通过。该结果不是全72项正式验收通过，也不是最新开发提交自动获得的证据。
 
-- [Windows x64](https://github.com/nendors/ShiNian/actions/runs/52002027101/artifacts/17933173558)
-- [macOS Intel](https://github.com/nendors/ShiNian/actions/runs/52002027203/artifacts/17933569149)
-- [macOS Apple Silicon](https://github.com/nendors/ShiNian/actions/runs/52002027203/artifacts/17933680712)
-- [Linux x64](https://github.com/nendors/ShiNian/actions/runs/52002027203/artifacts/17933061962)
+- [Windows x64](https://github.com/nendors/ShiNian/actions/runs/52005529673/artifacts/17934950411)
+- [macOS Intel](https://github.com/nendors/ShiNian/actions/runs/52005529715/artifacts/17935006011)
+- [macOS Apple Silicon](https://github.com/nendors/ShiNian/actions/runs/52005529715/artifacts/17934399964)
+- [Linux x64](https://github.com/nendors/ShiNian/actions/runs/52005529715/artifacts/17934399512)
 
 这些是同一候选提交的 Actions 临时包，可能随保留期限过期；正式发行从 Releases 下载。试用前请按[安全试用指南](docs/TEST_CANDIDATE_2_0.md)备份独立用户数据目录，并使用复制出的合成样本。Mac 仅临时签名、未公证；Windows 未签名；Linux 在 Ubuntu 24.04 x64 真实验证。没有验证所有旧系统、特殊网络盘及真实同步客户端。
 

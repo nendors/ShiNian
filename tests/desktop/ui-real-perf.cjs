@@ -72,6 +72,12 @@ async function runRealUiPerf(main,fixture,artifactDir){
      const setInput=(el,value)=>{const proto=el instanceof HTMLSelectElement?HTMLSelectElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(el,value);el.dispatchEvent(new Event(el instanceof HTMLSelectElement?'change':'input',{bubbles:true}));};
      const count=()=>document.querySelectorAll('#ruleList .rule-card').length;
      await measure('rule-search',()=>setInput(search,'性能测试规则 25'),()=>count()===1&&document.getElementById('ruleList').textContent.includes('性能测试规则 25'));
+     // The rule list remains mounted but is not rebuilt by unrelated tab
+     // changes. Check live draft state; these correctness-only clicks are
+     // outside the unchanged 114 timed interaction samples.
+     const historyNav=document.querySelector('[data-tab="history"]');historyNav.click();await ready(()=>historyNav.getAttribute('aria-current')==='page','history draft check');await settle();
+     ruleNav.click();await ready(()=>ruleNav.getAttribute('aria-current')==='page','rule draft return');await settle();
+     if(search.value!=='性能测试规则 25'||count()!==1)throw Error('Rule search draft lost when changing actual tabs');
      await measure('rule-search-clear',()=>setInput(search,''),()=>count()===12);
      await measure('rule-state-filter',()=>setInput(filter,'enabled'),()=>count()===12&&filter.value==='enabled');
      const next=()=>[...document.querySelectorAll('#rules .preview-pager button')].find(el=>el.textContent==='下一页');

@@ -142,3 +142,13 @@
 - 下载同提交的临时候选：[Windows](https://github.com/nendors/ShiNian/actions/runs/52002027101/artifacts/17933173558)｜[Intel](https://github.com/nendors/ShiNian/actions/runs/52002027203/artifacts/17933569149)｜[ARM](https://github.com/nendors/ShiNian/actions/runs/52002027203/artifacts/17933680712)｜[Linux](https://github.com/nendors/ShiNian/actions/runs/52002027203/artifacts/17933061962)。本轮未完成真实同步客户端及原生系统媒体索引/实际授权Shortcuts验收；正式版仍1.4.0。
 
 - 新增C20本机图片原始宽/高像素条件；PNG/JPEG/GIF/WebP 合成真实文件、边界损坏、预览日期投影时独立版本凭据、实际归档保留来源和同步保护拒绝均通过（5项）。实际构建后的浏览器夹具三视口可选择高度、比较操作与像素值（未连接真实IPC）；同轮浏览器往返导航P95 304.9/263.5/147.5ms，不替代原生交互验收。新Electron源码/包的真实预览、复制与不明头部拒绝已加入烟测，待真实CI。
+
+## 2026-12-27 05:00（北京时间）最新完整开发候选
+
+- bdf70b19cf149a01f4952486094d10756afc3658 四架构各575项零失败（Windows541/34平台跳过，Intel/ARM/Linux各551/24；Intel 4项独立+571主套件）。Windows实际源码图片尺寸预览/复制与未知拒绝通过；Mac/Linux源码与包均通过，Windows覆盖升级/卸载重装及Mac/Linux双包4件说明与许可字节一致。四架构61项A03逐名称均实际通过，实际Git索引393项，28 Markdown、59链接、156源码模块、零错误及词法候选。实际UI全局P95：Windows47.9ms，Linux50.5/50.4ms、ARM68.8/75.3ms、Intel166.1/134.4ms；Intel源版1440×900浅色视口306.6ms，单次主题切换最大732.2ms，不能把全局达标说成全部视口达标。
+- 同机Windows [对比证据](https://github.com/nendors/ShiNian/actions/runs/52005529717/artifacts/17933484093)：1万文件完整摘要相同，10100次lstat、峰值16；1.4→候选完整中位156.05→167.83ms、P95 158.50→176.68ms（5次样本）；单项事件中位0.261→0.331ms、P95 0.452→3.339ms；3万无关索引记录时两版SQL均仅1行，重复查询中位0.478→0.601ms。候选略慢，不宣传所有性能更快。
+- 同候选四架构：[Windows](https://github.com/nendors/ShiNian/actions/runs/52005529673/artifacts/17934950411)｜[Intel](https://github.com/nendors/ShiNian/actions/runs/52005529715/artifacts/17935006011)｜[ARM](https://github.com/nendors/ShiNian/actions/runs/52005529715/artifacts/17934399964)｜[Linux](https://github.com/nendors/ShiNian/actions/runs/52005529715/artifacts/17934399512)。正式1.4.0未变，真实同步与原生系统媒体/授权快捷指令验收仍有缺口。
+
+### 针对Intel视图响应的下一候选
+
+保持规则、历史、设置、工作台内容树挂载，仅切换父section可见性；对输入状态及明确依赖的操作回调复用构建元素，避免切换标签时重新构建不相关的卡片；搜索、分页、运行计划草稿与后端新状态仍须准确刷新。真实源码/包增加切换历史再返回规则后搜索保持的检查，不计入也不减少现有114样本。隔离Chromium（非真实IPC，1440×900、26规则、同机交替4轮、每版84次三帧导航）全局P95 53.4→51.6ms、最大82.9→66.6ms，规则导航12次P9582.9→66.6ms，属于小样本本机结果，原生Intel仍待复验。尝试的扫描微优化在同机11轮1万文件的完整结果（含精确元数据和顺序）一致，但全量P95 239.43→287.57ms、排除目录波动及单项事件波动不稳定，未合入，也不放弃文件身份校验来追求速度。

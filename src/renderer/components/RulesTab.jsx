@@ -8,7 +8,6 @@ const GROUPING_LABELS = { year: '归档年份', month: '归档年月', extension
 const ACTION_LABELS = { move: '移动', copy: '复制', trash: '移入回收站',ignore:'忽略',continue:'继续匹配',rename:'原地重命名' };
 
 export function RulesTab({
-  hidden,
   state,
   previewPending,
   onNewRule,
@@ -56,7 +55,7 @@ export function RulesTab({
       : '计划尚未运行';
 
   return (
-    <section id="rules" className={`tab${hidden ? ' hidden' : ''}`}>
+    <>
       <div className="section-head">
         <div>
           <h2>规则列表</h2>
@@ -200,6 +199,6 @@ export function RulesTab({
           <small>仅在自动整理已启用且应用运行时执行。电脑睡眠或退出期间不会运行，恢复后补执行一次到期计划。</small>
         </article>
       </div>
-    </section>
+    </>
   );
 }
