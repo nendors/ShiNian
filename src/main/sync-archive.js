@@ -6,7 +6,7 @@ const {registerRecovery,markRecovery}=require('./recovery-registry');
 const {proofOf}=require('./recovery-format');
 const {signature}=require('../shared/file-signature');
 const {sameIdentity,sameRevision,optionalStat,installNoClobber,changedError,existsError}=require('./safe-install');
-const {contains,pathPolicy,syncPathIssue,syncNameKey}=require('./sync-protection');
+const {contains,intersectsProtected,pathPolicy,syncPathIssue,syncNameKey}=require('./sync-protection');
 const {checkedParent,recheck}=require('./verified-copy');
 
 async function checkCaseCollision(parent,name,{allowExact=false}={}){
@@ -31,7 +31,7 @@ async function ensureTargetParent(root,target,rootChain){
 
 async function executeSyncArchive(item,validateSource,restoreDates,progress,verifyCopy){
  const target=item.target,protectedRoot=item.syncProtection?.root,source=item.source;
- if(!protectedRoot||!contains(protectedRoot,target)||contains(protectedRoot,source)||pathPolicy(target,[protectedRoot])?.kind!=='protected')throw Error('同步归档路径不安全');
+ if(!protectedRoot||!contains(protectedRoot,target)||intersectsProtected(source,[protectedRoot])||pathPolicy(target,[protectedRoot])?.kind!=='protected')throw Error('同步归档路径不安全');
  const pathIssue=syncPathIssue(protectedRoot,target);if(pathIssue)throw Error(pathIssue);
  if(item.directory)throw Error('同步安全模式暂仅支持普通文件；文件夹保留原位以防部分同步');
  const sourceChain=await checkedParent(source),rootChain=await checkedParent(path.join(protectedRoot,'_'));

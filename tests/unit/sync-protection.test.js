@@ -89,3 +89,18 @@ test('sync archive does not publish into replaced target ancestor after staging'
  await assert.rejects(fs.access(target));assert.equal(await fs.readFile(path.join(parent,'competitor.txt'),'utf8'),'independent');
  assert.equal(await fs.readFile(f.source,'utf8'),'verified file content');
 });
+
+test('protected root case/Unicode aliases are conservatively blocked even on case-sensitive volumes',async t=>{
+ const f=await fixture(t),strict=path.join(f.base,'Café Sync'),caseVariant=path.join(f.base,'CAFÉ SYNC'),unicodeVariant=path.join(f.base,'Cafe\u0301 Sync');
+ await fs.mkdir(strict);for(const root of [caseVariant,unicodeVariant]){try{await fs.mkdir(root);}catch(e){if(e.code!=='EEXIST')throw e;}const file=path.join(root,'kept.txt');await fs.writeFile(file,'do not organize or read for rules');
+  assert.ok(pathPolicy(file,[strict]));assert.ok(intersectsProtected(root,[strict]));assert.ok(intersectsProtected(f.base,[strict]));
+  f.config.syncProtectedRoots=[strict];const result=(await f.run([file]))[0];assert.ok(result.skipped,JSON.stringify(result));assert.equal(await fs.readFile(file,'utf8'),'do not organize or read for rules');
+ }
+ assert.equal(f.duplicateCalls(),0);assert.equal(f.trashCalls(),0);assert.equal((await f.reg.list()).transactions.length,0);
+ assert.equal(pathPolicy(path.join(f.base,'Café Sync unrelated','file.txt'),[strict]),null);
+});
+test('portable alias match never authorizes automatic writing to differently spelled protected targets',async t=>{
+ const f=await fixture(t),strict=path.join(f.base,'Café Sync'),variant=path.join(f.base,'Cafe\u0301 Sync');await fs.mkdir(strict);try{await fs.mkdir(variant);}catch(e){if(e.code!=='EEXIST')throw e;}
+ f.config.destination=variant;f.config.syncProtectedRoots=[strict];
+ const item=(await f.run())[0];assert.ok(item.skipped||item.error,JSON.stringify(item));assert.equal(await fs.readFile(f.source,'utf8'),'verified file content');assert.deepEqual(await fs.readdir(variant),[]);assert.equal((await f.reg.list()).transactions.length,0);
+});
