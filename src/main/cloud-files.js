@@ -1,7 +1,8 @@
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { pathKey } = require('../shared/path-key');
-const {protectedRoot}=require('./sync-protection');
+const {protectedRoot,protectionContains}=require('./sync-protection');
+const os=require('node:os');
 
 // FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE
 const RECALL_FLAGS = 0x400000 | 0x40000 | 0x1000;
@@ -23,12 +24,24 @@ function isOnlineOnly(attributes) {
   return validAttribute(attributes) && attributes > 0 && (attributes & RECALL_FLAGS) !== 0;
 }
 
-function syncRoots(env = process.env) {
+// macOS File Provider places on-demand folders below this fixed per-user
+// system path. No discovery of provider accounts, filesystem or credentials.
+function macSystemCloudRoots(platform=process.platform,home=null){
+ if(platform!=='darwin')return [];home??=os.homedir();
+ return typeof home==='string'&&path.isAbsolute(home)&&path.resolve(home)!==path.parse(home).root?[path.join(path.resolve(home),'Library','CloudStorage')]:[];
+}
+function macCloudProtected(file,roots){
+ if(roots===undefined){if(process.platform!=='darwin')return false;roots=macSystemCloudRoots();}
+ return !!file&&roots.some(root=>protectionContains(root,file)||protectionContains(file,root));
+}
+function assertMacCloudOutside(...files){if(files.some(f=>macCloudProtected(f)))throw Error('macOS系统CloudStorage路径暂禁止自动读取或修改');}
+function syncRoots(env = process.env,platform=process.platform,home=null) {
   const roots = new Map();
   for (const name of ['OneDrive', 'OneDriveConsumer', 'OneDriveCommercial']) {
     const value = env[name];
     if (value) roots.set(pathKey(value), path.resolve(value));
   }
+  for(const root of macSystemCloudRoots(platform,home))roots.set(pathKey(root),root);
   return [...roots.values()];
 }
 
@@ -122,12 +135,13 @@ async function findOnlineOnly(files, {
   roots = syncRoots(),
   read = readAttributes,
   strictRoots = [],
+  macRoots = macSystemCloudRoots(platform),
 } = {}) {
   const flagged = new Set();
   // Explicitly marked sync paths must fail closed when residency cannot be
   // established. Legacy OneDrive auto-detection retains its prior behavior.
   const strict = file => Boolean(protectedRoot(file,strictRoots));
-  if (platform !== 'win32') return new Set(files.filter(strict));
+  if (platform !== 'win32') return new Set(files.filter(file=>strict(file)||platform==='darwin'&&macCloudProtected(file,macRoots)));
   const candidates = files.filter(file => strict(file)||isUnderRoot(file, roots));
   if (!candidates.length) return flagged;
   let attributes;
@@ -140,4 +154,4 @@ async function findOnlineOnly(files, {
   return flagged;
 }
 
-module.exports = { findOnlineOnly, isOnlineOnly, syncRoots, isUnderRoot, readAttributes, parseAttributes, isStrictUnknown };
+module.exports = { findOnlineOnly, isOnlineOnly, syncRoots, isUnderRoot, readAttributes, parseAttributes, isStrictUnknown, macSystemCloudRoots, macCloudProtected, assertMacCloudOutside };

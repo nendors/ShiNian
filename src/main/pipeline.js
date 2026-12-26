@@ -14,7 +14,7 @@ const { runScript, readTags, writeTags } = require('./automation');
 const { fingerprint } = require('./undo');
 const { pathKey, samePath } = require('../shared/path-key');
 const { isTemporaryName, hasRecoveryPath } = require('./temporary-files');
-const { findOnlineOnly } = require('./cloud-files');
+const { findOnlineOnly,macCloudProtected } = require('./cloud-files');
 const {pathPolicy,intersectsProtected,syncDestinationPolicy,syncPathIssue}=require('./sync-protection');
 const {finalizeSyncArchive}=require('./sync-archive');
 const {finalizeVerifiedCopy}=require('./verified-copy');
@@ -111,7 +111,7 @@ async function monitoredPaths(config, excluded, { ruleId = null } = {}) {
 
   for (const rule of activeRules) {
     for (const folder of rule.sources || []) {
-      if(intersectsProtected(folder,config.syncProtectedRoots||[])||insidePaused(folder,config.pausedWatchRoots||[]))continue;
+      if(macCloudProtected(folder)||intersectsProtected(folder,config.syncProtectedRoots||[])||insidePaused(folder,config.pausedWatchRoots||[]))continue;
       const key = pathKey(folder);
       const prev = folderDepths.get(key);
       const rawDepth = Number(rule.maxDepth || 0);
@@ -312,8 +312,8 @@ async function processBatchNow({
         continue;
       }
       const sourcePolicy=pathPolicy(source,protectedRoots);
-      if (sourcePolicy||intersectsProtected(source,protectedRoots)) {
-        results.push({source,skipped:sourcePolicy?.reason||'来源目录包含同步保护目录，已跳过，避免同步传播',syncProtection:{sourceRetained:true,remoteStatus:'unverified'},time:new Date().toISOString()});continue;
+      if (macCloudProtected(source)||sourcePolicy||intersectsProtected(source,protectedRoots)) {
+        results.push({source,skipped:macCloudProtected(source)?'macOS系统云目录或包含该目录，禁止自动读取/整理':sourcePolicy?.reason||'来源目录包含同步保护目录，已跳过，避免同步传播',syncProtection:{sourceRetained:true,remoteStatus:'unverified'},time:new Date().toISOString()});continue;
       }
       if(pendingRenames){try{const st=await filesystem.lstat(source),pending=st.isFile()?ruleState.pendingRename(st):null;if(pending){results.push({source,renameAttemptId:pending.id,renameAttemptBlocked:true,skipped:'此前原地改名结果未确认，请查看恢复中心'});continue;}}catch(error){results.push(await classifyFailure({source},error,preview?null:stable));continue;}}
       const prior=syncCompleted.get(pathKey(source));
@@ -853,7 +853,7 @@ async function filterMisplacedArchiveFiles(paths, config, extractText = null) {
   Object.defineProperty(misplaced,'ruleFailures',{value:ruleFailures});
   for (const source of paths) {
     try {
-      const planned = await plan(source, config, 'archive', extractText);
+      if(macCloudProtected(source))continue;const planned = await plan(source, config, 'archive', extractText);
       if (!planned.skipped) misplaced.push(source);
     } catch(error) {
       if(error.ruleEvidence){misplaced.push(source);ruleFailures.set(source,error);}

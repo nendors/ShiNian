@@ -42,6 +42,7 @@ async function cleanupPrivate(info){
 }
 
 async function executeVerifiedCopy(item,sourceStat,validateSource,restoreDates,progress,verifyCopy,{fast=false,requireExistingParent=false}={}){
+ require('./cloud-files').assertMacCloudOutside(item.source,item.target);
  const {source,target}=item,parent=path.dirname(target),moving=item.action==='move',operation=moving?'verified-move':'verified-copy';
  const parents=await checkedParent(target,!requireExistingParent),sourceParents=moving?await checkedParent(source):null;
  if(await optionalStat(fs,target))throw existsError(target);
@@ -151,6 +152,7 @@ async function finalizeVerifiedCopy(item){
  const recorded=await markRecovery(data.id,'history-saved');
  if(data.sourceRoot&&!recorded)return {complete:false,reason:'历史阶段登记失败，原件保留'};
  try{
+  require('./cloud-files').assertMacCloudOutside(item.source,item.target,data.root,data.sourceRoot);
   const parents=await checkedParent(item.target),root=data.root,staged=path.join(root,'incoming'),journal=path.join(root,'RECOVERY.json');
   const [rootStat,stagedStat,journalStat,target]=await Promise.all([fs.lstat(root),fs.lstat(staged),fs.lstat(journal),fs.lstat(item.target)]);
   if(!matchesProof(rootStat,data.rootProof)||!matchesProof(stagedStat,data.stagedProof)||!matchesProof(journalStat,data.journalProof)||!sameIdentity(stagedStat,target))throw changedError(root);

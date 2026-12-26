@@ -36,6 +36,7 @@ async function cleanupRetired(data,{trash}={}){
  await fs.unlink(journal);await fs.rmdir(root);
 }
 async function retireCopy(item,{recycle=false,witnessFingerprint=item.undoFingerprint,trash}={}){
+ if([item.source,item.target].some(f=>require('./cloud-files').macCloudProtected(f)))throw Error('macOS系统云目录禁止自动回收或清理重复副本');
  const {source,target,undoFingerprint:fingerprint}=item;
  if(!source||!target||samePath(source,target)||contains(source,target)||contains(target,source))throw Error('原件与待撤销副本重叠，禁止撤销');
  const sourceParents=await checkedParent(source),targetParents=await checkedParent(target);
@@ -70,7 +71,7 @@ async function retireCopy(item,{recycle=false,witnessFingerprint=item.undoFinger
 async function finalizeRetiredCopy(data,options={}){
  if(!data?.id)return {complete:false,reason:'缺少持久隔离登记'};
  if(!await markRecovery(data.id,'history-saved'))return {complete:false,reason:'历史阶段登记失败，保留旧件'};
- try{await cleanupRetired(data,options);await markRecovery(data.id,'completed');return {complete:true};}
+ try{require('./cloud-files').assertMacCloudOutside(data.source,data.target,data.root,data.quarantined);await cleanupRetired(data,options);await markRecovery(data.id,'completed');return {complete:true};}
  catch(error){await markRecovery(data.id,'cleanup-pending',{note:error.message});return {complete:false,reason:error.message};}
 }
 module.exports={retireCopy,finalizeRetiredCopy};

@@ -37,6 +37,7 @@ async function renameHistoryEntries(history, entries, _legacyFingerprint, { reta
     if (index < 0) throw new Error('部分记录已失效，请刷新后重试');
     const item = history[index];
     const currentPath = item.target;
+    if(require('./cloud-files').macCloudProtected(currentPath))throw Error('macOS系统云目录禁止批量改名');
     if (!currentPath || item.error || item.skipped || item.undoneAt || item.trashed || item.replacedAt) {
       throw new Error('选中的记录包含不支持重命名的项目');
     }

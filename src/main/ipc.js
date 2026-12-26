@@ -321,7 +321,7 @@ function registerIpc({
       const config = configStore.config;
       reportProgress('正在逐项核验并撤销整个任务…', { phase: 'undo', source: '', processed: null, total: null });
       const newlyUndone=[];
-      const result = await undoTask(config.history, String(taskId), async item => {if(intersectsProtected(item.target,config.syncProtectedRoots||[])||intersectsProtected(item.source,config.syncProtectedRoots||[]))throw Error('同步保护目录禁止自动撤销，避免传播删除');const done=await undo(item);newlyUndone.push(done);return done;});
+      const result = await undoTask(config.history, String(taskId), async item => {if(intersectsProtected(item.target,config.syncProtectedRoots||[])||intersectsProtected(item.source,config.syncProtectedRoots||[])||require('./cloud-files').macCloudProtected(item.target)||require('./cloud-files').macCloudProtected(item.source))throw Error('同步保护目录禁止自动撤销，避免传播删除');const done=await undo(item);newlyUndone.push(done);return done;});
       if (result.undone) {
         config.paused = true;
         await persistUndoHistory(configStore,newlyUndone);
@@ -338,7 +338,7 @@ function registerIpc({
       const config = configStore.config;
       const index = config.history.findIndex(h => h.id === id);
       if (index < 0) throw new Error('记录已失效');
-      if(intersectsProtected(config.history[index].target,config.syncProtectedRoots||[])||intersectsProtected(config.history[index].source,config.syncProtectedRoots||[]))throw Error('同步保护目录禁止自动撤销，避免传播删除');
+      if(intersectsProtected(config.history[index].target,config.syncProtectedRoots||[])||intersectsProtected(config.history[index].source,config.syncProtectedRoots||[])||require('./cloud-files').macCloudProtected(config.history[index].target)||require('./cloud-files').macCloudProtected(config.history[index].source))throw Error('同步保护目录禁止自动撤销，避免传播删除');
       reportProgress('正在核验并撤销整理…', { phase: 'undo', source: config.history[index].target, processed: null, total: null });
       config.history[index] = await undo(config.history[index]);
       config.paused = true;
@@ -739,7 +739,7 @@ function registerIpc({
     if (configStore.recoveryBlocked) throw new Error('历史配置等待恢复，禁止修改文件或记录');
     return fileTasks.run(async () => {
       const record=configStore.config.history.find(h=>h.id===id);
-      if(record?.target&&intersectsProtected(record.target,configStore.config.syncProtectedRoots||[]))throw Error('同步保护目录禁止自动重命名，先核对同步状态');
+      if(record?.target&&(intersectsProtected(record.target,configStore.config.syncProtectedRoots||[])||require('./cloud-files').macCloudProtected(record.target)))throw Error('同步保护目录禁止自动重命名，先核对同步状态');
       const updated = await renameHistoryEntries(
         configStore.config.history,
         [{ id, newName }],
@@ -760,7 +760,7 @@ function registerIpc({
     if (configStore.recoveryBlocked) throw new Error('历史配置等待恢复，禁止修改文件或记录');
     if (!Array.isArray(entries)) throw new Error('无效的重命名列表');
     return fileTasks.run(async () => {
-      if(entries.some(e=>{const h=configStore.config.history.find(r=>r.id===e.id);return h?.target&&intersectsProtected(h.target,configStore.config.syncProtectedRoots||[])}))throw Error('同步保护目录禁止批量重命名，先核对同步状态');
+      if(entries.some(e=>{const h=configStore.config.history.find(r=>r.id===e.id);return h?.target&&(intersectsProtected(h.target,configStore.config.syncProtectedRoots||[])||require('./cloud-files').macCloudProtected(h.target))}))throw Error('同步保护目录禁止批量重命名，先核对同步状态');
       const updated = await renameHistoryEntries(
         configStore.config.history,
         entries,

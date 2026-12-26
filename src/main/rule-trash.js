@@ -7,6 +7,7 @@ const {proofOf}=require('./recovery-format'),{sameRevision,sameIdentity,optional
 const {checkedParent,recheck,matchesProof}=require('./verified-copy'),quarantine=require('./private-quarantine');
 const {equalSnapshot}=require('./directory-tree');
 async function prepareRuleTrash(source,validateSource){
+ if(require('./cloud-files').macCloudProtected(source))throw Error('macOS系统云目录禁止自动回收');
  const parents=await checkedParent(source),st=await fs.lstat(source);
  if(st.isSymbolicLink()||(!st.isFile()&&!st.isDirectory())||parents.at(-1).st.dev!==st.dev)throw changedError(source);
  if(validateSource)await validateSource();
@@ -33,6 +34,7 @@ async function finalizeRuleTrash(data,trash){
  if(!data)return{complete:false,reason:'缺少规则回收凭据'};
  if(data.id&&!await markRecovery(data.id,'history-saved'))return{complete:false,reason:'历史阶段未持久登记，保留原件'};
  try{
+  require('./cloud-files').assertMacCloudOutside(data.source,data.root,data.retired,data.quarantined);
   if(typeof trash!=='function')throw Error('系统回收接口不可用');
   const {source,root,retired,quarantined}=data,journal=path.join(root,'RECOVERY.json');
   const parents=await checkedParent(source);

@@ -8,7 +8,7 @@ const path = require('node:path');
 const { statNoLinks, readRecord, readEvents, inspectJournal } = require('./recovery-worker');
 const { proofOf, compareProof, validFingerprint, absolute, same } = require('./recovery-format');
 const { RecoveryRegistry } = require('./recovery-registry');
-const { syncRoots, isUnderRoot, readAttributes, isOnlineOnly, isStrictUnknown } = require('./cloud-files');
+const { syncRoots, isUnderRoot, readAttributes, isOnlineOnly, isStrictUnknown,macCloudProtected } = require('./cloud-files');
 
 function assert(condition, message) { if (!condition) throw new Error(message); }
 function overlapRoot(root, file) {
@@ -53,7 +53,7 @@ async function verifyLocalCandidate(file) {
       assert(!isStrictUnknown(attrs) && !isOnlineOnly(attrs), '云盘候选不是已核实的本地文件');
     }
   } else if (process.platform === 'darwin') {
-    assert(!file.endsWith('.icloud'), 'iCloud 占位文件不支持恢复另存');
+    assert(!file.endsWith('.icloud')&&!macCloudProtected(file), 'macOS云目录或iCloud占位文件不支持恢复另存');
   }
 }
 
@@ -110,7 +110,7 @@ async function selectedTarget(registryRoot, candidate, folder) {
   assert(absolute(folder), '目标目录必须为明确选择的绝对路径');
   assert(!recoveryPath(folder) && !overlapRoot(registryRoot, folder), '不能把另存副本写入恢复藏目录或登记目录');
   if (process.platform === 'win32') {
-    assert(!folder.startsWith('\\\\') && !isUnderRoot(folder, syncRoots()), '请选择非网络、非已知云盘同步根的独立目标目录');
+    assert(!folder.startsWith('\\\\') && !isUnderRoot(folder, syncRoots())&&!macCloudProtected(folder), '请选择非网络、非已知云盘同步根的独立目标目录');
   }
   const folderProof = await plainFolder(folder);
   const target = path.join(folder, candidate.filename);

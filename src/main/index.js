@@ -28,7 +28,7 @@ const startup = require('./startup');
 const { ContentRecognizer, needsContent } = require('./content');
 const { due } = require('./automation');
 const { FileTasks } = require('./file-tasks');
-const { findOnlineOnly } = require('./cloud-files');
+const { findOnlineOnly,macCloudProtected } = require('./cloud-files');
 const {intersectsProtected}=require('./sync-protection');
 const {isPaused}=require('./watch-pause');
 const { pathKey } = require('../shared/path-key');
@@ -352,7 +352,7 @@ if (!app.requestSingleInstanceLock()) {
             else if (prev.maxDepth !== 0 && (depth === 0 || depth > prev.maxDepth)) prev.maxDepth = depth;
           }
         }
-        const update = await sourceMonitor.poll(cfg.watches.filter(folder=>!intersectsProtected(folder,cfg.syncProtectedRoots||[])), cfg.watchExclusions, [...stableCandidates].filter(file=>!intersectsProtected(file,cfg.syncProtectedRoots||[])), recursiveOptions);
+        const update = await sourceMonitor.poll(cfg.watches.filter(folder=>!macCloudProtected(folder)&&!intersectsProtected(folder,cfg.syncProtectedRoots||[])), cfg.watchExclusions, [...stableCandidates].filter(file=>!macCloudProtected(file)&&!intersectsProtected(file,cfg.syncProtectedRoots||[])), recursiveOptions);
         for (const error of update.errors) runtimeLog.write('warn', 'watch.folder', `${error.folder}: ${error.message}`);
         for (const source of update.removed) { stable.delete(source); stableCandidates.delete(source); }
 
@@ -369,7 +369,7 @@ if (!app.requestSingleInstanceLock()) {
           return 0;
         };
         for (const { file: source, name, stat } of update.updates) {
-          if (intersectsProtected(source,cfg.syncProtectedRoots||[])||shouldIgnoreWatchEntry(source, name, { excluded, pendingSources, stat, depth: depthOf(source) })) continue;
+          if (macCloudProtected(source)||intersectsProtected(source,cfg.syncProtectedRoots||[])||shouldIgnoreWatchEntry(source, name, { excluded, pendingSources, stat, depth: depthOf(source) })) continue;
           observed.push({file:source,stat});
           if(isPaused(source,cfg.pausedWatchRoots||[]))continue;
           const stamp = stableSignature(stat);
@@ -393,7 +393,7 @@ if (!app.requestSingleInstanceLock()) {
           return !rel || (!rel.startsWith('..') && !path.isAbsolute(rel));
         });
         for (const source of stableCandidates) {
-          if(intersectsProtected(source,cfg.syncProtectedRoots||[])||isPaused(source,cfg.pausedWatchRoots||[])){stableCandidates.delete(source);stable.delete(source);continue;}
+          if(macCloudProtected(source)||intersectsProtected(source,cfg.syncProtectedRoots||[])||isPaused(source,cfg.pausedWatchRoots||[])){stableCandidates.delete(source);stable.delete(source);continue;}
           if (inUnavailable(source)) continue;
           const previous = stable.get(source);
           if (!previous || pendingSources.has(pathKey(source))) { stableCandidates.delete(source); continue; }
@@ -408,7 +408,7 @@ if (!app.requestSingleInstanceLock()) {
         // 归档目录自动监测与位置纠偏
         const watchKeySet = new Set(cfg.watches.map(pathKey));
         const archiveFolders = cfg.watchArchive !== false
-          ? archiveRootsForConfig(cfg).filter(folder => !watchKeySet.has(pathKey(folder))&&!intersectsProtected(folder,cfg.syncProtectedRoots||[]))
+          ? archiveRootsForConfig(cfg).filter(folder => !watchKeySet.has(pathKey(folder))&&!macCloudProtected(folder)&&!intersectsProtected(folder,cfg.syncProtectedRoots||[]))
           : [];
         const archiveRecOpts = Object.fromEntries(
           archiveFolders.map(folder => [pathKey(folder), { recursive: true, maxDepth: 0, includeYearDirs: true }]),
@@ -435,7 +435,7 @@ if (!app.requestSingleInstanceLock()) {
           });
           const archiveReady = [];
           for (const source of archiveCandidates) {
-            if(intersectsProtected(source,cfg.syncProtectedRoots||[])||isPaused(source,cfg.pausedWatchRoots||[])){archiveCandidates.delete(source);archiveStable.delete(source);continue;}
+            if(macCloudProtected(source)||intersectsProtected(source,cfg.syncProtectedRoots||[])||isPaused(source,cfg.pausedWatchRoots||[])){archiveCandidates.delete(source);archiveStable.delete(source);continue;}
             if (inArchiveUnavailable(source)) continue;
             const previous = archiveStable.get(source);
             if (!previous || pendingSources.has(pathKey(source))) { archiveCandidates.delete(source); continue; }

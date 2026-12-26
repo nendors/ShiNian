@@ -26,6 +26,7 @@ async function cleanupDirectory(item,data){
  await fs.unlink(journal);await fs.rmdir(root);
 }
 async function executeVerifiedDirectory(item,sourceStat,validateSource,restoreDates,progress,verifyCopy){
+ require('./cloud-files').assertMacCloudOutside(item.source,item.target);
  const {source,target}=item,moving=item.action==='move',operation=moving?'verified-move':'verified-copy';
  if(!['move','copy'].includes(item.action))throw Error('未知目录动作');
  const parents=await checkedParent(target,true),sourceParents=await checkedParent(source);
@@ -95,7 +96,7 @@ async function executeVerifiedDirectory(item,sourceStat,validateSource,restoreDa
 async function finalizeVerifiedDirectory(item){
  const data=item.copyRecovery;if(!data?.directory||!data.id)return;
  if(!await markRecovery(data.id,'history-saved'))return {complete:false,reason:'历史阶段登记失败，原件保留'};
- try{await cleanupDirectory(item,data);await markRecovery(data.id,'completed');return {complete:true};}
+ try{require('./cloud-files').assertMacCloudOutside(item.source,item.target,data.root,data.sourceRoot);await cleanupDirectory(item,data);await markRecovery(data.id,'completed');return {complete:true};}
  catch(error){await markRecovery(data.id,'cleanup-pending',{note:error.message});return {complete:false,reason:error.message};}
 }
 module.exports={executeVerifiedDirectory,finalizeVerifiedDirectory};

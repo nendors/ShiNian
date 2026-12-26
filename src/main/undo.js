@@ -8,6 +8,7 @@ const posixXattrs=require('./posix-xattrs');
 const { execute } = require('./organizer');
 const {readTags,writeTags}=require('./automation');
 async function fingerprint(root, onFileHash = null,onProgress=()=>{}) {
+  require('./cloud-files').assertMacCloudOutside(root);
   if(process.env.SHI_NIAN_SERVICE_WORKER!=='1')return fs.fingerprint(root,onFileHash);
   const hash = createHash('sha256');
   let visited=0;
@@ -29,6 +30,7 @@ async function fingerprint(root, onFileHash = null,onProgress=()=>{}) {
   await visit(root, ''); return hash.digest('hex');
 }
 async function undo(item) {
+  if([item.source,item.target].some(f=>require('./cloud-files').macCloudProtected(f)))throw new Error('macOS系统云目录禁止自动撤销，避免同步传播');
   if(item.syncProtection)throw new Error('同步安全归档已保留源文件；禁止直接撤销导致同步删除，请先在客户端核对');
   let undoTagError,undoRecovery;
   if (!item.undoFingerprint || item.undoneAt || item.replacedAt || item.error || item.skipped) throw new Error('该记录不支持撤销、已经撤销或已被新文件替换');

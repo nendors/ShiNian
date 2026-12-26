@@ -41,6 +41,7 @@ async function cleanupOverwrite(item,data,trash){
  await fs.rmdir(previousDir);await unlinkOwned(journal,data.journalProof);await fs.rmdir(root);
 }
 async function executeOverwrite(item,validateSource,restoreDates,progress,verifyCopy,trash){
+ require('./cloud-files').assertMacCloudOutside(item.source,item.target);
  const {source,target}=item,moving=item.action==='move',old=await optionalStat(fs,target);
  if(item.expectedTarget&&!sameRevision(item.expectedTarget.stat,old))throw changedError(target);
  if(!old)return require('./organizer').execute(item,validateSource,restoreDates,progress,verifyCopy,trash,true);
@@ -127,7 +128,7 @@ async function executeOverwrite(item,validateSource,restoreDates,progress,verify
 async function finalizeOverwrite(item,trash){
  const data=item.overwriteRecovery;if(!data)return{complete:false,reason:'缺少覆盖事务'};
  if(data.id&&!await markRecovery(data.id,'history-saved'))return{complete:false,reason:'历史阶段未持久登记'};
- try{await cleanupOverwrite(item,data,trash);await markRecovery(data.id,'completed');return{complete:true};}
+ try{require('./cloud-files').assertMacCloudOutside(item.source,item.target,data.root,data.sourceRoot);await cleanupOverwrite(item,data,trash);await markRecovery(data.id,'completed');return{complete:true};}
  catch(error){await markRecovery(data.id,'cleanup-pending',{note:error.message});return{complete:false,reason:error.message};}
 }
 module.exports={executeOverwrite,finalizeOverwrite};

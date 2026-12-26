@@ -226,6 +226,7 @@ async function chooseSuffixTarget(original, source, stat, rule, archiveMode=fals
 }
 async function plan(source, config, rules = true, extractText = null, dateOverride = null, knownStat = null, counterContext = counters.createCounterContext(true)) {
   source = path.resolve(source);
+  if(require('./cloud-files').macCloudProtected(source))return {source,skipped:'macOS系统云目录禁止自动读取或整理'};
   if (isTemporaryName(path.basename(source))||hasRecoveryPath(source)) return { source, skipped: '临时文件' };
   const stat = knownStat
     ? { ...knownStat, isDirectory: () => knownStat.type === 'directory', isFile: () => knownStat.type === 'file', isSymbolicLink: () => knownStat.type === 'link' }
@@ -317,6 +318,7 @@ async function plan(source, config, rules = true, extractText = null, dateOverri
 
   let targetPlan,counter=null;try{if(!archiveMode&&rule)counter=await counters.reserveCounter(rule,source,date,counterContext);if(counter)ruleEvidence.counter={number:counter.value,text:counter.text,period:counter.period,preview:counter.preview,previousReservation:counter.existing,completed:counter.completed};if(counter?.completed)return {source,counterCompleted:true,skipped:'此文件身份和内容已完成序号归档，不自动重复',ruleEvidence};targetPlan=buildPlanTarget(source,stat,date,rule,config,captures,counter);}catch(error){if(captures||rule?.counterVersion===1||error.code==='RULE_COUNTER_INVALID'){if(error.code==='RULE_COUNTER_INVALID'||rule?.counterVersion===1)ruleEvidence.counter={status:'error',reason:error.message};else ruleEvidence.capture={status:'error',reason:error.message};ruleEvidence.blocked=true;ruleEvidence.blockedByRuleId=rule?.id;ruleEvidence.blockedReason=error.message;ruleEvidence.outcome='blocked';error.ruleEvidence=ruleEvidence;}throw error;}
   const { root, keyword, folder, target: originalTarget }=targetPlan;
+  if(require('./cloud-files').macCloudProtected(originalTarget)||require('./cloud-files').macCloudProtected(root))return {source,skipped:'macOS系统CloudStorage目录暂不允许自动归档；请使用独立普通本机目录',ruleEvidence};
   const {preferredTarget,suffixCleanup}=await chooseSuffixTarget(originalTarget,source,stat,rule,archiveMode);
   if (stat.isDirectory() && inside(source, folder)) throw new Error('目标目录不能位于待整理文件夹内部');
   if (samePath(preferredTarget, source)) return { source, skipped: '已位于目标目录',ruleEvidence };
@@ -380,6 +382,7 @@ async function diagnose(source, config, extractText = null, ruleId = null) {
 
 async function execute(item, validateSource = null, restoreDates = null, progress = () => {}, verifyCopy = null, trash = null, skipOverwrite = false) {
   if (item.skipped) return item;
+  if(require('./cloud-files').macCloudProtected(item.source)||require('./cloud-files').macCloudProtected(item.target))throw Error('macOS系统云目录禁止自动读取或修改');
   if(item.inPlaceRename){
     const current=await fs.lstat(item.source);
     if(!current.isFile()||current.isSymbolicLink()||current.nlink!==1||!require('./safe-install').hasExactIdentity(current)||!samePath(path.dirname(item.source),path.dirname(item.target))||item.action!=='move'||item.conflictPolicy!=='skip'||item.syncProtection||await optionalStat(fs,item.target))throw Error('原地改名执行条件变化，保留原件');

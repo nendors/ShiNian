@@ -144,7 +144,7 @@ test('云盘占位符：仅在线文件被识别，只探测 OneDrive 目录内�
   assert.equal(isOnlineOnly(0x1000), true);
   assert.equal(isOnlineOnly(0x20), false);
   const root = path.join(os.tmpdir(), 'OneDrive');
-  assert.deepEqual(syncRoots({ OneDrive: root, OneDriveCommercial: root }), [path.resolve(root)]);
+  assert.deepEqual(syncRoots({ OneDrive: root, OneDriveCommercial: root },'win32'), [path.resolve(root)]);
   const inside = [path.join(root, 'online.docx'), path.join(root, 'local.docx')];
   const outside = path.join(os.tmpdir(), 'plain.docx');
   let probed;

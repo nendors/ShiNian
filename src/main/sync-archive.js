@@ -31,6 +31,7 @@ async function ensureTargetParent(root,target,rootChain){
 
 async function executeSyncArchive(item,validateSource,restoreDates,progress,verifyCopy){
  const target=item.target,protectedRoot=item.syncProtection?.root,source=item.source;
+ if([source,target,protectedRoot].some(f=>require('./cloud-files').macCloudProtected(f)))throw Error('macOS系统云目录暂不支持安全自动归档');
  if(!protectedRoot||!contains(protectedRoot,target)||intersectsProtected(source,[protectedRoot])||pathPolicy(target,[protectedRoot])?.kind!=='protected')throw Error('同步归档路径不安全');
  const pathIssue=syncPathIssue(protectedRoot,target);if(pathIssue)throw Error(pathIssue);
  if(item.directory)throw Error('同步安全模式暂仅支持普通文件；文件夹保留原位以防部分同步');
@@ -96,6 +97,7 @@ async function finalizeSyncArchive(item){
  const info=item.syncProtection;if(!info?.stageRoot||!info.transactionId)return;
  await markRecovery(info.transactionId,'history-saved');
  try{
+  require('./cloud-files').assertMacCloudOutside(item.source,item.target,info.stageRoot);
   // After history is durable, remove only our known stage and journal. If
   // any identity is ambiguous, keep the stage and report cleanup pending.
   const staged=path.join(info.stageRoot,'incoming'),journal=path.join(info.stageRoot,'RECOVERY.json'),stageChain=await checkedParent(staged),targetChain=await checkedParent(item.target),stat=await fs.lstat(staged);
