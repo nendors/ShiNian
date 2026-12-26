@@ -199,6 +199,7 @@ module.exports={
   sniffKind:file=>require('./file-kind').sniffKind(file),
   zipArtifact:(type,input,output,progress)=>{const zip=require('./secure-zip');if(type==='zip')return zip.createZip(input,output,progress);if(type==='unzip')return zip.extractZip(input,output,progress);throw Error('无效ZIP动作');},
   scanNameReview:(folder,recursive,protectedRoots,privateRoots,progress)=>require('./name-scan').scanNameReview(folder,recursive,protectedRoots,privateRoots,progress),
+  scanSmartFolder:(folder,recursive,protectedRoots,privateRoots,identity,progress)=>require('./name-scan').scanNameReview(folder,recursive,protectedRoots,privateRoots,progress,identity),
   treeSnapshot:(root,progress)=>require('./directory-tree').snapshotTree(root,progress),
   cleanupPrivateTree:(source,target,sourceProof,targetProof,expected,progress)=>require('./directory-tree').cleanupPrivateTree(source,target,sourceProof,targetProof,expected,progress),
   fingerprint:async(root,includeHashes,progress)=>require('./undo').fingerprint(root,includeHashes?(file,hash,stat)=>progress('正在核验归档内容…',{file,hash,stat:pack(stat)}):null,progress),

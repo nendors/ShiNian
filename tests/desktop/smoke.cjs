@@ -492,6 +492,24 @@ app.whenReady().then(async()=>{
       if(appReview.complete){const captured=await main.webContents.executeJavaScript('api.appSweepCapture()');if(!captured.supported||captured.knownCount<captured.currentCount)throw Error('Native app baseline capture failed');}
 
     }
+    // Smart folders use actual local metadata scans and persistent queries,
+    // with only the directory picker replaced by an isolated fixture.
+    const smartRoot=path.join(await fs.realpath(folder),'smart-search');await fs.mkdir(smartRoot);await fs.mkdir(path.join(smartRoot,'nested'));
+    await fs.writeFile(path.join(smartRoot,'report.pdf'),'report fixture');await fs.writeFile(path.join(smartRoot,'nested','report2.pdf'),'other report');await fs.writeFile(path.join(smartRoot,'report.txt'),'not matching');
+    const smartPick=dialog.showOpenDialog;
+    try{
+      dialog.showOpenDialog=async()=>({canceled:false,filePaths:[smartRoot]});
+      const historyBefore=JSON.stringify((await main.webContents.executeJavaScript('api.state()')).history);
+      const rows=await main.webContents.executeJavaScript("api.smartFolderAdd({name:'实际查询',contains:'report',extension:'pdf',recursive:true})");
+      if(rows.length!==1)throw Error('Smart folder did not persist query');
+      const result=await main.webContents.executeJavaScript('api.smartFolderRun('+JSON.stringify(rows[0].id)+')');
+      if(result.total!==2||!result.items.some(x=>x.file==='report.pdf')||result.truncated)throw Error('Smart folder actual metadata matches differ');
+      await main.webContents.executeJavaScript(`(async()=>{document.querySelector('[data-tab="rules"]').click();await new Promise(r=>setTimeout(r,30));const b=[...document.querySelectorAll('#rules button')].find(b=>b.textContent==='管理查询');if(!b)throw Error('Missing smart folder panel');b.click();for(let n=0;n<100;n++){if([...document.querySelectorAll('#rules strong')].some(x=>x.textContent==='实际查询'))return;await new Promise(r=>setTimeout(r,20));}throw Error('Saved smart folder missing in actual renderer');})()`);
+      await main.webContents.executeJavaScript('api.smartFolderRemove('+JSON.stringify(rows[0].id)+')');
+      if((await main.webContents.executeJavaScript('api.smartFolderList()')).length||JSON.stringify((await main.webContents.executeJavaScript('api.state()')).history)!==historyBefore||await fs.readFile(path.join(smartRoot,'report.pdf'),'utf8')!=='report fixture')throw Error('Smart folder altered file or history');
+      await main.webContents.executeJavaScript(`[...document.querySelectorAll('#rules button')].find(b=>b.textContent==='收起')?.click()`);
+      console.log('SMART FOLDER SAVED QUERY READ ONLY PASS');
+    }finally{dialog.showOpenDialog=smartPick;}
     // Explicit incremental sync uses real desktop IPC, only folder picker
     // selection is mocked. Old target is recycled via the safe fixture sink.
     const incrementalSource=path.join(folder,'incremental-source'),incrementalTarget=path.join(folder,'incremental-target');await fs.mkdir(incrementalSource);await fs.mkdir(incrementalTarget);

@@ -20,6 +20,7 @@ module.exports=process.env.SHI_NIAN_SERVICE_WORKER==='1'?{...native,lstat:requir
   sniffKind:file=>service.call('sniffKind',[file]),
   zipArtifact:(type,input,output,progress)=>service.call('zipArtifact',[type,input,output],{timeout:120000,progress}),
   scanNameReview:(...args)=>service.call('scanNameReview',args),
+  scanSmartFolder:(root,recursive,protectedRoots,privateRoots,identity)=>service.call('scanSmartFolder',[root,recursive,protectedRoots,privateRoots,identity]),
   treeSnapshot:root=>service.call('treeSnapshot',[root]),
   cleanupPrivateTree:(...args)=>service.call('cleanupPrivateTree',args),
   fingerprint:(root,onFileHash)=>service.call('fingerprint',[root,!!onFileHash],{progress:(_,detail)=>{if(detail.hash)onFileHash?.(detail.file,detail.hash,unpack(detail.stat));}}),

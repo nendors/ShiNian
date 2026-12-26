@@ -51,6 +51,26 @@ function registerIpc({
   const autoSyncJobs=new(require('./auto-sync-jobs').AutoSyncJobs)({...syncDeps,file:path.join(app.getPath('userData'),'.shinian-auto-sync.sqlite'),fileTasks,isQuitting,isRecoveryBlocked:()=>configStore.recoveryBlocked,onError:error=>runtimeLog?.write('error','files.auto-sync',error)});
   autoSyncJobs.start();app.once('will-quit',()=>autoSyncJobs.close());
   const ruleSyncSession=new(require('./rule-sync').RuleSyncSession)();
+  const smartFolders=new(require('./smart-folders').SmartFolders)(path.join(app.getPath('userData'),'.shinian-smart-folders.sqlite'),{
+    scan:(root,recursive,protectedRoots,privateRoots,_progress,identity)=>filesystem.scanSmartFolder(root,recursive,protectedRoots,privateRoots,identity),
+    protectedRoots:()=>syncSettings().syncProtectedRoots,
+    privateRoots:()=>[app.getPath('userData'),...(process.platform==='win32'?[process.env.SystemRoot,process.env.ProgramFiles,process.env['ProgramFiles(x86)']]:process.platform==='darwin'?['/System','/Library']:[]).filter(Boolean)]
+  });
+  ipcMain.handle('smartFolderList',()=>smartFolders.list());
+  ipcMain.handle('smartFolderAdd',async(_,query)=>{
+    if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改本机查询配置');
+    const normalized=require('./smart-folders').normalizeQuery(query);
+    const result=await dialog.showOpenDialog({title:'选择智能文件夹的本机查询范围（只读元数据）',properties:['openDirectory']});
+    if(result.canceled||!result.filePaths[0])return null;
+    return fileTasks.run(()=>smartFolders.add(result.filePaths[0],normalized),'保存本机智能文件夹');
+  });
+  ipcMain.handle('smartFolderRemove',(_,id)=>{
+    if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改本机查询配置');
+    return fileTasks.run(()=>smartFolders.remove(String(id)),'移除智能查询配置');
+  });
+  ipcMain.handle('smartFolderRun',(_,id)=>fileTasks.run(()=>smartFolders.run(String(id)),'刷新只读智能查询'));
+  ipcMain.handle('smartFolderPage',(_,token,offset)=>smartFolders.page(String(token),offset));
+
   const nameReview=new NameReview({history:()=>configStore.config.history,recognizer:contentRecognizer,dataDirectory:app.getPath('userData'),settings:()=>configStore.config,saveHistory:()=>configStore.save(),broadcast});
   const versionReview=new VersionReview({history:()=>configStore.config.history,recognizer:contentRecognizer,settings:()=>configStore.config,nameReview,saveHistory:()=>configStore.save(),broadcast});
   // A fixed public release check is initiated only by an explicit button;

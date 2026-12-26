@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import {SmartFolderPanel} from './SmartFolderPanel.jsx';
 import {RuleSyncPanel} from './RuleSyncPanel.jsx';
 import {IncrementalSyncPanel} from './IncrementalSyncPanel.jsx';
 import {RemoteProfilePanel} from './RemoteProfilePanel.jsx';
@@ -85,6 +86,7 @@ export function RulesTab({
         </div>
       </article>
 
+      <SmartFolderPanel/>
       <RemoteProfilePanel onMessage={onRuleSyncMessage}/>
       <IncrementalSyncPanel onMessage={onRuleSyncMessage}/>
       <RuleSyncPanel onState={onRuleSyncState} onMessage={onRuleSyncMessage}/>
