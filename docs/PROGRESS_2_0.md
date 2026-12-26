@@ -55,3 +55,7 @@
 - 开始原生Finder可逆写入核心：独立二进制清单编码器与标签/指定色/注释修改规划，拒绝同名歧义及畸形值，保留旧值原字节；专用原生CAS只接受两种已知Finder属性，精确身份/原值及fd锁核验，默认不改复制创建保护。仅内部原语和隔离fixture，尚无规则或IPC入口，需接持久授权事务与撤销恢复。定向5项4通过/1 Mac平台跳过，真实双Mac测试待CI。
 - 0af6731 实际全量计数：Windows487/461通过/26跳过，Mac双架构各487/470通过/17跳过，Linux487/469通过/18跳过，全部0失败。真实界面114交互全局P95 Windows47.8ms、Intel145.4/152.9ms、ARM68.9/68.3ms、Linux50.5/50.6ms。[Windows](https://github.com/nendors/ShiNian/actions/runs/51884007739)、[升级](https://github.com/nendors/ShiNian/actions/runs/51884007834)、[原生](https://github.com/nendors/ShiNian/actions/runs/51884007746)。真实安装保留源并拒绝重复，remoteStatus仍unverified。
 - 11:00新原语合批本机真实双卷全量：ℹ tests 492，ℹ pass 473，ℹ fail 0，ℹ skipped 19，ℹ duration_ms 43917.489584；八组独立Python plistlib解码验证通过，渲染构建通过。
+
+- cfb58595 实际双Mac原生Finder CAS隔离文件修改、精确原字节恢复、身份/旧值不符拒绝均通过。[Mac/Linux原生CI](https://github.com/nendors/ShiNian/actions/runs/51888194327) ARM及Linux完整成功，Intel独立已有Automator fixture报告成功退出但输出计数0（预期1），保留失败，已原提交单独复验，不改测试门限；Windows验证及安装升级通过，不将三端称为四端全过。
+- 原生编辑独立持久登记：私有目录、独占文件、文件与目录fsync、来源身份/修订与完整内容和非目标属性核验、原值/目标值及撤销分阶段持久记录。真实本地登记重开、重复编号拒绝、链接/目录替换、非Mac拒绝通过；双Mac独立文件真实应用/撤销、注入登记失败前不写、结果登记失败后状态不确定且拒绝重复与撤销，等待实机CI。尚未注册规则、历史和用户IPC，不能宣称原生编辑用户功能完整。
+- 持久登记合批最终本机完整真实双卷回归：ℹ tests 495，ℹ pass 475，ℹ fail 0，ℹ skipped 20，ℹ duration_ms 93438.798316；私有权限、登记伪造身份拒绝、重复ID、目录替换专项通过，Vite构建通过。

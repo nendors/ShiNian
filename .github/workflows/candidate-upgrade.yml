@@ -44,6 +44,8 @@ on:
       - 'src/main/advanced-conditions.js'
       - 'src/main/mac-finder-metadata.js'
       - 'src/main/mac-finder-metadata-edit.js'
+      - 'src/main/mac-finder-edit-journal.js'
+      - 'tests/unit/mac-finder-edit-journal.test.js'
       - 'src/main/platform/posix/xattrs.c'
       - 'tests/unit/mac-finder-edit.test.js'
       - 'src/main/condition-tree.js'
