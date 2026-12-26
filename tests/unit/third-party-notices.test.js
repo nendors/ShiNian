@@ -90,3 +90,14 @@ test('pinned Skia vendor notices match actual binary SBOM and every exact upstre
  assert.deepEqual(matchSkiaNotices({components:[component]},manifest),[row.name]);
  assert.throws(()=>matchSkiaNotices({components:[{...component,version:'incorrect'}]},manifest),/Unreviewed Skia vendor SBOM pin/);
 });
+
+test('all 123 actual Canvas registry component pins and original notice segments are checked against exact Cargo.lock',t=>{
+ const path=require('node:path'),fs=require('node:fs'),os=require('node:os'),root=path.resolve(__dirname,'../..'),{verifyRustNotices}=require('../../scripts/rust-notices.cjs'),native=require('../../scripts/native-license-inventory.cjs');
+ const actualDir=fs.readdirSync(path.join(root,'node_modules/@napi-rs')).find(n=>n.startsWith('canvas-')&&fs.existsSync(path.join(root,'node_modules/@napi-rs',n,'sbom.cdx.json')));
+ const rows=native.inventory(fs.readFileSync(path.join(root,'node_modules/@napi-rs',actualDir,'sbom.cdx.json'),'utf8'));
+ const evidence=verifyRustNotices(root,[rows]);assert.equal(evidence.components,123);assert.equal(evidence.segments,87);
+ const changed=rows.map(x=>({...x}));changed.find(x=>x.purl?.startsWith('pkg:cargo/')&&x.name!=='canvas').declared='changed';assert.throws(()=>verifyRustNotices(root,[changed]),/SBOM pin changed/);
+ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'shinian-rust-license-evidence-'));t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));fs.mkdirSync(path.join(temp,'licenses'));
+ for(const name of ['canvas-1.1.1-Cargo.lock','canvas-1.1.1-rust-notices.json','canvas-1.1.1-rust-notices.txt'])fs.copyFileSync(path.join(root,'licenses',name),path.join(temp,'licenses',name));
+ const file=path.join(temp,'licenses','canvas-1.1.1-rust-notices.txt'),b=fs.readFileSync(file);b[200]^=1;fs.writeFileSync(file,b);assert.throws(()=>verifyRustNotices(temp,[rows]),/checksum mismatch/);
+});

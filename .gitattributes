@@ -1,2 +1,5 @@
 * text=auto eol=lf
 *.png binary
+# Exact upstream notice and lock bytes are checksum-bound.
+licenses/canvas-1.1.1-rust-notices.txt -text
+licenses/canvas-1.1.1-Cargo.lock -text

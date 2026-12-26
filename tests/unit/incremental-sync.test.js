@@ -47,3 +47,19 @@ test('empty-folder preview refuses if directory gains a new file or competing ta
  await fs.writeFile(path.join(f.source,'one','arrived.txt'),'preserve');await fs.writeFile(path.join(f.target,'two'),'competitor');
  const r=await f.sync.confirm(p.token,task);assert.equal(r.copied,0);assert.equal(r.blocked,2);await assert.rejects(fs.access(path.join(f.target,'one')));assert.equal(await fs.readFile(path.join(f.target,'two'),'utf8'),'competitor');
 });
+
+test('manual incremental review classifies absent sources by durable identity and bytes, but never deletes targets',async t=>{
+ const f=await fixture(t),good=path.join(f.source,'managed.txt'),changed=path.join(f.source,'changed.txt');await fs.writeFile(good,'original');await fs.writeFile(changed,'changed original');
+ const add=await f.sync.preview(f.source,f.target);await f.sync.confirm(add.token,task);await fs.unlink(good);await fs.unlink(changed);await fs.writeFile(path.join(f.target,'changed.txt'),'edited independently');await fs.writeFile(path.join(f.target,'unmanaged.txt'),'unmanaged');
+ const prevSaves=f.saves(),p=await f.sync.preview(f.source,f.target,true);
+ assert.deepEqual(p.extraBreakdown,{managedUnchanged:1,changedOrUnverified:1,unmanaged:1});assert.equal(p.counts.extra,3);assert.equal(p.counts.update,0);assert.equal(f.saves(),prevSaves);
+ assert.equal(p.rows.find(x=>x.relative==='managed.txt').status,'extra-managed');assert.equal(p.rows.find(x=>x.relative==='changed.txt').status,'extra-changed');assert.equal(p.rows.find(x=>x.relative==='unmanaged.txt').status,'extra-unmanaged');
+ const r=await f.sync.confirm(p.token,task);assert.equal(r.copied+r.updated+r.blocked,0);assert.equal(f.recycled.length,0);assert.equal(await fs.readFile(path.join(f.target,'managed.txt'),'utf8'),'original');assert.equal(await fs.readFile(path.join(f.target,'changed.txt'),'utf8'),'edited independently');
+ const fast=await buildSyncPlan(f.source,f.target,{history:f.cfg.history,reviewExtras:false});assert.equal(fast.extras,3);assert.equal(fast.rows.length,0);assert.equal(fast.extraBreakdown,null);
+});
+
+test('manual review reports unique byte-identical source rename as a possibility only and never moves or deletes the old target',async t=>{
+ const f=await fixture(t),a=path.join(f.source,'old.txt'),b=path.join(f.source,'new.txt');await fs.writeFile(a,'identical unique payload');let p=await f.sync.preview(f.source,f.target);await f.sync.confirm(p.token,task);await fs.rename(a,b);
+ p=await f.sync.preview(f.source,f.target,true);assert.equal(p.counts.add,1);assert.match(p.rows.find(r=>r.relative==='old.txt').reason,/new\.txt 内容相同，可能是改名或移动/);assert.equal(await fs.readFile(path.join(f.target,'old.txt'),'utf8'),'identical unique payload');
+ await f.sync.confirm(p.token,task);assert.equal(await fs.readFile(path.join(f.target,'old.txt'),'utf8'),'identical unique payload');assert.equal(await fs.readFile(path.join(f.target,'new.txt'),'utf8'),'identical unique payload');assert.equal(f.recycled.length,0);
+});

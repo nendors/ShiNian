@@ -60,3 +60,24 @@ test('explicit clear preserves exact old bytes, missing attribute is no-op, malf
  }
  assert.throws(()=>E.planEdit(comment,action('clearTags')));assert.throws(()=>E.planEdit(tag,action('clearComment')));
 });
+
+test('native Finder dynamic variables are explicit, resolved once, bounded and never executed unresolved',()=>{
+ const ctx={name:'fixture {year}',year:'2026',ext:'.txt',captures:{label:{type:'text',value:'demo'}}};
+ const rawAction=action('addTag',{tag:'check-{name}',color:'green',template:true});
+ assert.equal(E.validateTemplateAction(rawAction).template,true);
+ assert.throws(()=>E.validateAction(rawAction),/预检解析/);assert.throws(()=>E.planEdit(null,rawAction),/不可执行/);
+ const resolved=E.expandTemplateAction(rawAction,ctx);assert.equal(resolved.tag,'check-fixture {year}');assert.equal(resolved.template,undefined);
+ assert.deepEqual(raw(E.planEdit(null,resolved).after),['check-fixture {year}\n2']);
+ assert.equal(E.expandTemplateAction(action('appendComment',{comment:'{year}/{name}{ext}',template:true}),ctx).comment,'2026/fixture {year}.txt');
+ assert.equal(E.expandTemplateAction(action('addTag',{tag:'{capture.label:upper}',template:true}),ctx).tag,'DEMO');
+ assert.equal(E.expandTemplateAction(action('appendComment',{comment:'literal {year}'}),ctx).comment,'literal {year}');
+ assert.throws(()=>E.validateTemplateAction(action('addTag',{tag:'{unknown}',template:true})),/未知/);
+ assert.throws(()=>E.expandTemplateAction(action('addTag',{tag:'{keyword}',template:true}),ctx),/无值/);
+ assert.throws(()=>E.expandTemplateAction(rawAction,{name:'x'.repeat(130)}),/格式无效/);
+ assert.throws(()=>E.validateTemplateAction(action('clearTags',{template:true})),/不支持动态/);
+ const rule={id:'native',name:'native',action:'copy',workflowVersion:1,workflow:[{id:'finder',type:'finderMetadata',...rawAction}]};
+ const captureRule={...rule,workflow:[{id:'finder',type:'finderMetadata',...action('addTag',{tag:'{capture.label:upper}',template:true})}]};
+ assert.throws(()=>require('../../src/main/rule-sources').validateRuleRegex(captureRule),/显式启用/);
+ assert.doesNotThrow(()=>require('../../src/main/rule-sources').validateRuleRegex({...captureRule,captureVersion:1,capturePattern:'^(?<label>.+)\\.txt$',captureDefinitions:[{name:'label',type:'text'}]}));
+ const plan=require('../../src/main/workflow-schema').buildWorkflow(rule,require('node:path').resolve('out.txt'),false,ctx);assert.equal(plan.steps[0].tag,resolved.tag);assert.equal(plan.steps[0].template,undefined);
+});

@@ -41,7 +41,7 @@ function validateWorkflow(rule){
    if(!Array.isArray(step.tags)||step.tags.length<1||step.tags.length>20||step.tags.some(t=>typeof t!=='string'||!t.trim()||t.length>80||/[\x00-\x1f]/.test(t)))fail('标签动作需要1–20个有效标签');
    return {...base,tags:[...new Set(step.tags.map(t=>t.trim()))]};
   }
-  if(step.type==='finderMetadata'){if(index!==rule.workflow.length-1)fail('原生Finder编辑必须为最后一步');return {...base,...require('./mac-finder-metadata-edit').validateAction(step)};}
+  if(step.type==='finderMetadata'){if(index!==rule.workflow.length-1)fail('原生Finder编辑必须为最后一步');return {...base,...require('./mac-finder-metadata-edit').validateTemplateAction(step)};}
   if(step.type==='hiddenExtension'){if(index!==rule.workflow.length-1||step.confirmNative!==true||typeof step.hidden!=='boolean')fail('Finder扩展名显示必须为最后一步且明确确认');return {...base,hidden:step.hidden,confirmNative:true};}
   if(step.type==='nativeReadonly'){if(index!==rule.workflow.length-1||step.confirmNative!==true||typeof step.readonly!=='boolean')fail('文件只读属性必须为最后一步且明确确认');return {...base,readonly:step.readonly,confirmNative:true};}
   if(step.type==='localMetadata')return {...base,...require('./local-metadata').validateMetadataAction(step)};
@@ -73,7 +73,7 @@ function resolveStep(step,input,isDirectory){
  return input;
 }
 function buildWorkflow(rule,primaryTarget,isDirectory,metadataContext){
- const configured=validateWorkflow(rule);if(!configured)return null;const steps=configured.map(step=>step.type==='localMetadata'?{id:step.id,type:step.type,...require('./local-metadata').expandMetadataAction(step,metadataContext)}:step);
+ const configured=validateWorkflow(rule);if(!configured)return null;const steps=configured.map(step=>step.type==='localMetadata'?{id:step.id,type:step.type,...require('./local-metadata').expandMetadataAction(step,metadataContext)}:step.type==='finderMetadata'?{id:step.id,type:step.type,...require('./mac-finder-metadata-edit').expandTemplateAction(step,metadataContext)}:step);
  let current=primaryTarget,currentDir=isDirectory;const preview=[];
  for(const step of steps){
   const target=resolveStep(step,current,currentDir);

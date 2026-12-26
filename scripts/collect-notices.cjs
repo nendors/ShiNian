@@ -30,10 +30,10 @@ function matchSkiaNotices(sbom,manifest){
 }
 function collect(project=root){
  const depRoot=fs.realpathSync(path.join(project,'node_modules')),blocks=[],summary=[],nativeReviews=[];let total=0;
- function add(label,file){
+ function add(label,file,preserve=false){
   const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.size>maxFile)throw Error('Unsafe notice file: '+label);
   const content=fs.readFileSync(file,'utf8');total+=Buffer.byteLength(content);if(total>maxTotal)throw Error('Notice aggregate too large');
-  blocks.push('\n===== '+label+' =====\n'+content.trimEnd()+'\n');
+  blocks.push('\n===== '+label+' =====\n'+(preserve?content:content.trimEnd())+'\n');
  }
  function visit(dir,prefix,out,depth=0){
   if(depth>12)return;
@@ -102,6 +102,7 @@ function collect(project=root){
   const skiaManifestFile=path.join(project,'licenses','canvas-1.1.1-skia-notices.json'),manifest=JSON.parse(fs.readFileSync(skiaManifestFile,'utf8'));
   const vendors=nativeReviews.filter(x=>x.skia);if(!vendors.length)throw Error('Actual installed canvas platform SBOM missing');
   add('Pinned Skia vendor upstream evidence',skiaManifestFile);
+  const rust=require('./rust-notices.cjs').verifyRustNotices(project,vendors.map(x=>x.rows));add('Exact upstream Rust registry notice evidence',rust.manifestFile);add('Original Rust registry license and notice bytes',rust.bundleFile,true);
   const files=new Map();
   for(const pkg of vendors){const names=matchSkiaNotices(pkg.skia,manifest),key=pkg.package.replace('@napi-rs/',''),reviewed=manifest.platformTarballs?.[key],locked=lock.packages['node_modules/'+pkg.package];
    if(reviewed&&(reviewed.integrity!==locked?.integrity||reviewed.tarball!==locked?.resolved||reviewed.version!==pkg.version||reviewed.sbomSHA256!==pkg.skiaDigest||JSON.stringify(names)!==JSON.stringify(reviewed.matched)))throw Error('Canvas platform SBOM differs from verified registry archive: '+pkg.package);

@@ -451,7 +451,7 @@ app.whenReady().then(async()=>{
       if(restored.after||await fs.readFile(hiddenDone.target,'utf8')!=='Finder extension test'||!restored.contentVerified)throw Error('Actual Finder extension history restoration failed');
       console.log('NATIVE FINDER EXTENSION AND HISTORY UNDO PASS');
       const finderSource=path.join(folder,'finder-edit-source'),finderArchive=path.join(folder,'finder-edit-archive');await fs.mkdir(finderSource);const finderFile=path.join(finderSource,'fixture.txt');await fs.writeFile(finderFile,'Finder metadata test');
-      const finderRule={id:'desktop-finder-edit',name:'原生Finder元数据',enabled:true,kind:'file',sources:[finderSource],destination:finderArchive,action:'copy',grouping:'year',workflowVersion:1,workflow:[{id:'finder',type:'finderMetadata',mode:'appendComment',comment:'synthetic fixture',confirmNative:true}]};
+      const finderRule={id:'desktop-finder-edit',name:'原生Finder元数据',enabled:true,kind:'file',sources:[finderSource],destination:finderArchive,action:'copy',grouping:'year',workflowVersion:1,workflow:[{id:'finder',type:'finderMetadata',mode:'appendComment',comment:'synthetic {name}',template:true,confirmNative:true}]};
       await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(finderRule)+'],paused:true})');
       const finderPreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-finder-edit')");
       if(!finderPreview.some(x=>x.workflowPlan?.preview?.[0]?.finderPreview?.commentLength===17))throw Error('Finder edit preview missing intent');
@@ -459,12 +459,13 @@ app.whenReady().then(async()=>{
       await fs.access(path.join(profile,'.shinian-finder-edits')).then(()=>{throw Error('Finder edit preview wrote journal');},()=>{});
       const finderRun=await main.webContents.executeJavaScript("api.scan(false,'desktop-finder-edit')"),finderDone=finderRun.find(r=>r.source===finderFile);
       if(finderDone?.workflowStatus!=='completed'||finderDone.workflowSteps.at(-1).finderEvidence?.status!=='committed'||await fs.readFile(finderDone.target,'utf8')!=='Finder metadata test')throw Error('Actual Finder metadata workflow failed '+JSON.stringify(finderDone));
+      const nativeFinder=fromApp('mac-finder-metadata'),nativeAttrs=fromApp('posix-xattrs'),commentAttr=nativeFinder.ATTRS.macFinderCommentContains;if(nativeFinder.decodeBinary(nativeAttrs.get(finderDone.target,commentAttr))!=='synthetic fixture')throw Error('Dynamic native Finder comment did not resolve original filename');
       const finderHistory=(await main.webContents.executeJavaScript('api.state()')).history.find(h=>h.workflowRunId===finderDone.workflowRunId),finderIndex=finderDone.workflowSteps.at(-1).index;
       if(!finderHistory)throw Error('Finder edit history missing');
       const args=JSON.stringify(finderHistory.id)+','+JSON.stringify(finderIndex);
       const denied=await main.webContents.executeJavaScript('api.undoFinderMetadata('+args+',false).then(()=>false,()=>true)');if(!denied)throw Error('Finder edit undo accepted missing confirmation');
       const undoResult=await main.webContents.executeJavaScript('api.undoFinderMetadata('+args+',true)');
-      if(undoResult.status!=='undone'||await fs.readFile(finderFile,'utf8')!=='Finder metadata test'||await fs.readFile(finderDone.target,'utf8')!=='Finder metadata test')throw Error('Actual Finder edit history restoration failed');
+      if(undoResult.status!=='undone'||nativeAttrs.list(finderDone.target).includes(commentAttr)||await fs.readFile(finderFile,'utf8')!=='Finder metadata test'||await fs.readFile(finderDone.target,'utf8')!=='Finder metadata test')throw Error('Actual Finder edit history restoration failed');
       const noReplay=await main.webContents.executeJavaScript('api.undoFinderMetadata('+args+',true).then(()=>false,()=>true)');if(!noReplay)throw Error('Finder edit undo replay accepted');
       console.log('NATIVE FINDER METADATA JOURNAL WORKFLOW AND HISTORY UNDO PASS');
     }
@@ -508,6 +509,13 @@ app.whenReady().then(async()=>{
       if(result.updated!==1||await fs.readFile(incrementalDest,'utf8')!=='version two'||await fs.readFile(incrementalFile,'utf8')!=='version two'||await fs.readFile(path.join(incrementalTarget,'extra.txt'),'utf8')!=='untouched')throw Error('Desktop incremental update did not protect source or extras');
       const actualHistory=(await main.webContents.executeJavaScript('api.state()')).history;
       if(!actualHistory.some(h=>h.localSync?.relative==='nested.txt'&&h.recycledDuplicates?.length===1))throw Error('Desktop incremental update is missing durable recovery history');
+      const movedSource=path.join(incrementalSource,'renamed.txt');await fs.rename(incrementalFile,movedSource);
+      plan=await main.webContents.executeJavaScript('api.incrementalSyncPreview(true)');
+      if(plan.extraBreakdown?.managedUnchanged!==1||plan.extraBreakdown?.unmanaged!==1||!plan.rows.some(r=>r.relative==='nested.txt'&&r.status==='extra-managed'&&r.reason.includes('renamed.txt')))throw Error('Actual sync extra-target review missing unique possible rename');
+      result=await main.webContents.executeJavaScript('api.incrementalSyncConfirm('+JSON.stringify(plan.token)+')');
+      if(result.copied!==1||await fs.readFile(incrementalDest,'utf8')!=='version two'||await fs.readFile(path.join(incrementalTarget,'renamed.txt'),'utf8')!=='version two')throw Error('Extra review unexpectedly removed old target');
+      console.log('INCREMENTAL EXTRA TARGET REVIEW RETAIN ALL PASS');
+
     }finally{dialog.showOpenDialog=previousDialog;}
     // Explicitly authorized automatic additive sync stays paused globally;
     // actual background IPC copies only new bytes and keeps conflicts/extras.

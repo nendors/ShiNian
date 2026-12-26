@@ -30,6 +30,7 @@ function encodeBinary(value){
 }
 function validateAction(action){
  if(action?.confirmNative!==true)throw fail('需要明确确认原生元数据编辑');
+ if(action.template===true)throw fail('原生动态命令必须先由规则预检解析');
  const mode=action.mode,confirmed={mode,confirmNative:true};
  if(['clearTags','clearComment'].includes(mode))return confirmed;
  if(['setComment','appendComment'].includes(mode)){const comment=stringValue(action.comment,1024);if(!comment.trim())throw fail('请提供明确的非空注释');return {...confirmed,comment};}
@@ -40,9 +41,32 @@ function validateAction(action){
  if(color!=='none'&&!Object.hasOwn(COLORS,color))throw fail('颜色无效');
  return {...confirmed,tag,color};
 }
+// Dynamic input is opt-in; literals containing braces remain literal. Resolve
+// each token exactly once from the original filename/context before moving.
+const finderToken=/\{(?:capture\.[A-Za-z][A-Za-z0-9_]{0,31}(?::[A-Za-z0-9-]+)?|(year|month|day|name|ext|keyword|rule))\}/g;
+function validateTemplateAction(action){
+ const command=validateAction({...action,template:false});
+ if(action.template!==true)return command;
+ if(!command.tag&&!command.comment)throw fail('清除原生属性不支持动态变量');
+ const value=command.tag??command.comment;
+ if(/[{}]/.test(value.replace(finderToken,'')))throw fail('未知动态Finder变量或模板格式无效');
+ return {...command,template:true};
+}
+function expandTemplateAction(action,context){
+ const command=validateTemplateAction(action);if(!command.template)return command;
+ if(!context)throw fail('动态Finder命令须由当前规则预检解析');
+ const field=command.tag!==undefined?'tag':'comment',value=command[field];
+ const resolved=value.replace(finderToken,(token,builtIn)=>{
+  if(builtIn){const v=context[builtIn];if(typeof v!=='string'||!v)throw fail('动态Finder变量无值：'+builtIn);return v;}
+  if(!context.captures)throw fail('动态Finder捕获必须显式启用命名捕获');
+  return require('./capture-variables').expandCaptures(token,context.captures);
+ });
+ return validateAction({...command,[field]:resolved,template:false});
+}
 function planEdit(before,action){
  if(before!==null&&(!Buffer.isBuffer(before)||before.length>MAX))throw fail('旧属性无效');
  if(!action||action.confirmNative!==true)throw fail('需要明确确认原生元数据编辑');
+ if(action.template===true)throw fail('未解析的动态Finder操作不可执行');
  const mode=action.mode,isComment=['setComment','appendComment','clearComment'].includes(mode),attr=isComment?commentAttr:tagAttr;
  if(['clearTags','clearComment'].includes(mode)){
   if(before===null)return {attr,before,after:null,changed:false};
@@ -96,4 +120,4 @@ async function applyRecorded(file,st,attr,before,after){
  await recheck(parents);if(!sameRevision(actual,await lstatExact(file)))throw fail('核验期间文件变化');
  return actual;
 }
-module.exports={encodeBinary,planEdit,inspect,applyRecorded,validateAction};
+module.exports={encodeBinary,planEdit,inspect,applyRecorded,validateAction,validateTemplateAction,expandTemplateAction};

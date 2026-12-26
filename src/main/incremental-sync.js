@@ -5,7 +5,7 @@
 const path=require('node:path'),{randomUUID,createHash}=require('node:crypto'),fs=require('./filesystem');
 const {pathKey,samePath}=require('../shared/path-key'),{contains,intersectsProtected}=require('./sync-protection');
 const {hasRecoveryPath,isTemporaryName}=require('./temporary-files'),{sameIdentity,sameRevision,sameContentRevision,optionalStat,changedError}=require('./safe-install');
-const {checkedParent,finalizeVerifiedCopy}=require('./verified-copy'),{finalizeOverwrite}=require('./verified-overwrite'),{execute}=require('./organizer');
+const {checkedParent,recheck,finalizeVerifiedCopy}=require('./verified-copy'),{finalizeOverwrite}=require('./verified-overwrite'),{execute}=require('./organizer');
 const {proofOf}=require('./recovery-format'),taskHistory=require('../shared/task-history');
 const LIMIT=10000;
 const fail=message=>Object.assign(Error('增量同步：'+message),{code:'INCREMENTAL_SYNC_INVALID'});
@@ -38,7 +38,7 @@ function targetRelativeSafe(rel){return rel.split(path.sep).every(n=>n&&n!=='.'&
 function managed(history,pair){
  const found=new Map();for(const h of history){if(h.localSync?.pair!==pair||h.error||h.skipped||h.undoneAt||h.replacedAt||!h.localSync.targetProof)continue;const k=key(h.localSync.relative);if(!found.has(k))found.set(k,h);}return found;
 }
-async function buildSyncPlan(source,target,{history=[],overwriteManaged=false,includeEmptyFolders=false,protectedRoots=[],watchRoots=[],cloudCheck=async()=>new Set(),progress=()=>{},guard=null}={}){
+async function buildSyncPlan(source,target,{history=[],overwriteManaged=false,includeEmptyFolders=false,reviewExtras=false,protectedRoots=[],watchRoots=[],cloudCheck=async()=>new Set(),progress=()=>{},guard=null}={}){
  if(typeof source!=='string'||typeof target!=='string'||!path.isAbsolute(source)||!path.isAbsolute(target))throw fail('必须明确选择两个绝对目录');
  source=path.resolve(source);target=path.resolve(target);
  if(guard)await guard();eligibleRoots(source,target,protectedRoots,watchRoots);const roots={source:await rootProof(source),target:await rootProof(target)};
@@ -69,14 +69,37 @@ async function buildSyncPlan(source,target,{history=[],overwriteManaged=false,in
   rows.push({relative,source:a,target:b,status,reason,actual,destination,directory});
   if(rows.length%25===0)progress('正在核验增量同步…',{phase:'verification',source:a,processed:rows.length,total:from.size});
  }
- // Never propagate deletions. Only show extra target files in summary.
- const extras=[...to].filter(([k,e])=>e.kind==='file'&&!from.has(k)).length;
+ // An absent source is not evidence that a target should be deleted. Manual
+ // review identifies historical managed targets and explicitly keeps all extras.
+ const extraEntries=[...to].filter(([k,e])=>e.kind==='file'&&!from.has(k)),extras=extraEntries.length;
+ const extraBreakdown={managedUnchanged:0,changedOrUnverified:0,unmanaged:0},possibleMoves=new Map(),candidateAdds=new Map();
+ if(reviewExtras)for(const row of rows)if(row.status==='add'&&!row.directory&&row.actual?.fingerprint){const found=candidateAdds.get(row.actual.fingerprint)||[];found.push(row.relative);candidateAdds.set(row.actual.fingerprint,found);}
+ if(reviewExtras)for(const [k,entry] of extraEntries){
+  if(guard&&rows.length%25===0)await guard();
+  const relative=entry.relative,b=path.join(target,relative),a=path.join(source,relative),prior=previous.get(k);
+  let status='extra-unmanaged',reason='来源未发现同名文件，目标无本同步历史，保持不动';
+  if(prior){
+   status='extra-changed';reason='上次同步目标的身份或内容不能确认，保留';
+   try{
+    if(!targetRelativeSafe(relative)||relative.split(path.sep).some(isTemporaryName)||!contains(target,b)||!contains(source,a)||await optionalStat(fs,a))throw Error('路径或来源状态变化');
+    const parents=await checkedParent(b),current=await fs.lstat(b);
+    if(!current.isFile()||current.isSymbolicLink()||!sameRevision(current,entry)||!sameContentRevision(current,prior.localSync.targetProof))throw Error('目标身份或修改标记变化');
+    const proof=await inspectFile(b,current);await recheck(parents);
+    if(proof.fingerprint===prior.localSync.targetFingerprint){status='extra-managed';reason='上次同步目标身份和内容相同，但来源本次缺失；可能移动、改名或删除，暂保留';}
+   }catch(e){reason='目标或来源状态未知/已改变，保留：'+e.message;}
+  }
+  extraBreakdown[status==='extra-managed'?'managedUnchanged':status==='extra-changed'?'changedOrUnverified':'unmanaged']++;
+  const extraRow={relative,source:a,target:b,status,reason,directory:false};rows.push(extraRow);
+  if(status==='extra-managed'){const fp=prior.localSync.targetFingerprint,found=possibleMoves.get(fp)||[];found.push(extraRow);possibleMoves.set(fp,found);}
+  if(rows.length%25===0)progress('核对目标额外文件（只读）…',{phase:'verification',source:b,processed:rows.length,total:from.size+extras});
+ }
+ for(const [fp,old] of possibleMoves){const added=candidateAdds.get(fp);if(old.length===1&&added?.length===1)old[0].reason+='；新来源 '+added[0]+' 内容相同，可能是改名或移动（仅提示，不改变同步动作）';}
  await checkedRoots(source,target,roots);
- return{source,target,roots,pair,overwriteManaged,includeEmptyFolders,rows,extras};
+ return{source,target,roots,pair,overwriteManaged,includeEmptyFolders,rows,extras,extraBreakdown:reviewExtras?extraBreakdown:null};
 }
 function summarize(plan){
  const counts={add:0,update:0,same:0,conflict:0,extra:plan.extras};if(plan.includeEmptyFolders)counts.emptyFolders=0;
- for(const row of plan.rows){counts[row.status]=(counts[row.status]||0)+1;if(row.directory&&row.status==='add')counts.emptyFolders=(counts.emptyFolders||0)+1;}
+ for(const row of plan.rows){if(row.status.startsWith('extra-'))continue;counts[row.status]=(counts[row.status]||0)+1;if(row.directory&&row.status==='add')counts.emptyFolders=(counts.emptyFolders||0)+1;}
  return counts;
 }
 class IncrementalSync{
@@ -84,17 +107,17 @@ class IncrementalSync{
   this.settings=settings;this.history=history;this.save=save;this.broadcast=broadcast;this.trash=trash;this.cloudCheck=cloudCheck;this.progress=progress;this.guard=guard;this.plan=null;
  }
  options(overwriteManaged,includeEmptyFolders=false){const cfg=this.settings();return{history:this.history(),overwriteManaged,includeEmptyFolders,protectedRoots:cfg.syncProtectedRoots||[],watchRoots:cfg.watches||[],cloudCheck:this.cloudCheck,progress:this.progress,guard:this.guard};}
- async preview(source,target,overwriteManaged=false,includeEmptyFolders=false){
-  const plan=await buildSyncPlan(source,target,this.options(overwriteManaged===true,includeEmptyFolders===true));this.plan={...plan,token:randomUUID(),expires:Date.now()+600000};return this.page(this.plan.token,0);
+ async preview(source,target,overwriteManaged=false,includeEmptyFolders=false,reviewExtras=!this.guard){
+  const plan=await buildSyncPlan(source,target,{...this.options(overwriteManaged===true,includeEmptyFolders===true),reviewExtras:reviewExtras===true});this.plan={...plan,token:randomUUID(),expires:Date.now()+600000};return this.page(this.plan.token,0);
  }
  page(token,offset=0){
   const plan=this.plan;if(!plan||plan.token!==token||Date.now()>plan.expires)throw fail('预览已失效');
-  offset=Math.max(0,Math.min(plan.rows.length,Math.floor(Number(offset)||0)));return{token,source:plan.source,target:plan.target,counts:summarize(plan),total:plan.rows.length,offset,rows:plan.rows.slice(offset,offset+25).map(({relative,status,reason,directory})=>({relative,status,reason,directory})),nextOffset:offset+25<plan.rows.length?offset+25:null};
+  offset=Math.max(0,Math.min(plan.rows.length,Math.floor(Number(offset)||0)));return{token,source:plan.source,target:plan.target,counts:summarize(plan),extraBreakdown:plan.extraBreakdown,total:plan.rows.length,offset,rows:plan.rows.slice(offset,offset+25).map(({relative,status,reason,directory})=>({relative,status,reason,directory})),nextOffset:offset+25<plan.rows.length?offset+25:null};
  }
  async confirm(token,task){
   const plan=this.plan;this.plan=null;if(!plan||plan.token!==token||Date.now()>plan.expires)throw fail('预览已失效');
   if(this.guard)await this.guard();const options=this.options(plan.overwriteManaged);eligibleRoots(plan.source,plan.target,options.protectedRoots,options.watchRoots);await checkedRoots(plan.source,plan.target,plan.roots);
-  const result={counts:summarize(plan),copied:0,copiedFolders:0,updated:0,blocked:0,failures:[]};let completed=[];
+  const result={counts:summarize(plan),extraBreakdown:plan.extraBreakdown,copied:0,copiedFolders:0,updated:0,blocked:0,failures:[]};let completed=[];
   const saveBatch=async()=>{
    if(!completed.length)return;
    const batch=completed;completed=[];const history=this.history();

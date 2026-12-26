@@ -87,3 +87,6 @@ This software is based in part on the work of the Independent JPEG Group.
 四个发行目标 npm 原生包已实际取得并逐一与锁定 SHA512 比对；从包中读取的 SBOM SHA256、12 项固定版本一致，打包核验这四个实际安装版本的 SBOM 原始字节。此验证不等于已从源码重建复合原生二进制。
 
 Electron 45.3.3 精确源提交及 DEPS 固定 Chromium 156.0.8078.100、Node 24.22.3，三个原始上游总许可（含 Node 附加通知）已取得并双哈希核验，见 [运行时源清单](licenses/electron-45.3.3-runtime-sources.json)。正式构建新增原始 Electron MIT 与生成版 Chromium HTML 通知完整性门禁，实际安装逐字节核对，并核验进程中的三个运行时版本。四原生 ZIP SHA256 为锁定 Electron npm 的校验参考，非独立重建证明；完整原生传递源码及其他许可义务仍须继续复核。
+
+### Canvas Rust registry notice evidence
+从 Canvas v1.1.1 精确提交取得 Cargo.lock（Git blob 732db35f95589123f53e4786e5a904d510319d8e），实际下载 SBOM 中 123 个 registry crate 的确切归档并逐一和锁文件 SHA256 核对（共18,201,123字节）。全部已声明的 SBOM license expression 与实际归档 Cargo.toml 一致。115 个归档包含独立通知原文；其余 8 个中，7 个从归档 .cargo_vcs_info.json 的确切 Git 提交根许可证取得并核对 Git blob，selectors 使用实际归档 MPL 源文件头与已有原始 MPL 全文。原始归档及 VCS 许可证据合计226份引用、87份按字节去重文本（311043字节含索引）；详见 [Rust 许可原文清单](licenses/canvas-1.1.1-rust-notices.json) 与 [原文合集](licenses/canvas-1.1.1-rust-notices.txt)。构建中校验实际安装平台的123个 registry 项、2个workspace标记、原 Cargo.lock 和每个原始通知字节区间，拒绝未知版本、缺失或改动。此为可核对的原始许可证据，并非声称重新编译、证明全部原生链接组件或完整法律审查。
