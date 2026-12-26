@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
-const {sourceNotices,fromDistribution,verifyInstalled,verifyVersions}=require('../../scripts/runtime-notices.cjs');
+const {sourceNotices,fromDistribution,prepare,verifyInstalled,verifyVersions}=require('../../scripts/runtime-notices.cjs');
 const root=path.resolve(__dirname,'../..');
 test('Electron exact source umbrella notices and npm release checksum references match source and dependency lock',()=>{
  const m=sourceNotices(),lock=require('../../package-lock.json').packages['node_modules/electron'],checksums=require('../../node_modules/electron/checksums.json');
@@ -24,4 +24,17 @@ test('runtime notice contract rejects mismatched distribution, missing and modif
  fs.unlinkSync(path.join(dist,'LICENSES.chromium.html'));assert.throws(()=>fromDistribution(dist,options),/ENOENT/);
  fs.writeFileSync(path.join(dist,'LICENSES.chromium.html'),'incomplete');assert.throws(()=>fromDistribution(dist,options),/incomplete/);
  assert.throws(()=>fromDistribution(dist,{...options,version:'0.0.0'}),/version differs/);
+});
+
+test('installer-only preparation resolves the lazy Electron entry before reading pinned runtime notices',t=>{
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'shinian-lazy-runtime-'));t.after(()=>fs.rmSync(base,{recursive:true,force:true}));
+ const m=sourceNotices(),npmRoot=path.join(base,'node_modules/electron');
+ fs.mkdirSync(npmRoot,{recursive:true});fs.cpSync(path.join(root,'licenses'),path.join(base,'licenses'),{recursive:true});
+ fs.copyFileSync(path.join(root,'package-lock.json'),path.join(base,'package-lock.json'));
+ fs.copyFileSync(path.join(root,'node_modules/electron/checksums.json'),path.join(npmRoot,'checksums.json'));
+ fs.writeFileSync(path.join(npmRoot,'package.json'),JSON.stringify({version:m.electronVersion,main:'index.js'}));
+ fs.writeFileSync(path.join(npmRoot,'index.js'),`const fs=require('fs'),path=require('path'),dist=path.join(__dirname,'dist'),exe=path.join(dist,process.platform==='darwin'?'Electron.app/Contents/MacOS/Electron':process.platform==='win32'?'electron.exe':'electron');fs.mkdirSync(path.dirname(exe),{recursive:true});fs.writeFileSync(exe,'fixture only');fs.writeFileSync(path.join(dist,'version'),'v${m.electronVersion}');fs.copyFileSync(path.resolve(__dirname,'../../licenses/electron-${m.electronVersion}-LICENSE.txt'),path.join(dist,'LICENSE'));fs.writeFileSync(path.join(dist,'LICENSES.chromium.html'),'<html><body>'+('license fixture '.repeat(5000))+'</body></html>');module.exports=exe;`);
+ assert.equal(fs.existsSync(path.join(npmRoot,'dist')),false);
+ const e=prepare(base);assert.equal(e.electron,m.electronVersion);assert.equal(e.platform,process.platform);
+ assert.equal(JSON.parse(fs.readFileSync(path.join(base,'artifacts/ELECTRON_RUNTIME_NOTICES.json'),'utf8')).files.length,2);
 });

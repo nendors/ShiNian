@@ -35,7 +35,15 @@ function fromDistribution(dist,{platform=process.platform,arch=process.arch,vers
 function prepare(project=root){
  const manifest=sourceNotices(project),npmRoot=path.join(project,'node_modules','electron'),pkg=JSON.parse(fs.readFileSync(path.join(npmRoot,'package.json'),'utf8')),locked=JSON.parse(fs.readFileSync(path.join(project,'package-lock.json'),'utf8')).packages['node_modules/electron'];
  assert.equal(pkg.version,locked.version,'Installed Electron differs from lock');
- const checksums=JSON.parse(fs.readFileSync(path.join(npmRoot,'checksums.json'),'utf8')),evidence=fromDistribution(path.join(npmRoot,'dist'),{version:pkg.version,checksums,manifest});
+ // Electron >=45 lazily fetches the binary on its first require. Installer-only
+ // jobs do not launch the source application first. Resolve the actual pinned
+ // package before checking the distribution; do not accept an external override.
+ if(process.env.ELECTRON_OVERRIDE_DIST_PATH)throw Error('External Electron distribution override is not allowed for reviewed packages');
+ const dist=path.join(npmRoot,'dist'),executable=require(npmRoot);
+ const expected=path.join(dist,process.platform==='darwin'?'Electron.app/Contents/MacOS/Electron':process.platform==='win32'?'electron.exe':'electron');
+ assert.equal(path.resolve(executable),expected,'Electron executable is outside the reviewed distribution');
+ if(!fs.statSync(expected).isFile())throw Error('Electron executable is missing or invalid');
+ const checksums=JSON.parse(fs.readFileSync(path.join(npmRoot,'checksums.json'),'utf8')),evidence=fromDistribution(dist,{version:pkg.version,checksums,manifest});
  const out=path.join(project,'artifacts','ELECTRON_RUNTIME_NOTICES.json');fs.mkdirSync(path.dirname(out),{recursive:true});fs.writeFileSync(out,JSON.stringify(evidence,null,2)+'\n');
  console.log('Electron runtime notice evidence',JSON.stringify(evidence));return evidence;
 }
