@@ -61,3 +61,30 @@ test('actual rule preview and archive use identical image evidence, keep the sou
  assert.equal(await disk.readFile(bad,'utf8'),'not a valid image');assert.ok(saved.find(x=>x.source===bad).error);
  assert.deepEqual(await disk.readFile(protectedFile),bytes);assert.ok(saved.find(x=>x.source===protectedFile).syncProtection);
 });
+
+test('actual original BMP and classic single-page TIFF fixtures support dimensions without changing the separate file-kind rule',async t=>{
+ const {bmp,tiff}=require('../fixtures/raster-dimensions.cjs'),{identify}=require('../../src/main/file-kind'),d=await root(t);
+ const cases=[['bmp',bmp(24,13)],['bmp',bmp(24,13,{topDown:true,depth:32})],['tiff',tiff(24,13)],['tiff',tiff(24,13,{little:false,multiStrip:true})],['tiff',tiff(24,13,{ifd:2048})]];
+ for(const [i,[format,bytes]] of cases.entries()){
+  const f=path.join(d,i+'.bin');await disk.writeFile(f,bytes);const st=await lstatExact(f);
+  assert.equal(identify(bytes.subarray(0,16)),'unknown','separate general signature policy unchanged');
+  assert.deepEqual(await readDimensions(f,st),{format,width:24,height:13,decoded:false});
+  const result=await evaluateRuleConditions(rule(leaf('height','eq',13)),f,ruleMetadata(st,{},false));
+  assert.equal(result.matched,true);assert.ok(result.checks.some(x=>x.detail.includes('24 × 13')));assert.deepEqual(await disk.readFile(f),bytes);
+ }
+});
+
+test('BMP and TIFF reject ambiguous pages, malformed offsets, duplicate dimensions and oversized header without decoding',()=>{
+ const {bmp,tiff}=require('../fixtures/raster-dimensions.cjs');
+ const change=(b,fn)=>{fn(b);return b;},end=8+2+9*12+4;
+ const bad=[
+  change(bmp(),b=>b.writeUInt32LE(0,2)),change(bmp(),b=>b.writeInt32LE(-1,18)),change(bmp(),b=>b.writeUInt32LE(53,10)),
+  change(bmp(),b=>b.writeUInt32LE(1,30)),change(bmp(),b=>b.writeUInt32LE(1,34)),bmp().subarray(0,-1),
+  change(tiff(),b=>b.writeUInt32LE(7,4)),change(tiff(),b=>b.writeUInt16LE(513,8)),change(tiff(),b=>b.writeUInt32LE(8,end-4)),
+  change(tiff(),b=>b.writeUInt16LE(256,22)),change(tiff(),b=>b.writeUInt32LE(2,14)),
+  change(tiff(),b=>b.writeUInt32LE(0,18)),change(tiff(),b=>b.writeUInt32LE(8,8+2+5*12+8)),
+  change(tiff(),b=>b.writeUInt32LE(1000001,18)),change(tiff(),b=>b.writeUInt16LE(330,8+2+8*12)),
+  change(tiff(24,13,{multiStrip:true}),b=>b.writeUInt32LE(end, end)),tiff(24,13,{ifd:MAX_PREFIX}),tiff().subarray(0,-1),
+ ];
+ for(const bytes of bad)assert.throws(()=>parse(bytes),{code:'RULE_METADATA_UNAVAILABLE'});
+});

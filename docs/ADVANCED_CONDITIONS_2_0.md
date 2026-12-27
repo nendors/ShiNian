@@ -55,9 +55,9 @@ macOS Finder标签/颜色/注释条件（开发候选）：取真实已有本机
 
 ### 图片原始像素尺寸（C20开发候选）
 
-在规则编辑器的复杂条件组内选择「图片原始像素尺寸」，选择宽或高、等于/至少/至多以及整数像素。例如将宽度至少1920的本机图片复制至高分辨率归档目录。PNG（校验IHDR CRC与IEND）、常规8位基线/渐进JPEG（有界帧头）、GIF（逻辑画布）及WebP（VP8/VP8L/VP8X）支持从实际文件头取得尺寸，不依赖文件扩展名。最多读256KiB前缀及12字节尾部，JPEG最多512个段，单轴最多100万像素；不解码像素、不生成缩略图、不应用EXIF方向，不证明图像完整或真实，不联网。
+在规则编辑器的复杂条件组内选择「图片原始像素尺寸」，选择宽或高、等于/至少/至多以及整数像素。例如将宽度至少1920的本机图片复制至高分辨率归档目录。PNG（校验IHDR CRC与IEND）、常规8位基线/渐进JPEG（有界帧头）、GIF（逻辑画布）及WebP（VP8/VP8L/VP8X）支持从实际文件头取得尺寸，不依赖文件扩展名。新增常见24/32位未压缩RGB BMP（支持正负高度的存储顺序，校验文件长度、像素跨度）及经典单页TIFF（大小端，唯一首IFD，最多512项，条带/分块位置和长度至多1024组；不选取缩略图、拒绝多页/子IFD/BigTIFF）。最多读256KiB前缀及12字节尾部，JPEG最多512个段，单轴最多100万像素；不解码像素、不生成缩略图、不应用EXIF方向，不证明图像完整或真实，不联网。
  
-预览的日期投影与原始精确文件身份/修订凭据分离，文件被替换、头部无可靠尺寸、格式不支持、超限、同步保护或仅在线时阻断，不把未知转成否定命中或继续回收。不能直接用于回收站规则。建议与普通文件/扩展名条件组合，避免不支持格式阻断。真实本机合成PNG/JPEG/WebP/GIF、畸形头部、超量段、原始身份替换、实际预览与复制和受保护来源拒绝专项已通过；四架构实测待验。依据：[W3C PNG规范](https://www.w3.org/TR/png/)、[ITU-T T.81 JPEG](https://www.itu.int/rec/T-REC-T.81/en)、[Google WebP容器](https://developers.google.com/speed/webp/docs/riff_container)。
+预览的日期投影与原始精确文件身份/修订凭据分离，文件被替换、头部无可靠尺寸、格式不支持、超限、同步保护或仅在线时阻断，不把未知转成否定命中或继续回收。不能直接用于回收站规则。建议与普通文件/扩展名条件组合，避免不支持格式阻断。真实本机合成PNG/JPEG/WebP/GIF、畸形头部、超量段、原始身份替换、实际预览与复制和受保护来源拒绝专项已通过。新 BMP/TIFF 不改变独立文件头签名类别或系统打开白名单；本机专项和独立解码器验证通过，四架构候选待验。依据：[W3C PNG规范](https://www.w3.org/TR/png/)、[ITU-T T.81 JPEG](https://www.itu.int/rec/T-REC-T.81/en)、[Google WebP容器](https://developers.google.com/speed/webp/docs/riff_container)、[Microsoft BMP文件头](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapfileheader)、[Microsoft BITMAPINFOHEADER](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapinfoheader)、[Adobe TIFF标签参考](https://www.adobe.com/devnet-apps/photoshop/fileformatashtml/)。
 
 
 ### 文件头签名条件的边界（C03）

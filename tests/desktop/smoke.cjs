@@ -321,12 +321,24 @@ app.whenReady().then(async()=>{
     const dimensionSource=path.join(folder,'dimension-source'),dimensionDest=path.join(folder,'dimension-archive');await fs.mkdir(dimensionSource);
     const dimensionGood=path.join(dimensionSource,'valid.png'),dimensionBad=path.join(dimensionSource,'invalid.png'),dimensionBytes=require('../fixtures/synthetic-media.cjs')['solid.png'];
     await fs.writeFile(dimensionGood,dimensionBytes);await fs.writeFile(dimensionBad,'synthetic-invalid-image');
+    const rasters=require('../fixtures/raster-dimensions.cjs'),dimensionW=dimensionBytes.readUInt32BE(16);
+    const bmpInput=path.join(dimensionSource,'valid.bmp'),tiffInput=path.join(dimensionSource,'valid.tiff'),tiffBad=path.join(dimensionSource,'ambiguous.tiff');
+    const bmpBytes=rasters.bmp(dimensionW,3,{topDown:true,depth:32}),tiffBytes=rasters.tiff(dimensionW,3,{little:false,multiStrip:true}),ambiguous=Buffer.from(tiffBytes);
+    ambiguous.writeUInt32BE(8,8+2+9*12); // a second/cyclic IFD is not a single-page claim
+    await fs.writeFile(bmpInput,bmpBytes);await fs.writeFile(tiffInput,tiffBytes);await fs.writeFile(tiffBad,ambiguous);
     const dimensionRule={id:'desktop-image-dimension',name:'图片尺寸真实验收',enabled:true,kind:'any',sources:[dimensionSource],destination:dimensionDest,grouping:'year',action:'copy',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'imageDimension',value:{axis:'width',op:'eq',value:dimensionBytes.readUInt32BE(16)}}]}};
     await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(dimensionRule)+'],paused:true})');
     const dimensionPreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-image-dimension')");
     if(!dimensionPreview.some(r=>r.source===dimensionGood&&r.ruleEvidence?.rules?.[0]?.checks?.some(c=>c.key==='imageDimension'&&c.passed===true))||!dimensionPreview.some(r=>r.source===dimensionBad&&r.error)||await fs.stat(dimensionDest).then(()=>true,()=>false))throw Error('Actual image dimension preview did not preserve source/unknown boundary');
     const dimensionResults=await main.webContents.executeJavaScript("api.scan(false,'desktop-image-dimension')"),dimensionResult=dimensionResults.find(r=>r.source===dimensionGood);
     if(!dimensionResult?.target||dimensionResult.error||dimensionResult.skipped||!(await fs.readFile(dimensionResult.target)).equals(dimensionBytes)||!(await fs.readFile(dimensionGood)).equals(dimensionBytes)||!dimensionResults.some(r=>r.source===dimensionBad&&r.error)||await fs.readFile(dimensionBad,'utf8')!=='synthetic-invalid-image')throw Error('Actual image dimension rule did not safely copy the verified image');
+    for(const [input,bytes] of [[bmpInput,bmpBytes],[tiffInput,tiffBytes]]){
+      if(!dimensionPreview.some(r=>r.source===input&&r.ruleEvidence?.rules?.[0]?.checks?.some(c=>c.key==='imageDimension'&&c.passed===true)))throw Error('Actual BMP/TIFF read-only dimension preview missing');
+      const copied=dimensionResults.find(r=>r.source===input);
+      if(!copied?.target||copied.error||copied.skipped||!(await fs.readFile(copied.target)).equals(bytes)||!(await fs.readFile(input)).equals(bytes))throw Error('Actual BMP/TIFF dimension archive did not preserve exact original');
+    }
+    if(!dimensionPreview.some(r=>r.source===tiffBad&&r.error)||!dimensionResults.some(r=>r.source===tiffBad&&r.error)||!(await fs.readFile(tiffBad)).equals(ambiguous))throw Error('Ambiguous TIFF was not safely blocked');
+    console.log('BMP AND TIFF DIMENSION PREVIEW COPY AND AMBIGUITY REFUSAL PASS');
     console.log('LOCAL IMAGE DIMENSION CONDITION PREVIEW COPY AND UNKNOWN REFUSAL PASS');
     const kindSource=path.join(folder,'kind-proof-source'),kindDest=path.join(folder,'kind-proof-archive');await fs.mkdir(kindSource);
     const kindGood=path.join(kindSource,'valid.bin'),kindBad=path.join(kindSource,'unknown.gz'),kindBytes=require('node:zlib').gzipSync(Buffer.from('synthetic fixture only'));
