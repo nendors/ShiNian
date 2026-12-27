@@ -352,6 +352,17 @@ app.whenReady().then(async()=>{
       if(pre?.ruleEvidence?.rules?.[0]?.checks?.filter(c=>c.key==='audioProperty'&&c.passed===true).length!==4||!out?.target||out.error||out.skipped||!(await fs.readFile(out.target)).equals(audioFixtures[name])||!(await fs.readFile(input)).equals(audioFixtures[name]))throw Error('Real audio metadata preview or exact-byte copy failed');}
     if(!audioResult.some(r=>r.source===audioUnknown&&r.error)||!(await fs.readFile(audioUnknown)).equals(audioFixtures['silence.mp3']))throw Error('Unsupported audio was not blocked safely');
     console.log('LOCAL AUDIO WAV FLAC FOUR PROPERTIES PREVIEW COPY AND UNKNOWN REFUSAL PASS');
+    const videoSource=path.join(folder,'video-properties-source'),videoDest=path.join(folder,'video-properties-archive');await fs.mkdir(videoSource);
+    const videoGood=path.join(videoSource,'solid.mp4'),videoUnknown=path.join(videoSource,'audio-only.mp4'),videoBytes=audioFixtures['solid.mp4'];
+    await fs.writeFile(videoGood,videoBytes);await fs.writeFile(videoUnknown,audioFixtures['silence.m4a']);
+    const videoRule={id:'desktop-video-properties',name:'视频容器属性实际验收',enabled:true,kind:'any',sources:[videoSource],destination:videoDest,grouping:'year',action:'copy',conditionVersion:2,conditionTree:{type:'group',op:'all',children:Object.entries({durationMs:200,width:16,height:16}).map(([axis,value])=>({type:'condition',key:'videoProperty',value:{axis,op:'eq',value}}))}};
+    await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(videoRule)+'],paused:true})');
+    const vidPre=await main.webContents.executeJavaScript("api.scan(true,'desktop-video-properties')");
+    if(await fs.stat(videoDest).then(()=>true,()=>false)||!vidPre.some(r=>r.source===videoUnknown&&r.error)||vidPre.find(r=>r.source===videoGood)?.ruleEvidence?.rules?.[0]?.checks?.filter(c=>c.key==='videoProperty'&&c.passed===true).length!==3)throw Error('Video property preview invalid or mutated files');
+    const vidRes=await main.webContents.executeJavaScript("api.scan(false,'desktop-video-properties')"),vid=vidRes.find(r=>r.source===videoGood);
+    if(!vid?.target||vid.error||vid.skipped||!(await fs.readFile(vid.target)).equals(videoBytes)||!(await fs.readFile(videoGood)).equals(videoBytes)||!vidRes.some(r=>r.source===videoUnknown&&r.error)||!(await fs.readFile(videoUnknown)).equals(audioFixtures['silence.m4a']))throw Error('Video properties rule is not exact or audio-only not blocked');
+    console.log('LOCAL SINGLE VIDEO TRACK THREE PROPERTIES PREVIEW COPY AND AUDIO ONLY REFUSAL PASS');
+
 
     // Actual local native application receipt: approval uses the normal picker
     // IPC, preview cannot launch it, and the external process writes the

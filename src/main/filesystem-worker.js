@@ -198,6 +198,7 @@ module.exports={
   macFinderMetadata:(file,key,value)=>require('./mac-finder-metadata').matchFinder(file,key,value),
   macDownloadOrigin:(file,value,withPath)=>require('./mac-download-origin').matchMacOrigin(file,value,withPath),
   sniffKind:(file,expected)=>require('./file-kind').sniffKind(file,expected),
+  videoProperties:(file,expected)=>require('./video-properties').readProperties(file,expected),
   audioProperties:(file,expected)=>require('./audio-properties').readProperties(file,expected),
   imageDimensions:(file,expected)=>require('./image-dimensions').readDimensions(file,expected),
   zipArtifact:(type,input,output,progress)=>{const zip=require('./secure-zip');if(type==='zip')return zip.createZip(input,output,progress);if(type==='unzip')return zip.extractZip(input,output,progress);throw Error('无效ZIP动作');},
