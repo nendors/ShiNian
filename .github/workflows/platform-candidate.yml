@@ -85,8 +85,6 @@ on:
       - 'src/main/platform/posix/xattrs.c'
       - 'tests/unit/mac-finder-edit.test.js'
       - 'src/main/condition-tree.js'
-      - 'src/main/filesystem.js'
-      - 'src/main/filesystem-worker.js'
       - 'src/renderer/components/ConditionTreeEditor.jsx'
       - 'src/main/content-worker.js'
       - 'src/main/content.js'
@@ -97,6 +95,16 @@ on:
       - 'tests/unit/linux-trash-review.test.js'
       - 'tests/unit/mac-app-sweep.test.js'
       - '.github/workflows/platform-candidate.yml'
+      - 'src/main/ipc.js'
+      - 'src/main/mac-immutable-action.js'
+      - 'src/main/native-readonly.js'
+      - 'src/main/retire-copy.js'
+      - 'src/main/rule-sync.js'
+      - 'src/main/workflow-journal.js'
+      - 'src/main/workflow-runner.js'
+      - 'tests/unit/native-readonly.test.js'
+      - 'tests/unit/rule-sync.test.js'
+      - 'tests/desktop/smoke.cjs'
   workflow_dispatch:
   workflow_call:
 permissions:
