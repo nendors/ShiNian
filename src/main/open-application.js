@@ -3,7 +3,7 @@
 // signed bundle information. Never executes the archived document itself,
 // never interpolates a shell, and does not claim the application opened it.
 const path=require('node:path'),{execFile,spawn}=require('node:child_process'),{promisify}=require('node:util'),{createHash}=require('node:crypto'),disk=require('node:fs/promises');
-const {lstatExact,handleStatExact}=require('./exact-stat'),{sameRevision,sameIdentity,changedError}=require('./safe-install'),{proofOf}=require('./recovery-format'),{checkedParent,recheck}=require('./verified-copy');
+const {lstatExact,handleStatExact}=require('./exact-stat'),{sameRevision,sameIdentity,changedError,hasExactIdentity}=require('./safe-install'),{proofOf}=require('./recovery-format'),{checkedParent,recheck}=require('./verified-copy');
 const run=promisify(execFile),MAX_BINARY=512*1024*1024,MAX_INFO=2*1024*1024;
 const fail=message=>Object.assign(Error('指定应用：'+message),{code:'APPLICATION_NOT_VERIFIED'});
 const OPEN_TYPES={'.pdf':'pdf','.png':'png','.jpg':'jpeg','.jpeg':'jpeg','.gif':'gif','.webp':'webp','.mp4':'mp4','.m4v':'mp4','.mov':'mp4'};
@@ -54,11 +54,23 @@ async function preflightApplication(application){
  return proof;
 }
 function applicationEnvironment(){const allow=new Set(['path','home','user','logname','userprofile','appdata','localappdata','systemroot','windir','temp','tmp','tmpdir','display','wayland_display','xdg_runtime_dir','xdg_config_home','xdg_data_home','xdg_cache_home','xdg_current_desktop','dbus_session_bus_address','lang','lc_all','tz']);return Object.fromEntries(Object.entries(process.env).filter(([key,value])=>allow.has(key.toLowerCase())&&typeof value==='string'));}
+async function snapshotDocument(file){
+ if(typeof file!=='string'||!path.isAbsolute(file)||path.resolve(file)!==file||/[\x00-\x1f]/.test(file))throw fail('归档文档路径无效');
+ const kind=OPEN_TYPES[path.extname(file).toLowerCase()],parents=await checkedParent(file),before=await lstatExact(file);
+ if(!before.isFile()||before.isSymbolicLink()||!hasExactIdentity(before)||!kind||await require('./file-kind').sniffKind(file,before)!==kind)throw fail('仅向指定应用提交已核验PDF、图片及ISO媒体文件');
+ await recheck(parents);return {file,before,parents};
+}
+async function verifyDocument(snapshot){
+ // An app digest/codesign can take time. A parent may have been replaced
+ // with an alias to the *same* inode while it runs; inode-only checks at
+ // the leaf are insufficient. Recheck both immediately before submission.
+ await recheck(snapshot.parents);
+ if(!sameRevision(snapshot.before,await lstatExact(snapshot.file)))throw changedError(snapshot.file);
+}
 async function runApplication(application,expected,file){
- const kind=OPEN_TYPES[path.extname(file).toLowerCase()],before=await lstatExact(file);
- if(!before.isFile()||before.isSymbolicLink()||!kind||await require('./file-kind').sniffKind(file)!==kind)throw fail('仅向指定应用提交已核验PDF、图片及ISO媒体文件');
+ const document=await snapshotDocument(file);
  const proof=await preflightApplication(application);if(!samePlan(expected,proof))throw fail('应用在预检与执行间变化，未启动');
- if(!sameRevision(before,await lstatExact(file)))throw changedError(file);
+ await verifyDocument(document);
  if(process.platform==='darwin'){
   try{await run('/usr/bin/open',['-a',application.path,'--',file],{timeout:15000,maxBuffer:65536,env:applicationEnvironment()});}catch{throw fail('macOS拒绝提交给指定应用，不自动重试');}
  }else await new Promise((resolve,reject)=>{
@@ -67,4 +79,4 @@ async function runApplication(application,expected,file){
  });
  return{desktopRequest:'submitted',applicationOpened:'unverified',applicationSha256:application.sha256,externalEffects:true};
 }
-module.exports={validApplication,snapshotApplication,preflightApplication,samePlan,runApplication};
+module.exports={validApplication,snapshotApplication,preflightApplication,samePlan,snapshotDocument,verifyDocument,runApplication};

@@ -24,3 +24,15 @@ test('Linux actual executable invocation is submitted, never claims file opened;
  const updated=await snapshotApplication(app);await fs.writeFile(file,'synthetic invalid');await assert.rejects(runApplication(updated.application,updated,file),/已核验/);
  const fake=path.join(root,'script');await fs.writeFile(fake,'#!/bin/sh\nexit 0\n',{mode:0o700});await assert.rejects(snapshotApplication(fake),/实际ELF/);
 });
+test('selected application document rejects changed or linked parent even when the leaf resolves to the same bytes and inode',async t=>{
+ const {snapshotDocument,verifyDocument}=require('../../src/main/open-application');
+ const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'hazel-open-parent-')));t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const parent=path.join(root,'document-root'),moved=path.join(root,'original-root');await fs.mkdir(parent);const file=path.join(parent,'synthetic.png');await fs.writeFile(file,media['solid.png']);
+ const proof=await snapshotDocument(file);await verifyDocument(proof);
+ const original=await fs.stat(file,{bigint:true});await fs.rename(parent,moved);await fs.symlink(moved,parent,process.platform==='win32'?'junction':'dir');
+ assert.equal((await fs.stat(file,{bigint:true})).ino,original.ino,'same leaf inode through replaced parent');
+ assert.deepEqual(await fs.readFile(file),media['solid.png']);
+ await assert.rejects(verifyDocument(proof),e=>e.code==='FILE_CHANGED'||/变化|改变/.test(e.message));
+ await assert.rejects(snapshotDocument(file),e=>e.code==='FILE_CHANGED'||/变化|改变/.test(e.message));
+ assert.deepEqual(await fs.readFile(path.join(moved,'synthetic.png')),media['solid.png']);
+});
