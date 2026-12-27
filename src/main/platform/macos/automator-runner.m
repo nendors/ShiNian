@@ -41,7 +41,7 @@ int main(int argc,const char *argv[]){
   controller.workflow=workflow;controller.delegate=observer;
   if(!controller.canRun)return 3;
   NSTimeInterval deadline=[NSProcessInfo processInfo].systemUptime+58.0;
-  [controller run:nil]; // exactly one submission, never retry side effects
+  [controller run:observer]; // exactly one submission, never retry side effects
   while(!observer.finished&&!observer.failed&&[NSProcessInfo processInfo].systemUptime<deadline){
    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
   }
