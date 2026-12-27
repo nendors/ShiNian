@@ -5,13 +5,14 @@ const path=require('node:path'),{randomUUID}=require('node:crypto');
 const fs=require('./filesystem'),{registerRecovery,markRecovery}=require('./recovery-registry');
 const {proofOf}=require('./recovery-format'),{sameRevision,sameIdentity,optionalStat,changedError}=require('./safe-install');
 const {checkedParent,recheck,matchesProof}=require('./verified-copy'),quarantine=require('./private-quarantine');
-const {equalSnapshot}=require('./directory-tree');
-async function prepareRuleTrash(source,validateSource){
+const {equalSnapshot,verifyCountEvidence}=require('./directory-tree');
+async function prepareRuleTrash(source,validateSource,ruleEvidence=null){
  if(require('./cloud-files').macCloudProtected(source))throw Error('macOS系统云目录禁止自动回收');
  const parents=await checkedParent(source),st=await fs.lstat(source);
  if(st.isSymbolicLink()||(!st.isFile()&&!st.isDirectory())||parents.at(-1).st.dev!==st.dev)throw changedError(source);
  if(validateSource)await validateSource();
- const tree=st.isDirectory()?await fs.treeSnapshot(source):null,fingerprint=await fs.fingerprint(source);
+ const tree=st.isDirectory()?await fs.treeSnapshot(source):null;verifyCountEvidence({source,ruleEvidence},tree);
+ const fingerprint=await fs.fingerprint(source);
  if(tree&&!equalSnapshot(tree,await fs.treeSnapshot(source)))throw changedError(source);
  if(validateSource)await validateSource();
  if(!sameRevision(st,await optionalStat(fs,source)))throw changedError(source);

@@ -58,10 +58,10 @@ test('direct child count uses actual file, directory and link types, hidden pref
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'condition-count-'));t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
  await fs.writeFile(path.join(root,'a.txt'),'a');await fs.writeFile(path.join(root,'.hidden'),'h');await fs.mkdir(path.join(root,'nested'));await fs.writeFile(path.join(root,'nested','not-direct'),'n');await fs.symlink(path.join(root,'nested'),path.join(root,'linked'),process.platform==='win32'?'junction':'dir');
  const condition=(kind,value,hidden)=>leaf('childCount',{op:'eq',kind,value,includeHidden:hidden});
- assert.equal((await evaluate(rule(condition('all',4,true),condition('file',1,false),condition('folder',1,true)),root,{type:'directory'})).matched,true);
+ assert.equal((await evaluate(rule(condition('all',4,true),condition('file',1,false),condition('folder',1,true)),root,await require('../../src/main/filesystem').lstat(root))).matched,true);
  const skipped=await evaluate(rule(leaf('nameEquals','not-this'),condition('all',3,true)),path.join(root,'missing'),{type:'directory'});
  assert.equal(skipped.matched,false);assert.equal(skipped.checks.find(c=>c.key==='childCount').status,'not-evaluated');
- await assert.rejects(evaluate(rule(condition('all',1,true)),path.join(root,'linked'),{type:'directory'}),{code:'RULE_METADATA_UNAVAILABLE'});
+ await assert.rejects(evaluate(rule(condition('all',1,true)),path.join(root,'linked'),{...await require('../../src/main/filesystem').lstat(path.join(root,'linked')),type:'directory',isDirectory:()=>true}),{code:'RULE_METADATA_UNAVAILABLE'});
 });
 test('negative and empty text require complete plain-text evidence, never infer absence from OCR or encoding failure',async()=>{
  let calls=0;const read=async()=>{calls++;return 'Approved report';};
@@ -127,21 +127,75 @@ test('recursive child count is explicit, uses actual nested identity snapshots, 
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'condition-recursive-count-'));t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
  await fs.mkdir(path.join(root,'nested','deeper'),{recursive:true});await fs.mkdir(path.join(root,'.hidden','inside'),{recursive:true});
  for(const name of ['a.txt','nested/b.txt','nested/deeper/c.txt','.hidden/inside/d.txt','.dot'])await fs.writeFile(path.join(root,name),'data');
- const cond=(kind,value,includeHidden,scope)=>leaf('childCount',{op:'eq',kind,value,includeHidden,...(scope?{scope}:{})}),meta={type:'directory'};
+ const cond=(kind,value,includeHidden,scope)=>leaf('childCount',{op:'eq',kind,value,includeHidden,...(scope?{scope}:{})}),meta=await require('../../src/main/filesystem').lstat(root);
  assert.equal((await evaluate(rule(cond('all',4,true)),root,meta)).matched,true);
  assert.equal((await evaluate(rule(cond('all',9,true,'recursive'),cond('file',5,true,'recursive'),cond('folder',4,true,'recursive')),root,meta)).matched,true);
  assert.equal((await evaluate(rule(cond('all',5,false,'recursive'),cond('file',3,false,'recursive'),cond('folder',2,false,'recursive')),root,meta)).matched,true);
  assert.throws(()=>validateRuleConditions({...rule(cond('all',5,false,'recursive')),action:'trash'}),/不允许直接触发回收站/);
  assert.throws(()=>validateRuleConditions(rule(cond('all',1,true,'anything'))),{code:'RULE_SCHEMA_INVALID'});
  await fs.symlink(path.join(root,'nested'),path.join(root,'linked'),process.platform==='win32'?'junction':'dir');
- await assert.rejects(evaluate(rule(cond('all',10,true,'recursive')),root,meta),/链接|特殊文件/);
+ await assert.rejects(evaluate(rule(cond('all',10,true,'recursive')),root,await require('../../src/main/filesystem').lstat(root)),/链接|特殊文件/);
 });
 test('real nested addition between two recursive count snapshots causes unknown and no decision',async t=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'condition-recursion-race-'));t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
  await fs.mkdir(path.join(root,'nested'));await fs.writeFile(path.join(root,'nested','before.txt'),'old');
  const tree=require('../../src/main/directory-tree'),worker=require('../../src/main/filesystem-worker'),snapshot=tree.snapshotTree;
  let calls=0;t.mock.method(tree,'snapshotTree',async(...args)=>{const result=await snapshot(...args);if(++calls===1)await fs.writeFile(path.join(root,'nested','new.txt'),'competing change');return result;});
- await assert.rejects(worker.countDescendants(root,true,()=>{}),{code:'FILE_CHANGED'});assert.equal(calls,2);assert.equal(await fs.readFile(path.join(root,'nested','new.txt'),'utf8'),'competing change');
+ await assert.rejects(worker.countDescendants(root,true,require('../../src/main/recovery-format').proofOf(await require('../../src/main/filesystem').lstat(root)),()=>{}),{code:'FILE_CHANGED'});assert.equal(calls,2);assert.equal(await fs.readFile(path.join(root,'nested','new.txt'),'utf8'),'competing change');
+});
+test('directory count binds the original scan revision and blocks later rules after source replacement',async t=>{
+ const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'condition-count-original-'))),dir=path.join(root,'packet'),old=path.join(root,'old');
+ t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+ await fs.mkdir(dir);await fs.writeFile(path.join(dir,'original.txt'),'original');
+ const system=require('../../src/main/filesystem'),meta=await system.lstat(dir);
+ await fs.rename(dir,old);await fs.mkdir(dir);await fs.writeFile(path.join(dir,'replacement.txt'),'rival');
+ for(const scope of ['direct','recursive']){
+  const check=rule(leaf('childCount',{scope,op:'eq',kind:'file',value:1,includeHidden:true}));
+  const result=await evaluateOrderedRules([check,{id:'fallback',enabled:true,action:'trash'}],dir,meta);
+  assert.equal(result.winner,null);assert.equal(result.evidence.blocked,true);assert.equal(result.error.code,'FILE_CHANGED');
+  assert.equal((await evaluate(check,dir,await system.lstat(dir))).matched,true);
+ }
+ assert.equal(await fs.readFile(path.join(old,'original.txt'),'utf8'),'original');
+ assert.equal(await fs.readFile(path.join(dir,'replacement.txt'),'utf8'),'rival');
+});
+test('direct count refuses a substituted parent even if the selected directory inode and names remain unchanged',async t=>{
+ const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'condition-count-parent-'))),parent=path.join(root,'parent'),moved=path.join(root,'moved'),dir=path.join(parent,'packet');
+ t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+ await fs.mkdir(dir,{recursive:true});await fs.writeFile(path.join(dir,'original.txt'),'original');
+ const system=require('../../src/main/filesystem'),worker=require('../../src/main/filesystem-worker'),proof=require('../../src/main/recovery-format').proofOf(await system.lstat(dir)),open=fs.opendir;
+ let calls=0;t.mock.method(fs,'opendir',async(file,...args)=>{if(file===dir&&++calls===1){await fs.rename(parent,moved);await fs.symlink(moved,parent,process.platform==='win32'?'junction':'dir');}return open(file,...args);});
+ await assert.rejects(worker.countChildren(dir,true,proof),{code:'FILE_CHANGED'});assert.equal(calls,1);
+ assert.equal((await system.lstat(path.join(moved,'packet'))).inoExact,proof.inoExact);
+ assert.equal(await fs.readFile(path.join(moved,'packet','original.txt'),'utf8'),'original');
+});
+test('actual directory transaction refuses stale recursive evidence from an earlier nonmatching rule before copy or overwrite; direct trash proof also blocks',async t=>{
+ const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'condition-count-execute-'))),dir=path.join(root,'packet'),nested=path.join(dir,'nested'),target=path.join(root,'target'),oldTarget=path.join(root,'existing');
+ t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+ await fs.mkdir(nested,{recursive:true});await fs.writeFile(path.join(nested,'a.txt'),'original');
+ await fs.mkdir(oldTarget);await fs.writeFile(path.join(oldTarget,'keep.txt'),'existing original');
+ const system=require('../../src/main/filesystem'),organizer=require('../../src/main/organizer'),tree=require('../../src/main/directory-tree');
+ const countRule=rule(leaf('childCount',{scope:'recursive',op:'eq',kind:'file',value:99,includeHidden:true}));
+ const later={id:'copy',enabled:true,action:'copy',kind:'folder'};
+ const before=await system.lstat(dir),evaluated=await evaluateOrderedRules([countRule,later],dir,before);
+ assert.equal(evaluated.winner.id,'copy');
+ const check=evaluated.evidence.rules[0].checks.find(c=>c.key==='childCount');
+ assert.equal(check.passed,false);assert.match(check.countSnapshot.digest,/^[a-f0-9]{64}$/);
+ const item={source:dir,target,action:'copy',conflictPolicy:'skip',directory:true,ruleEvidence:evaluated.evidence};
+ tree.verifyCountEvidence(item,await system.treeSnapshot(dir));
+ await fs.writeFile(path.join(nested,'new.txt'),'competing nested change');
+ assert.equal(require('../../src/main/safe-install').sameRevision(before,await system.lstat(dir)),true);
+ await assert.rejects(organizer.execute(item),{code:'FILE_CHANGED'});
+ await assert.rejects(organizer.execute({...item,target:oldTarget,conflictPolicy:'overwrite'}),{code:'FILE_CHANGED'});
+ await assert.rejects(fs.lstat(target),{code:'ENOENT'});
+ assert.equal(await fs.readFile(path.join(oldTarget,'keep.txt'),'utf8'),'existing original');
+ assert.equal(await fs.readFile(path.join(nested,'new.txt'),'utf8'),'competing nested change');
+ const direct=rule(leaf('childCount',{scope:'direct',op:'eq',kind:'folder',value:1,includeHidden:true}));
+ const directEval=await evaluateOrderedRules([{...direct,action:'trash'}],dir,await system.lstat(dir));
+ assert.equal(directEval.winner.action,'trash');tree.verifyCountEvidence({source:dir,ruleEvidence:directEval.evidence},await system.treeSnapshot(dir));
+ await fs.writeFile(path.join(dir,'new-direct.txt'),'direct competing file');
+ await assert.rejects(require('../../src/main/rule-trash').prepareRuleTrash(dir,null,directEval.evidence),{code:'FILE_CHANGED'});
+ assert.equal(await fs.readFile(path.join(dir,'new-direct.txt'),'utf8'),'direct competing file');
+ assert.deepEqual((await fs.readdir(root)).sort(),['existing','packet']);
 });
 test('download source path matches actual origin fields on segment boundaries without query, fragments or URL credentials',()=>{
  const origin=require('../../src/main/download-origin'),value={field:'hosturl',host:'example.com',includeSubdomains:true,scheme:'https',pathname:'/reports/2026',match:'segmentPrefix'};

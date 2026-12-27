@@ -626,7 +626,7 @@ async function processBatchNow({
         }
         if(!item.skipped&&ruleState.configured()&&item.ruleId&&rulesFor(item.source)!=='archive'){const matched=(config.rules||[]).find(rule=>rule.id===item.ruleId);if(matched)try{item.ruleStateEvidence=ruleState.makeSuccessEvidence(matched,await filesystem.lstat(item.source));}catch(error){config.ruleStateWarning='无法记录该文件的规则状态：'+error.message;}}
         if (!item.skipped && item.action === 'trash') {
-          const trashRecovery=await prepareRuleTrash(item.source,()=>duplicateIndex.verifySource(item.source,snapshots.get(item.source)));
+          const trashRecovery=await prepareRuleTrash(item.source,()=>duplicateIndex.verifySource(item.source,snapshots.get(item.source)),item.ruleEvidence);
           results.push({ ...item, trashed:false,pendingTrash:true,trashRecovery,time:new Date().toISOString(),id:randomUUID() });
           continue;
         }

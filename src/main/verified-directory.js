@@ -6,7 +6,7 @@ const fs=require('./filesystem'),{copy}=require('./io-watchdog');
 const {registerRecovery,markRecovery}=require('./recovery-registry'),{proofOf}=require('./recovery-format');
 const {optionalStat,sameIdentity,sameRevision,changedError,existsError}=require('./safe-install');
 const {checkedParent,recheck,matchesProof}=require('./verified-copy');
-const {equalSnapshot}=require('./directory-tree'),quarantine=require('./private-quarantine');
+const {equalSnapshot,verifyCountEvidence}=require('./directory-tree'),quarantine=require('./private-quarantine');
 
 async function cleanupDirectory(item,data){
  const {root,sourceRoot,quarantined}=data,staged=path.join(root,'incoming'),journal=path.join(root,'RECOVERY.json');
@@ -34,7 +34,8 @@ async function executeVerifiedDirectory(item,sourceStat,validateSource,restoreDa
  if(await optionalStat(fs,target))throw existsError(target);
  if(validateSource)await validateSource();
  if(!sameRevision(sourceStat,await optionalStat(fs,source)))throw changedError(source);
- const originalTree=await fs.treeSnapshot(source),originalFingerprint=await fs.fingerprint(source);
+ const originalTree=await fs.treeSnapshot(source);verifyCountEvidence(item,originalTree);
+ const originalFingerprint=await fs.fingerprint(source);
  if(!equalSnapshot(originalTree,await fs.treeSnapshot(source)))throw changedError(source);
  const id=randomUUID(),root=path.join(path.dirname(target),'.shinian-'+operation+'-'+id),staged=path.join(root,'incoming'),journal=path.join(root,'RECOVERY.json');
  const sourceRoot=moving?path.join(path.dirname(source),'.shinian-verified-move-source-'+id):null,quarantined=moving?path.join(sourceRoot,'original'):null;

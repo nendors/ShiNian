@@ -25,6 +25,24 @@ async function snapshotTree(root,progress=()=>{}){
  await visit(root,'',initial);return entries;
 }
 function equalSnapshot(a,b){return JSON.stringify(a)===JSON.stringify(b);}
+// Only a checksum leaves the filesystem worker. The direct digest preserves
+// legacy link-as-entry semantics; a real directory transaction will reject
+// links in its deeper snapshot rather than ever following them.
+function countSnapshotDigest(snapshot,scope){
+ const root=snapshot.find(e=>e.relative==='');
+ if(!root||!['direct','recursive'].includes(scope))throw Error('缺少目录计数快照根');
+ const entries=scope==='recursive'?snapshot:[root,...snapshot.filter(e=>e.relative&&path.dirname(e.relative)==='.').map(e=>({relative:e.relative,kind:e.kind})).sort((a,b)=>a.relative<b.relative?-1:a.relative>b.relative?1:0)];
+ return require('node:crypto').createHash('sha256').update(JSON.stringify(entries)).digest('hex');
+}
+function verifyCountEvidence(item,snapshot){
+ const checks=(item.ruleEvidence?.rules||[]).flatMap(r=>r.checks||[]).filter(c=>c.key==='childCount'&&['passed','failed'].includes(c.status)&&(snapshot||c.countSnapshot));
+ const digests=new Map();
+ for(const {countSnapshot:e} of checks){
+  if(!snapshot||!e||!['direct','recursive'].includes(e.scope)||!/^[a-f0-9]{64}$/.test(e.digest))throw changedError(item.source);
+  if(!digests.has(e.scope))digests.set(e.scope,countSnapshotDigest(snapshot,e.scope));
+  if(digests.get(e.scope)!==e.digest)throw changedError(item.source);
+ }
+}
 async function cleanupPrivateTree(source,target,sourceProof,targetProof,expectedFingerprint,progress=()=>{}){
  if(path.basename(source)!=='original'||!/^\.shinian-(?:verified-move-source|overwrite-source|retire-copy)-[a-f0-9-]{36}$/i.test(path.basename(path.dirname(source))))throw Error('仅允许清理已登记的私有目录原件');
  if(path.resolve(source)!==source||path.resolve(target)!==target||source===target)throw Error('私有目录映射无效');
@@ -67,4 +85,4 @@ async function cleanupPrivateTree(source,target,sourceProof,targetProof,expected
   progress('正在清理已核验的私有原件…',{phase:'cleanup',source:file});
  }
 }
-module.exports={snapshotTree,equalSnapshot,cleanupPrivateTree};
+module.exports={snapshotTree,equalSnapshot,countSnapshotDigest,verifyCountEvidence,cleanupPrivateTree};

@@ -150,6 +150,37 @@ async function rm(file,options={},progress){
   try{const stat=await lstatExact(file);if(stat.isDirectory()&&!stat.isSymbolicLink()&&options.recursive){for await(const entry of await fs.opendir(file))await rm(path.join(file,entry.name),options,progress);await fs.rmdir(file);}else await fs.unlink(file);progress('正在清理已完成的文件操作…',{phase:'cleanup',source:file});}
   catch(error){if(!(options.force&&error.code==='ENOENT'))throw error;}
 }
+// Count evidence is tied to the exact original selection and real parent
+// chain, rather than a fresh directory resolved by a potentially replaced path.
+async function countDirectoryGuard(folder,expected){
+ const {sameIdentity,sameRevision,hasExactIdentity,changedError}=require('./safe-install');
+ const fail=()=>Object.assign(Error('目录计数要求原始可靠目录及非链接路径'),{code:'RULE_METADATA_UNAVAILABLE'});
+ if(path.resolve(folder)!==folder||!hasExactIdentity(expected)||!['sizeExact','mtimeNsExact','ctimeNsExact'].every(k=>typeof expected[k]==='string'))throw fail();
+ if(require('./sync-protection').intersectsProtected(folder,require('./cloud-files').syncRoots())||require('./sync-protection').hasSyncPrivatePath(folder)||hasRecoveryPath(folder))throw fail();
+ const root=path.parse(folder).root,parts=path.relative(root,folder).split(path.sep).filter(Boolean),parents=[];let current=root;
+ for(const part of ['',...parts]){
+  if(part)current=path.join(current,part);
+  const st=await lstatExact(current);
+  if(st.isSymbolicLink()||!st.isDirectory()||!hasExactIdentity(st))throw fail();
+  parents.push([current,st]);
+ }
+ const original=parents.at(-1)[1];
+ if(!sameRevision(expected,original))throw changedError(folder);
+ const verify=async()=>{for(const [name,st] of parents){const actual=await lstatExact(name);if(!actual.isDirectory()||actual.isSymbolicLink()||!sameIdentity(st,actual)||name===folder&&!sameRevision(st,actual))throw changedError(name);}};
+ await verify();
+ return {original,verify};
+}
+function directKind(entry){return entry.isSymbolicLink()?'link':entry.isFile()?'file':entry.isDirectory()?'directory':'other';}
+async function directCountSnapshot(folder,progress){
+ const entries=[];let seen=0;
+ for await(const entry of await fs.opendir(folder)){
+  if(++seen>100000)throw Object.assign(Error('直接子项数量超过10万上限'),{code:'RULE_METADATA_UNAVAILABLE'});
+  if(seen%100===0)progress('正在核实直接子项数量…',{phase:'verification',source:folder,processed:seen,total:null});
+  if(isRecoveryName(entry.name)||syncPrivateName(entry.name))throw Object.assign(Error('目录含私有恢复或同步项，不能可靠统计'),{code:'RULE_METADATA_UNAVAILABLE'});
+  entries.push({relative:entry.name,kind:directKind(entry)});
+ }
+ return entries.sort((a,b)=>a.relative<b.relative?-1:a.relative>b.relative?1:0);
+}
 module.exports={
   identityStat:async file=>{const st=await lstatExact(file);if(st.isSymbolicLink()||(!st.isFile()&&!st.isDirectory())||BigInt(st.inoExact)===0n||BigInt(st.birthtimeNsExact)<=0n)throw Error('文件身份或创建标记不可可靠识别');return{stat:pack(st),identity:JSON.stringify([st.devExact,st.inoExact,st.birthtimeNsExact]),revision:JSON.stringify([st.devExact,st.inoExact,st.birthtimeNsExact,st.sizeExact,st.mtimeNsExact,st.ctimeNsExact])};},
   lstat:async file=>pack(await lstatExact(file)),stat:async file=>pack(await statExact(file)),readdir:folder=>fs.readdir(folder),readlink:file=>fs.readlink(file),mkdir:(file,options)=>fs.mkdir(file,options),rmdir:file=>fs.rmdir(file),rename:(from,to)=>fs.rename(from,to),link:(from,to)=>fs.link(from,to),unlink:file=>fs.unlink(file),writeFile:(file,data,options)=>fs.writeFile(file,data,options),
@@ -166,32 +197,23 @@ module.exports={
   },
   unwatch:folder=>{watchers.get(folder)?.watcher?.close();watchers.delete(folder);},
   close:()=>{for(const entry of watchers.values())entry.watcher?.close();watchers.clear();},
-  countChildren:async(folder,includeHidden,progress)=>{
-    const {sameRevision}=require('./safe-install');const root=path.parse(folder).root,parts=path.relative(root,folder).split(path.sep).filter(Boolean);let current=root;
-    for(const part of ['',...parts]){if(part)current=path.join(current,part);const st=await lstatExact(current);if(st.isSymbolicLink()||!st.isDirectory())throw Object.assign(Error('目录路径经过链接或非文件夹'),{code:'RULE_METADATA_UNAVAILABLE'});}
-    const before=await lstatExact(folder),counts={all:0,file:0,folder:0};let seen=0;
-    for await(const entry of await fs.opendir(folder)){
-      if(++seen>100000)throw Object.assign(Error('直接子项数量超过10万上限'),{code:'RULE_METADATA_UNAVAILABLE'});
-      if(seen%100===0)progress('正在核实直接子项数量…',{phase:'verification',source:folder,processed:seen,total:null});
-      if(isRecoveryName(entry.name)||syncPrivateName(entry.name))throw Object.assign(Error('目录含私有恢复或同步项，不能可靠统计'),{code:'RULE_METADATA_UNAVAILABLE'});
-      if(!includeHidden&&entry.name.startsWith('.'))continue;
-      counts.all++;if(entry.isFile())counts.file++;else if(entry.isDirectory()&&!entry.isSymbolicLink())counts.folder++;
-    }
-    if(!sameRevision(before,await lstatExact(folder)))throw Object.assign(Error('统计期间文件夹发生变化'),{code:'FILE_CHANGED'});return counts;
+  countChildren:async(folder,includeHidden,expected,progress=()=>{})=>{
+    const {changedError}=require('./safe-install'),tree=require('./directory-tree'),guard=await countDirectoryGuard(folder,expected),root={relative:'',...require('./recovery-format').proofOf(guard.original)};
+    const a=await directCountSnapshot(folder,progress);await guard.verify();
+    const b=await directCountSnapshot(folder,progress);await guard.verify();
+    if(!tree.equalSnapshot(a,b))throw changedError(folder);
+    const counts={all:0,file:0,folder:0};
+    for(const entry of b){if(!includeHidden&&entry.relative.startsWith('.'))continue;counts.all++;if(entry.kind==='file')counts.file++;else if(entry.kind==='directory')counts.folder++;}
+    return {...counts,digest:tree.countSnapshotDigest([root,...b],'direct')};
   },
-  countDescendants:async(folder,includeHidden,progress)=>{
-    const {sameIdentity,changedError}=require('./safe-install'),tree=require('./directory-tree');
-    const root=path.parse(folder).root,parts=path.relative(root,folder).split(path.sep).filter(Boolean),parents=[];let current=root;
-    for(const part of ['',...parts]){if(part)current=path.join(current,part);const st=await lstatExact(current);if(st.isSymbolicLink()||!st.isDirectory()||!st.ino)throw Object.assign(Error('递归目录路径经过链接或非普通文件夹'),{code:'RULE_METADATA_UNAVAILABLE'});parents.push([current,st]);}
-    const verifyParents=async()=>{for(const [name,st] of parents)if(!sameIdentity(st,await lstatExact(name)))throw changedError(name);};
-    // Two bounded exact snapshots catch nested add/remove/replace events,
-    // even when the selected root's own timestamp does not change.
-    const a=await tree.snapshotTree(folder,progress);await verifyParents();
-    const b=await tree.snapshotTree(folder,progress);await verifyParents();
+  countDescendants:async(folder,includeHidden,expected,progress=()=>{})=>{
+    const {changedError}=require('./safe-install'),tree=require('./directory-tree'),guard=await countDirectoryGuard(folder,expected);
+    const a=await tree.snapshotTree(folder,progress);await guard.verify();
+    const b=await tree.snapshotTree(folder,progress);await guard.verify();
     if(!tree.equalSnapshot(a,b))throw changedError(folder);
     const counts={all:0,file:0,folder:0};
     for(const entry of b){if(!entry.relative||(!includeHidden&&entry.relative.split(path.sep).some(n=>n.startsWith('.'))))continue;counts.all++;if(entry.kind==='file')counts.file++;else if(entry.kind==='directory')counts.folder++;else throw Object.assign(Error('递归目录项类型未知'),{code:'RULE_METADATA_UNAVAILABLE'});}
-    return counts;
+    return {...counts,digest:tree.countSnapshotDigest(b,'recursive')};
   },
   mailHeaderFrom:(file,address)=>require('./mail-header').matchMailHeader(file,address),
   downloadOrigin:(file,pathRule)=>require('./download-origin').downloadOrigin(file,pathRule),

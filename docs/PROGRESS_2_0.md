@@ -212,3 +212,7 @@ bb95f28f2ceaa450ff36b94ecd9f77639a375d85 的四架构各581项零失败（Window
 - 12/27 16:00：8fd3756 同一候选四架构591项零失败、逐名61故障全过，WAV/FLAC真实源/包预览与精确复制通过，真实旧版覆盖安装及双Mac Automator严格输出/动作回执通过。Windows/Intel源码包/ARM源码包/Linux源码包P95分别48.2、157.3/165.3、81.4/68.5、50.4/50.3ms；Intel包最大视口219.5ms不冒称每视口均低于200。实际同机 Windows 1万文件 1.4→2.0 中位94.82→112.17ms、P95 109.23→139.60ms，峰值并发16、完整结果摘要一致；1个增量P95 0.498→3.979ms，3万无关索引仍仅1行。未把安全核验成本冒称性能提升。
 - 本机试验UI IPC快照深比较和子视图字段投影：在真实Chromium隔离模拟后端、26规则、各4轮交替共164样本/版（含80主题事件）中，P95 52.2→60.9ms且最大101→167ms；结果无足够改进，不合入，已恢复8fd3756原文件/构建。不减少原门禁或替换真实Electron证据。
 - C20新增非分片ISO/QuickTime单视频轨道容器属性（要求ftyp、moov、mdat和唯一视频轨道），电影声明时长ms向下取整、未应用矩阵的轨道头声明宽高；16KiB/256有界头、跳过mdat数据，不解码/不证明完整性；音频专用、分片、多视频轨道、异常或小数像素、变更与系统检测同步路径阻断，不能直接回收。原有独立编码固色视频样本ffprobe实测200ms/16×16；3本机专项和实际源/包预览、复制、音频专用拒绝新增门禁。参考：[Apple电影头](https://developer.apple.com/documentation/quicktime-file-format/movie_header_atom)、[轨道头](https://developer.apple.com/documentation/quicktime-file-format/Track_header_atom)、[媒体类型](https://developer.apple.com/documentation/quicktime-file-format/handler_reference_atom)。
+
+### 2026-12-27：目录计数与文件事务证据绑定
+
+8af7177 四架构各594项、61项故障验证零失败，实际安装升级完成。新增计数原始精确修订、真实父链及双次快照守卫，直接计数保留链接只计入全部的语义，递归仍拒绝链接。将计数摘要绑定目录复制、覆盖及直接回收事务（包括之前评估但未命中的规则），发现嵌套变化或目录替换即保留原件与旧目标。本机新增三个真实专项通过，等待四架构复验。

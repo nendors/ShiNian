@@ -6,7 +6,7 @@ const fs=require('./filesystem'),{copy}=require('./io-watchdog');
 const {registerRecovery,markRecovery}=require('./recovery-registry'),{proofOf}=require('./recovery-format');
 const {optionalStat,sameIdentity,sameRevision,changedError,existsError,installNoClobber}=require('./safe-install');
 const {checkedParent,recheck,matchesProof}=require('./verified-copy');
-const {equalSnapshot}=require('./directory-tree'),quarantine=require('./private-quarantine');
+const {equalSnapshot,verifyCountEvidence}=require('./directory-tree'),quarantine=require('./private-quarantine');
 const treeOf=(file,st)=>st.isDirectory()?fs.treeSnapshot(file):null;
 async function verifySnapshot(file,stat,tree,digest){
  if(!sameRevision(stat,await optionalStat(fs,file))||(tree&&!equalSnapshot(tree,await fs.treeSnapshot(file)))||await fs.fingerprint(file)!==digest)throw changedError(file);
@@ -51,6 +51,7 @@ async function executeOverwrite(item,validateSource,restoreDates,progress,verify
  if(validateSource)await validateSource();
  if(!sameRevision(old,await optionalStat(fs,target))||!sameRevision(sourceStat,await optionalStat(fs,source)))throw changedError(target);
  const [sourceTree,oldTree]=await Promise.all([treeOf(source,sourceStat),treeOf(target,old)]);
+ verifyCountEvidence(item,sourceTree);
  const [newFingerprint,oldFingerprint]=await Promise.all([fs.fingerprint(source),fs.fingerprint(target)]);
  if(item.expectedTarget&&item.expectedTarget.fingerprint!==oldFingerprint)throw changedError(target);
  await verifySnapshot(source,sourceStat,sourceTree,newFingerprint);await verifySnapshot(target,old,oldTree,oldFingerprint);
