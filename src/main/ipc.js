@@ -422,7 +422,7 @@ function registerIpc({
     return fileTasks.run(async()=>{
       const h=configStore.config.history.find(h=>h.id===String(id)),row=h?.workflowSteps?.find(s=>s.index===Number(index)&&s.status==='completed'&&s.type==='finderMetadata');
       if(!h||h.workflowStatus!=='completed'||!row?.output||row.finderEvidence?.status!=='committed'||row.finderEvidence.eventId!==h.workflowRunId||row.finderUndoAt||row.finderUndoPending||h.replacedAt||h.undoneAt)throw Error('Finder编辑历史不存在或不再有效');
-      const saved=getWorkflowJournal().get(h.workflowRunId),original=saved?.evidence?.find(s=>s.index===row.index);originalRun=saved;
+      const saved=getWorkflowJournal().get(h.workflowRunId),original=saved?.evidence?.find(s=>s.index===row.index);
       if(saved?.phase!=='done'||original?.output!==row.output||original?.finderEvidence?.fingerprint!==row.finderEvidence.fingerprint)throw Error('本机动作链登记不一致');
       const roots=[...new Set([...(configStore.config.syncProtectedRoots||[]),...require('./cloud-files').syncRoots()])];
       if(intersectsProtected(row.output,roots)||require('./temporary-files').hasRecoveryPath(row.output))throw Error('同步保护或恢复目录禁止修改');
@@ -450,20 +450,14 @@ function registerIpc({
       if(!h||!row?.nativeEvidence?.postProof||!row.nativeIntent||!row.output||row.nativeUndoAt||h.replacedAt||h.undoneAt||row.nativeEvidence.before===row.nativeEvidence.after)throw Error('系统属性历史不存在、已恢复或不再有效');
       const roots=[...new Set([...(configStore.config.syncProtectedRoots||[]),...require('./cloud-files').syncRoots()])];
       if(intersectsProtected(row.output,roots)||require('./temporary-files').hasRecoveryPath(row.output))throw Error('同步保护或恢复目录禁止修改');
-      const {postProof,before}=row.nativeEvidence,macLock=row.nativeIntent.attribute==='macImmutable';let originalRun=null;
+      const {postProof,before}=row.nativeEvidence,macLock=row.nativeIntent.attribute==='macImmutable';
       if(macLock!==(row.nativeEvidence.attribute==='macImmutable'))throw Error('文件属性历史类型不一致');
-      if(macLock){
-        if(confirmed!==true)throw Error('须明确确认恢复macOS用户锁定标志');
-        const saved=getWorkflowJournal().get(h.workflowRunId),original=saved?.evidence?.find(s=>s.index===row.index);
-        if(saved?.phase!=='done'||original?.output!==row.output||original.nativeIntent?.attribute!=='macImmutable'||original.nativeEvidence?.attribute!=='macImmutable'||JSON.stringify(original.nativeEvidence.postProof)!==JSON.stringify(postProof)||original.nativeEvidence.before!==before)throw Error('原生锁定动作登记与历史不一致，不解除文件锁定');
-      }
+      if(macLock)return require('./mac-immutable-action').restoreMacImmutableHistory({history:h,row,run:getWorkflowJournal().get(h.workflowRunId),confirmed,save:()=>configStore.save(),broadcast});
       // Durable user-initiated intent precedes the write. A crash leaves the
       // original post-proof and pending record; no automatic repeat.
       row.nativeUndoPending=new Date().toISOString();await configStore.save();
-      const result=macLock?await require('./mac-immutable-action').applyMacImmutable(row.output,{...postProof,desired:before},{requireExactRevision:true}):await require('./native-readonly').applyNativeReadonly(row.output,{...postProof,desired:before},{restoreMode:row.nativeIntent.mode&0o777,requireExactRevision:true});
-      row.nativeUndoAt=new Date().toISOString();delete row.nativeUndoPending;row.nativeUndoEvidence=result;
-      if(macLock){const digest=require('./mac-immutable-action').restoredCopyUndoFingerprint(h,originalRun,result);if(digest){h.undoFingerprint=digest;delete h.undoUnavailable;}}
-      await configStore.save();broadcast();return result;
+      const result=await require('./native-readonly').applyNativeReadonly(row.output,{...postProof,desired:before},{restoreMode:row.nativeIntent.mode&0o777,requireExactRevision:true});
+      row.nativeUndoAt=new Date().toISOString();delete row.nativeUndoPending;row.nativeUndoEvidence=result;await configStore.save();broadcast();return result;
     },'恢复系统只读属性');
   });
   ipcMain.handle('undoLocalMetadata',(_,id,eventId)=>{

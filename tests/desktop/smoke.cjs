@@ -607,6 +607,9 @@ app.whenReady().then(async()=>{
         if(!deniedUndo.includes('先在同一历史步骤')||!deniedUnlock.includes('明确确认')||!await macFlag.readOwnerFlag(immutableTarget))throw Error('Mac immutable ordinary undo or unconfirmed unlock was not refused');
         const restoredFlag=await main.webContents.executeJavaScript('api.undoNativeReadonly('+JSON.stringify(immutableHistory.id)+','+stepIndex+',true)');
         if(restoredFlag.after||!restoredFlag.contentVerified||await macFlag.readOwnerFlag(immutableTarget)||await fs.readFile(immutableTarget,'utf8')!=='native user locked archive bytes')throw Error('Mac immutable exact history restoration failed');
+        const restoredHistory=(await main.webContents.executeJavaScript('api.state()')).history.find(h=>h.id===immutableHistory.id),durableRestored=JSON.parse(await fs.readFile(path.join(profile,'settings.json'),'utf8')).history.find(h=>h.id===immutableHistory.id),expectedArchiveDigest=await fromApp('undo').fingerprint(immutableTarget);
+        if(restoredHistory?.undoFingerprint!==expectedArchiveDigest||durableRestored?.undoFingerprint!==expectedArchiveDigest||!durableRestored.workflowSteps.at(-1).nativeUndoAt||durableRestored.workflowSteps.at(-1).nativeUndoPending||restoredHistory.undoUnavailable)throw Error('Mac immutable exact restored copy-undo eligibility not durably persisted');
+        console.log('MAC IMMUTABLE HISTORY COPY UNDO ELIGIBILITY PERSISTED PASS');
         await main.webContents.executeJavaScript('api.undo('+JSON.stringify(immutableHistory.id)+')');
         if(await fs.stat(immutableTarget).then(()=>true,()=>false)||await fs.readFile(immutableInput,'utf8')!=='native user locked archive bytes')throw Error('Mac immutable archive undo did not preserve source');
         console.log('MAC USER IMMUTABLE FLAG WORKFLOW CONFIRMED RESTORE AND UNDO PASS');

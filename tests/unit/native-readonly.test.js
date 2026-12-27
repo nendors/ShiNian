@@ -94,11 +94,9 @@ test('real macOS locked archive waits for durable history, blocks ordinary undo 
   const [done]=await f.run(false,async()=>{if(first){first=false;const h=f.cfg.history[0];target=h.target;assert.equal(h.workflowSteps.at(-1).status,'pending-finalize');assert.equal((await require('../../src/main/native-lock-state').probe(target,'macImmutable',require('../../src/main/recovery-format').proofOf(await lstatExact(target)))).blocked,false);}});
   target=done.target;assert.equal(done.workflowStatus,'completed',JSON.stringify(done.workflowSteps));const last=done.workflowSteps.at(-1);assert.equal(last.nativeEvidence.attribute,'macImmutable');assert.equal(last.nativeEvidence.after,true);assert.equal(await mac.readOwnerFlag(target),true);assert.equal(await mac.readOwnerFlag(f.source),false);
   assert.equal(await fs.readFile(target,'utf8'),'workflow bytes');await assert.rejects(require('../../src/main/undo').undo(done),/先在同一历史步骤/);
-  const restored=await mac.applyMacImmutable(target,{...last.nativeEvidence.postProof,desired:false},{requireExactRevision:true});assert.equal(restored.after,false);assert.equal(await mac.readOwnerFlag(target),false);
+  const persisted=[];const restored=await mac.restoreMacImmutableHistory({history:done,row:last,run:f.getWorkflowJournal().get(done.workflowRunId),confirmed:true,save:async()=>persisted.push(structuredClone(done)),broadcast:()=>{}});
+  assert.equal(restored.after,false);assert.equal(await mac.readOwnerFlag(target),false);assert.equal(persisted.length,2);assert.ok(persisted[0].workflowSteps.at(-1).nativeUndoPending);assert.ok(persisted[1].workflowSteps.at(-1).nativeUndoAt);assert.equal(persisted[1].undoFingerprint,await fingerprint(target));
   assert.equal((await f.run(false))[0].workflowStatus,'already-done');
-  last.nativeUndoAt=new Date().toISOString();last.nativeUndoEvidence=restored;
-  const digest=mac.restoredCopyUndoFingerprint(done,f.getWorkflowJournal().get(done.workflowRunId),restored);assert.equal(digest,await fingerprint(target));
-  done.undoFingerprint=digest;delete done.undoUnavailable;
   const retired=await require('../../src/main/undo').undo(done);assert.ok(retired.undoneAt);await require('../../src/main/undo').finalizeUndo(retired);await assert.rejects(fs.access(target));assert.equal(await fs.readFile(f.source,'utf8'),'workflow bytes');
  }finally{if(target&&await fs.stat(target).then(()=>true,()=>false))setFlag(target,false);}
 });
@@ -111,4 +109,17 @@ test('restored owner flag enables ordinary copy retirement only for a sole flag 
  assert.equal(allow(history,run,restored),hash);
  for(const invalid of [{action:'move'},{conflictPolicy:'overwrite'},{syncProtection:true},{error:'failed'},{replacementWarnings:['pending']},{workflowRecoveries:[{overwriteRecovery:{id:'old'}}]},{workflowSteps:[primary,flag,{type:'notify'}]},{workflowPlan:{steps:[{type:'copy'},{type:'nativeReadonly',attribute:'macImmutable'}]}}])assert.equal(allow({...history,...invalid},run,restored),null);
  assert.equal(allow(history,{...run,phase:'failed'},restored),null);assert.equal(allow(history,{...run,evidence:[{...primary,fingerprint:'b'.repeat(64)},flag]},restored),null);assert.equal(allow(history,run,{...restored,contentVerified:false}),null);assert.equal(allow(history,run,{...restored,postProof:{expectedFlag:false,fingerprint:'b'.repeat(64)}}),null);
+});
+
+
+test('IPC-shared Mac restoration preserves original journal through saved unlock intent and final copy-undo eligibility',async()=>{
+ const {restoreMacImmutableHistory}=require('../../src/main/mac-immutable-action'),hash='c'.repeat(64);
+ const primary={index:0,type:'copy',status:'completed',input:'/source',output:'/target',fingerprint:hash};
+ const flag={index:1,type:'nativeReadonly',status:'completed',input:'/target',output:'/target',nativeIntent:{attribute:'macImmutable'},nativeEvidence:{attribute:'macImmutable',before:false,after:true,postProof:{fingerprint:hash,expectedFlag:true}}};
+ const h={workflowRunId:'test-run',action:'copy',source:'/source',target:'/target',workflowStatus:'completed',workflowPlan:{steps:[{type:'nativeReadonly',attribute:'macImmutable'}]},workflowSteps:[structuredClone(primary),structuredClone(flag)],undoUnavailable:'not yet'};
+ const row=h.workflowSteps[1],run={id:h.workflowRunId,phase:'done',step:1,evidence:[primary,flag]},proof={attribute:'macImmutable',before:true,after:false,contentVerified:true,postProof:{expectedFlag:false,fingerprint:hash}},events=[];
+ const deps={history:h,row,run,confirmed:true,save:async()=>events.push({phase:'save',pending:!!row.nativeUndoPending,digest:h.undoFingerprint}),broadcast:()=>events.push({phase:'broadcast'}),apply:async(file,intent,options)=>{assert.equal(file,h.target);assert.equal(intent.expectedFlag,true);assert.equal(intent.desired,false);assert.equal(options.requireExactRevision,true);events.push({phase:'native'});return proof;}};
+ await assert.rejects(restoreMacImmutableHistory({...deps,confirmed:false}),/明确确认/);await assert.rejects(restoreMacImmutableHistory({...deps,run:null}),/登记与历史不一致/);assert.deepEqual(events,[]);
+ assert.deepEqual(await restoreMacImmutableHistory(deps),proof);assert.deepEqual(events,[{phase:'save',pending:true,digest:undefined},{phase:'native'},{phase:'save',pending:false,digest:hash},{phase:'broadcast'}]);assert.equal(h.undoFingerprint,hash);assert.equal(h.undoUnavailable,undefined);assert.ok(row.nativeUndoAt);
+ await assert.rejects(restoreMacImmutableHistory(deps),/登记与历史不一致/);
 });

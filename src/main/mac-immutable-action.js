@@ -50,4 +50,19 @@ function restoredCopyUndoFingerprint(history,run,restoration){
  if(primary?.index!==0||primary.type!=='copy'||primary.status!=='completed'||primary.input!==h.source||primary.output!==h.target||localPrimary?.fingerprint!==digest||localPrimary.input!==primary.input||localPrimary.output!==primary.output||typeof digest!=='string'||!/^[a-f0-9]{64}$/.test(digest)||flag?.index!==1||flag.type!=='nativeReadonly'||flag.status!=='completed'||flag.input!==h.target||flag.output!==h.target||localFlag?.index!==1||localFlag.output!==flag.output||flag.nativeIntent?.attribute!=='macImmutable'||flag.nativeEvidence?.attribute!=='macImmutable'||flag.nativeEvidence.before!==false||flag.nativeEvidence.after!==true||proof?.fingerprint!==digest||JSON.stringify(localFlag.nativeEvidence?.postProof)!==JSON.stringify(proof)||restoration?.attribute!=='macImmutable'||restoration.before!==true||restoration.after!==false||restoration.contentVerified!==true||restoration.postProof?.expectedFlag!==false||restoration.postProof.fingerprint!==digest)return null;
  return digest;
 }
-module.exports={intentOf,readOwnerFlag,applyMacImmutable,restoredCopyUndoFingerprint};
+// The IPC entry point uses this same routine. Keep the original durable
+// workflow receipt in one explicit argument through confirmation, mutation
+// and history persistence; never reconstruct it from renderer input.
+async function restoreMacImmutableHistory({history,row,run,confirmed,save,broadcast,apply=applyMacImmutable}){
+ if(confirmed!==true)throw Error('须明确确认恢复macOS用户锁定标志');
+ const {postProof,before,after}=row?.nativeEvidence||{},original=run?.evidence?.find(s=>s.index===row?.index);
+ if(!history||!history.workflowRunId||run?.id!==history.workflowRunId||!history.workflowSteps?.includes(row)||row.status!=='completed'||row.type!=='nativeReadonly'||row.nativeUndoAt||history.replacedAt||history.undoneAt||row.nativeIntent?.attribute!=='macImmutable'||row.nativeEvidence?.attribute!=='macImmutable'||!postProof||typeof before!=='boolean'||typeof after!=='boolean'||before===after||run.phase!=='done'||original?.output!==row.output||original.status!=='completed'||original.nativeIntent?.attribute!=='macImmutable'||original.nativeEvidence?.attribute!=='macImmutable'||JSON.stringify(original.nativeEvidence.postProof)!==JSON.stringify(postProof)||original.nativeEvidence.before!==before||original.nativeEvidence.after!==after)throw Error('原生锁定动作登记与历史不一致，不解除文件锁定');
+ // An explicit action is recorded before mutation; pending on interruption
+ // is retained, and the native CAS still refuses stale revisions.
+ row.nativeUndoPending=new Date().toISOString();await save();
+ const result=await apply(row.output,{...postProof,desired:before},{requireExactRevision:true});
+ row.nativeUndoAt=new Date().toISOString();delete row.nativeUndoPending;row.nativeUndoEvidence=result;
+ const digest=restoredCopyUndoFingerprint(history,run,result);if(digest){history.undoFingerprint=digest;delete history.undoUnavailable;}
+ await save();broadcast();return result;
+}
+module.exports={intentOf,readOwnerFlag,applyMacImmutable,restoredCopyUndoFingerprint,restoreMacImmutableHistory};
