@@ -9,7 +9,7 @@ const LABELS={
 };
 const groupNames={all:'所有条件（AND）',any:'任一条件（OR）',none:'无条件命中（NONE）'};
 const hasTreeConfig=rule=>Object.hasOwn(rule,'conditionVersion')||Object.hasOwn(rule,'conditionTree');
-const leafCost=key=>(key==='nameRegex'||key==='baseNameRegex')?'regex':['contentContains','contentNotContains','contentEmpty'].includes(key)?'content':(key==='childCount'||key==='fileKind'||key==='imageDimension'||['downloadHost','downloadPath','macDownloadHost','macDownloadPath','mailHeaderFrom'].includes(key)||key.startsWith('macFinder')||key.startsWith('macLastUsed')||key.startsWith('windowsRecentRecord')||key.startsWith('local')||key.startsWith('firstSeen')||key.startsWith('lastSuccess'))?'structure':'metadata';
+const leafCost=key=>(key==='nameRegex'||key==='baseNameRegex')?'regex':['contentContains','contentNotContains','contentEmpty'].includes(key)?'content':(key==='childCount'||key==='fileKind'||key==='imageDimension'||key==='audioProperty'||['downloadHost','downloadPath','macDownloadHost','macDownloadPath','mailHeaderFrom'].includes(key)||key.startsWith('macFinder')||key.startsWith('macLastUsed')||key.startsWith('windowsRecentRecord')||key.startsWith('local')||key.startsWith('firstSeen')||key.startsWith('lastSuccess'))?'structure':'metadata';
 function schemaError(message,nodePath='root'){
   return Object.assign(new Error('复合条件结构无效：'+message+'（'+nodePath+'）'),{code:'RULE_SCHEMA_INVALID',nodePath});
 }
@@ -38,6 +38,7 @@ function validateConditionTree(rule,{validateRegex=null}={}){
     if(rule.action==='trash'&&key==='childCount'&&value?.scope==='recursive')throw schemaError('递归计数条件不允许直接触发回收站，先使用安全复制或移动核对',nodePath);
     if(rule.action==='trash'&&key.startsWith('macFinder'))throw schemaError('Finder可变属性不能直接触发回收站，先使用安全复制或移动核对',nodePath);
     if(rule.action==='trash'&&key==='fileKind')throw schemaError('文件头签名不代表完整内容，不允许直接触发回收站',nodePath);
+    if(rule.action==='trash'&&key==='audioProperty')throw schemaError('音频容器属性不能证明完整内容，不允许直接触发回收站',nodePath);
     if(rule.action==='trash'&&key==='imageDimension')throw schemaError('图片头部尺寸不代表完整内容，不允许直接触发回收站',nodePath);
     if(rule.action==='trash'&&key==='customPredicate')throw schemaError('自定义表达式不允许直接触发回收站，先使用安全复制或移动核对',nodePath);
     if(key==='customPredicate'){try{require('./custom-predicate').compile(value);}catch(error){throw schemaError(error.message,nodePath);}}

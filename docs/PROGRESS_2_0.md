@@ -205,3 +205,6 @@ bb95f28f2ceaa450ff36b94ecd9f77639a375d85 的四架构各581项零失败（Window
 
 - 12/27 15:00：6abe054 同一提交 Windows 586/551/0/35、Intel合计586/562/0/24、ARM586/562/0/24、Linux586/561/0/25；61故障逐名全过、X17真实接收与目录保护通过。X26真实透传在Intel 7.88秒、ARM 5.83秒通过（输出1项、完成1动作），两种Mac真实原生包通过；Windows此前24fdff9e覆盖安装通过。Intel源/包P95 133.9/148ms，主题切换单项最大444.3ms（不将整体P95当作每个交互）；原生包未正式发布。
 - C08安全补强：绑定规则扫描原始精确版本与读取前后身份；拒绝同步保护/仅在线路径，检查真实父目录链并在返回前复检，避免同inode父目录替身；Windows Recent十秒缓存绑定原始根及父目录证据，实际目录更新必须重扫，链接替身拒绝读取。新增本机真实文件系统修改/链接/缓存替换测试和Windows原生实际Shell Link旧缓存阻断测试。待新候选四架构。
+
+- 12/27 15:30：fbc4ac2 四架构同一候选588项零失败且逐名61项故障通过，Windows实际旧缓存拒绝、覆盖安装保留历史，双Mac真实Automator和原生包、Linux实际原生包通过。Intel源/包P95 133.8/134.8ms（独立最大视口220.1ms，主题最大328.5ms，不能声称每个视口满足200ms）；ARM 82.3/68.1、Linux 50.5/50.4、Windows47.8。
+- C20新增只读音频容器属性：时长（毫秒向下取整）、采样率Hz、声道数、位深bit；支持常见PCM和32位浮点RIFF WAV、原生FLAC STREAMINFO（声明值，未解码）。读取上限4096字节/128有界元数据头，跳过音频数据、未知/异常/多data或wavl、原始文件/父目录变动和系统同步保护路径阻断；不能直接回收，失败不得落入后续规则。原有生成的WAV/FLAC静音样本由系统ffprobe独立核对150ms、8000Hz、单声道16bit，3项本机真实worker专项通过；原生源/包实际预览、精确复制及未知拒绝新增门禁。规范：[Microsoft RIFF](https://learn.microsoft.com/en-us/windows/win32/xaudio2/resource-interchange-file-format--riff-)、[WAVEFORMATEX](https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatex)、[FLAC RFC 9639](https://www.rfc-editor.org/rfc/rfc9639.html)。

@@ -19,6 +19,7 @@ module.exports=process.env.SHI_NIAN_SERVICE_WORKER==='1'?{...native,lstat:requir
   macFinderMetadata:(file,key,value)=>service.call('macFinderMetadata',[file,key,value]),
   macDownloadOrigin:(file,value,withPath)=>service.call('macDownloadOrigin',[file,value,withPath]),
   sniffKind:(file,expected=null)=>service.call('sniffKind',[file,expected]),
+  audioProperties:(file,expected)=>service.call('audioProperties',[file,expected]),
   imageDimensions:(file,expected)=>service.call('imageDimensions',[file,expected]),
   zipArtifact:(type,input,output,progress)=>service.call('zipArtifact',[type,input,output],{timeout:120000,progress}),
   scanNameReview:(...args)=>service.call('scanNameReview',args),

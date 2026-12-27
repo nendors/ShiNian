@@ -340,6 +340,19 @@ app.whenReady().then(async()=>{
     if(!dimensionPreview.some(r=>r.source===tiffBad&&r.error)||!dimensionResults.some(r=>r.source===tiffBad&&r.error)||!(await fs.readFile(tiffBad)).equals(ambiguous))throw Error('Ambiguous TIFF was not safely blocked');
     console.log('BMP AND TIFF DIMENSION PREVIEW COPY AND AMBIGUITY REFUSAL PASS');
     console.log('LOCAL IMAGE DIMENSION CONDITION PREVIEW COPY AND UNKNOWN REFUSAL PASS');
+    const audioSource=path.join(folder,'audio-properties-source'),audioDest=path.join(folder,'audio-properties-archive');await fs.mkdir(audioSource);
+    const audioFixtures=require('../fixtures/synthetic-media.cjs'),audioFiles=['silence.wav','silence.flac'];for(const name of audioFiles)await fs.writeFile(path.join(audioSource,name),audioFixtures[name]);
+    const audioUnknown=path.join(audioSource,'invalid.wav');await fs.writeFile(audioUnknown,audioFixtures['silence.mp3']);
+    const audioRule={id:'desktop-audio-properties',name:'音频容器属性实际验收',enabled:true,kind:'any',sources:[audioSource],destination:audioDest,grouping:'year',action:'copy',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[...Object.entries({durationMs:150,sampleRate:8000,channels:1,bitDepth:16}).map(([axis,value])=>({type:'condition',key:'audioProperty',value:{axis,op:'eq',value}}))]}};
+    await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(audioRule)+'],paused:true})');
+    const audioPreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-audio-properties')");
+    if(await fs.stat(audioDest).then(()=>true,()=>false)||!audioPreview.some(r=>r.source===audioUnknown&&r.error))throw Error('Audio property preview altered destination or accepted unsupported container');
+    const audioResult=await main.webContents.executeJavaScript("api.scan(false,'desktop-audio-properties')");
+    for(const name of audioFiles){const input=path.join(audioSource,name),pre=audioPreview.find(r=>r.source===input),out=audioResult.find(r=>r.source===input);
+      if(pre?.ruleEvidence?.rules?.[0]?.checks?.filter(c=>c.key==='audioProperty'&&c.passed===true).length!==4||!out?.target||out.error||out.skipped||!(await fs.readFile(out.target)).equals(audioFixtures[name])||!(await fs.readFile(input)).equals(audioFixtures[name]))throw Error('Real audio metadata preview or exact-byte copy failed');}
+    if(!audioResult.some(r=>r.source===audioUnknown&&r.error)||!(await fs.readFile(audioUnknown)).equals(audioFixtures['silence.mp3']))throw Error('Unsupported audio was not blocked safely');
+    console.log('LOCAL AUDIO WAV FLAC FOUR PROPERTIES PREVIEW COPY AND UNKNOWN REFUSAL PASS');
+
     // Actual local native application receipt: approval uses the normal picker
     // IPC, preview cannot launch it, and the external process writes the
     // archived synthetic bytes and path independently. Production histories
