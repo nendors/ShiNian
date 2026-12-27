@@ -11,7 +11,7 @@ async function registeredSource(file,expected,query,fail){
  const parents=await checkedParent(file),before=await lstatExact(file);
  if(!before.isFile()||before.isSymbolicLink()||!hasExactIdentity(expected)||!hasExactIdentity(before)||!['sizeExact','mtimeNsExact','ctimeNsExact'].every(k=>typeof expected[k]==='string'&&typeof before[k]==='string')||!sameRevision(expected,before))throw fail('不是已核验普通文件或原修订已变化');
  if((await cloud.findOnlineOnly([file],{strictRoots:roots})).has(file))throw fail('仅在线文件不参与');
- const result=await query(extension(file,fail));
+ const lower=extension(file,fail),raw=path.extname(file).slice(1);const result=await query(lower,raw);
  await recheck(parents);if(!sameRevision(before,await lstatExact(file)))throw fail('查找期间文件变化');
  return result;
 }

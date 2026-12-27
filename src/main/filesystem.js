@@ -25,6 +25,7 @@ module.exports=process.env.SHI_NIAN_SERVICE_WORKER==='1'?{...native,lstat:requir
   imageDimensions:(file,expected)=>service.call('imageDimensions',[file,expected]),
   macDeclaredType:(file,value,expected)=>service.call('macDeclaredType',[file,value,expected]),
   windowsDeclaredMime:(file,value,expected)=>service.call('windowsDeclaredMime',[file,value,expected]),
+  linuxDeclaredMime:(file,value,expected)=>service.call('linuxDeclaredMime',[file,value,expected]),
   zipArtifact:(type,input,output,progress)=>service.call('zipArtifact',[type,input,output],{timeout:120000,progress}),
   scanNameReview:(...args)=>service.call('scanNameReview',args),
   scanSmartFolder:(root,recursive,protectedRoots,privateRoots,identity)=>service.call('scanSmartFolder',[root,recursive,protectedRoots,privateRoots,identity]),

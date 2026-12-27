@@ -420,6 +420,18 @@ app.whenReady().then(async()=>{
       if(!mimeDone?.target||mimeDone.error||mimeDone.skipped||!(await fs.readFile(mimeDone.target)).equals(mimeBytes)||!(await fs.readFile(mimeText)).equals(mimeBytes)||!mimeRun.some(r=>r.source===mimeUnknown&&r.error)||await fs.readFile(mimeUnknown,'utf8')!=='unregistered')throw Error('Native Windows registered MIME rule did not preserve both synthetic originals');
       console.log('WINDOWS REGISTERED MIME FAMILY PREVIEW VERIFIED COPY AND UNKNOWN REFUSAL PASS');
     }
+    if(process.platform==='linux'){
+      const linuxMimeSource=path.join(folder,'linux-registered-mime-source'),linuxMimeDest=path.join(folder,'linux-registered-mime-archive');await fs.mkdir(linuxMimeSource);
+      const linuxMimeText=path.join(linuxMimeSource,'synthetic.TXT'),linuxMimeUnknown=path.join(linuxMimeSource,'unknown.shinian-unregistered-9f7a2'),linuxMimeBytes=Buffer.from('%PDF-1.4 synthetic not real document');
+      await fs.writeFile(linuxMimeText,linuxMimeBytes);await fs.writeFile(linuxMimeUnknown,'unregistered');
+      const linuxMimeRule={id:'desktop-linux-registered-mime',name:'Linux登记MIME验收',enabled:true,kind:'any',sources:[linuxMimeSource],destination:linuxMimeDest,grouping:'year',action:'copy',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'linuxDeclaredMime',value:{mime:'text/*'}}]}};
+      await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(linuxMimeRule)+'],paused:true})');
+      const linuxMimePreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-linux-registered-mime')");
+      if(!linuxMimePreview.some(r=>r.source===linuxMimeText&&r.ruleEvidence?.rules?.[0]?.checks?.some(c=>c.key==='linuxDeclaredMime'&&c.passed===true&&c.detail.includes('text/plain')))||!linuxMimePreview.some(r=>r.source===linuxMimeUnknown&&r.error)||await fs.stat(linuxMimeDest).then(()=>true,()=>false))throw Error('Native Linux registered MIME preview failed or unknown matched');
+      const linuxMimeRun=await main.webContents.executeJavaScript("api.scan(false,'desktop-linux-registered-mime')"),linuxMimeDone=linuxMimeRun.find(r=>r.source===linuxMimeText);
+      if(!linuxMimeDone?.target||linuxMimeDone.error||linuxMimeDone.skipped||!(await fs.readFile(linuxMimeDone.target)).equals(linuxMimeBytes)||!(await fs.readFile(linuxMimeText)).equals(linuxMimeBytes)||!linuxMimeRun.some(r=>r.source===linuxMimeUnknown&&r.error)||await fs.readFile(linuxMimeUnknown,'utf8')!=='unregistered')throw Error('Native Linux registered MIME rule did not preserve both synthetic originals');
+      console.log('LINUX REGISTERED MIME FAMILY PREVIEW VERIFIED COPY AND UNKNOWN REFUSAL PASS');
+    }
 
     const descSource=path.join(folder,'recursive-count-source'),descInput=path.join(descSource,'packet'),descDest=path.join(folder,'recursive-count-archive');
     await fs.mkdir(path.join(descInput,'nested'),{recursive:true});await fs.writeFile(path.join(descInput,'a.txt'),'recursive one');await fs.writeFile(path.join(descInput,'nested','b.txt'),'recursive two');

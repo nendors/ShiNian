@@ -4,17 +4,16 @@
 // remote registry, Shell association launch or registry modification.
 const path=require('node:path'),{execFile}=require('node:child_process'),run=require('node:util').promisify(execFile);
 const {lstatExact}=require('./exact-stat'),{sameRevision,hasExactIdentity}=require('./safe-install'),source=require('./registered-type-source');
-const fail=msg=>source.error('Windows系统登记MIME',msg),TOKEN='[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,62}',EXACT=new RegExp('^'+TOKEN+'/'+TOKEN+'$'),FAMILY=new RegExp('^'+TOKEN+'/\\*$');
-function validRule(v){return v&&typeof v==='object'&&!Array.isArray(v)&&typeof v.mime==='string'&&v.mime.length<=127&&(EXACT.test(v.mime)||FAMILY.test(v.mime));}
+const fail=msg=>source.error('Windows系统登记MIME',msg),{isMime,validRule,matches}=require('./registered-mime-value');
 function parseReceipt(text,ext){
  if(typeof text!=='string'||text.length>4096||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(ext))throw fail('登记回执无效');
  const rows=text.replace(/^\uFEFF/,'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
  if(rows.length!==2||rows[0].toLowerCase()!=='hkey_classes_root\\.'+ext)throw fail('登记回执与所查扩展名不一致');
  const m=/^Content Type\s+REG_SZ\s+(\S+)$/i.exec(rows[1]);
- if(!m||!EXACT.test(m[1]))throw fail('登记MIME缺失或不是单一明确字符串');
+ if(!m||!isMime(m[1]))throw fail('登记MIME缺失或不是单一明确字符串');
  return m[1].toLowerCase();
 }
-function matches(actual,value){if(!EXACT.test(actual)||!validRule(value))throw fail('无效登记类型');const wanted=value.mime.toLowerCase(),type=actual.toLowerCase();return wanted.endsWith('/*')?type.split('/')[0]===wanted.split('/')[0]:type===wanted;}
+
 async function read(file,value,expected){
  if(process.platform!=='win32')throw fail('此登记来源仅适用于真实Windows');
  if(!validRule(value))throw fail('无效的MIME类型条件');
