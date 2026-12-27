@@ -105,6 +105,8 @@ on:
       - 'tests/unit/native-readonly.test.js'
       - 'tests/unit/rule-sync.test.js'
       - 'tests/desktop/smoke.cjs'
+      - 'src/main/mac-registered-type.js'
+      - 'tests/unit/mac-registered-type.test.js'
   workflow_dispatch:
   workflow_call:
 permissions:

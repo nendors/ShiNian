@@ -100,6 +100,8 @@ on:
       - 'src/main/workflow-runner.js'
       - 'tests/unit/native-readonly.test.js'
       - 'tests/unit/rule-sync.test.js'
+      - 'src/main/mac-registered-type.js'
+      - 'tests/unit/mac-registered-type.test.js'
   workflow_dispatch:
 permissions:
   contents: read

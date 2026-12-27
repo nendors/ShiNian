@@ -224,6 +224,7 @@ module.exports={
   videoProperties:(file,expected)=>require('./video-properties').readProperties(file,expected),
   audioProperties:(file,expected)=>require('./audio-properties').readProperties(file,expected),
   imageDimensions:(file,expected)=>require('./image-dimensions').readDimensions(file,expected),
+  macDeclaredType:(file,value,expected)=>require('./mac-registered-type').read(file,value,expected),
   zipArtifact:(type,input,output,progress)=>{const zip=require('./secure-zip');if(type==='zip')return zip.createZip(input,output,progress);if(type==='unzip')return zip.extractZip(input,output,progress);throw Error('无效ZIP动作');},
   scanNameReview:(folder,recursive,protectedRoots,privateRoots,progress)=>require('./name-scan').scanNameReview(folder,recursive,protectedRoots,privateRoots,progress),
   scanSmartFolder:(folder,recursive,protectedRoots,privateRoots,identity,progress)=>require('./name-scan').scanNameReview(folder,recursive,protectedRoots,privateRoots,progress,identity),

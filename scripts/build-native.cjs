@@ -16,6 +16,7 @@ if(platform==='darwin'){
  compile('macos','set-birthtime','set-birthtime.c','/usr/bin/xcrun',args);
  compile('macos','finder-alias','finder-alias.m','/usr/bin/xcrun',[...args,'-fobjc-arc','-Wno-deprecated-declarations','-framework','Foundation']);
  compile('macos','hidden-extension','hidden-extension.m','/usr/bin/xcrun',[...args,'-fobjc-arc','-framework','Foundation']);
+ compile('macos','registered-type','registered-type.m','/usr/bin/xcrun',[...args,'-fobjc-arc','-framework','Foundation','-framework','UniformTypeIdentifiers']);
  compile('macos','automator-runner','automator-runner.m','/usr/bin/xcrun',[...args,'-fobjc-arc','-Wno-deprecated-declarations','-framework','Foundation','-framework','Automator']);
  compile('posix','xattr-helper','xattrs.c','/usr/bin/xcrun',args);
 }else if(platform==='linux'){

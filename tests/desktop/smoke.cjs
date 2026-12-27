@@ -396,6 +396,18 @@ app.whenReady().then(async()=>{
     const kindResults=await main.webContents.executeJavaScript("api.scan(false,'desktop-file-kind-proof')"),kindResult=kindResults.find(r=>r.source===kindGood);
     if(!kindResult?.target||kindResult.error||kindResult.skipped||!(await fs.readFile(kindResult.target)).equals(kindBytes)||!(await fs.readFile(kindGood)).equals(kindBytes)||!kindResults.some(r=>r.source===kindBad&&r.error)||await fs.readFile(kindBad,'utf8')!=='synthetic unknown bytes')throw Error('Actual file kind rule did not leave verified sources');
     console.log('LOCAL FILE KIND SIGNATURE PREVIEW COPY AND UNKNOWN REFUSAL PASS');
+    if(process.platform==='darwin'){
+      const declaredSource=path.join(folder,'declared-type-source'),declaredDest=path.join(folder,'declared-type-archive');await fs.mkdir(declaredSource);
+      const declaredImage=path.join(declaredSource,'synthetic.jpg'),declaredUnknown=path.join(declaredSource,'unknown.shinian-unregistered-9f7a2'),declaredText=path.join(declaredSource,'synthetic.txt');
+      await fs.writeFile(declaredImage,'synthetic bytes not JPEG');await fs.writeFile(declaredUnknown,'unknown registration');await fs.writeFile(declaredText,'text not image');
+      const declaredRule={id:'desktop-mac-declared-type',name:'系统登记类型验收',enabled:true,kind:'any',sources:[declaredSource],destination:declaredDest,grouping:'year',action:'copy',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'macDeclaredType',value:{identifier:'public.image',match:'conforms'}}]}};
+      await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(declaredRule)+'],paused:true})');
+      const declaredPreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-mac-declared-type')");
+      if(!declaredPreview.some(r=>r.source===declaredImage&&r.ruleEvidence?.rules?.[0]?.checks?.some(c=>c.key==='macDeclaredType'&&c.passed===true&&c.detail.includes('public.jpeg')))||!declaredPreview.some(r=>r.source===declaredUnknown&&r.error)||await fs.stat(declaredDest).then(()=>true,()=>false))throw Error('Actual macOS registered type preview failed or unknown matched');
+      const declaredRun=await main.webContents.executeJavaScript("api.scan(false,'desktop-mac-declared-type')"),declaredDone=declaredRun.find(r=>r.source===declaredImage);
+      if(!declaredDone?.target||declaredDone.error||declaredDone.skipped||await fs.readFile(declaredDone.target,'utf8')!=='synthetic bytes not JPEG'||await fs.readFile(declaredImage,'utf8')!=='synthetic bytes not JPEG'||!declaredRun.some(r=>r.source===declaredUnknown&&r.error)||await fs.readFile(declaredUnknown,'utf8')!=='unknown registration'||declaredRun.some(r=>r.source===declaredText&&r.target&&!r.skipped&&!r.error))throw Error('Registered type classification copied wrong file or changed source');
+      console.log('MAC REGISTERED UTI HIERARCHY PREVIEW VERIFIED COPY AND UNKNOWN REFUSAL PASS');
+    }
 
     const descSource=path.join(folder,'recursive-count-source'),descInput=path.join(descSource,'packet'),descDest=path.join(folder,'recursive-count-archive');
     await fs.mkdir(path.join(descInput,'nested'),{recursive:true});await fs.writeFile(path.join(descInput,'a.txt'),'recursive one');await fs.writeFile(path.join(descInput,'nested','b.txt'),'recursive two');

@@ -24,3 +24,6 @@ src/main/platform/macos/hidden-extension.tmp-*
 
 src/main/platform/macos/automator-runner
 src/main/platform/macos/automator-runner.tmp-*
+
+src/main/platform/macos/registered-type
+src/main/platform/macos/registered-type.tmp-*

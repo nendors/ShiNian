@@ -6,7 +6,7 @@ const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('no
 const roots=['src','tests','scripts','docs','assets','licenses','.github'];
 const top=['README.md','CHANGELOG.md','CONTRIBUTING.md','LICENSE.md','THIRD_PARTY_NOTICES.md','package.json','package-lock.json','electron-builder.config.cjs','vite.config.mjs','.nvmrc','.editorconfig','.gitattributes','.gitignore'];
 const slash=p=>p.split(path.sep).join('/');
-const allowedGenerated=p=>/^src\/main\/platform\/(macos|posix)\/(rename-exclusive|xattr-helper|set-birthtime|finder-alias|hidden-extension|automator-runner)(?:\.tmp-.*)?$/.test(p);
+const allowedGenerated=p=>/^src\/main\/platform\/(macos|posix)\/(rename-exclusive|xattr-helper|set-birthtime|finder-alias|hidden-extension|automator-runner|registered-type)(?:\.tmp-.*)?$/.test(p);
 const forbidden=p=>/(?:^|\/)(?:node_modules|dist|renderer-dist|artifacts|\.git|\.codex|\.agents|\.aws|\.venv)(?:\/|$)/i.test(p)||/(?:^|\/)(?:\.env(?:\..*)?|settings\.json|name-learning\.json|credentials\.json|\.public-manifest\.json|\.DS_Store|Thumbs\.db)$/i.test(p)||/\.(?:log|sqlite(?:3)?(?:-wal|-shm)?|db|pem|pfx|p12|key|exe|dmg|AppImage)$/i.test(p)||allowedGenerated(p);
 function stagedPaths(root){
  const result=top.filter(p=>fs.existsSync(path.join(root,p)));

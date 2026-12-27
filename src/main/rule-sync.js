@@ -13,7 +13,7 @@ function validId(id){return typeof id==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(
 // execution/desktop/media permission, or bound upload profile as authority.
 const LOCAL_AUTHORITY=new Set(['script','javascript','appleScript','macShortcut','automator','openWith','openDefault','reveal','finderMetadata','nativeReadonly','hiddenExtension','webdav','sftp','ftps','mediaLibrary']);
 const hasLocalAuthority=rule=>Boolean(rule?.script||rule?.workflow?.some(s=>LOCAL_AUTHORITY.has(s?.type)));
-const VALUE_FIELDS={
+const VALUE_FIELDS={macDeclaredType:['identifier','match'],
  age:['days','basis'],ageMax:['days','basis'],dateRange:['basis','from','to'],weekday:['basis','days'],currentWindow:['days','start','end'],depth:['op','value'],childCount:['op','kind','value','includeHidden','scope'],nativeLock:['provider','blocked'],imageDimension:['axis','op','value'],audioProperty:['axis','op','value'],videoProperty:['axis','op','value'],downloadHost:['field','host','includeSubdomains'],downloadPath:['field','host','includeSubdomains','scheme','pathname','match'],macDownloadHost:['host','includeSubdomains'],macDownloadPath:['host','includeSubdomains','scheme','pathname','match']
 };
 function portableValue(key,value){
