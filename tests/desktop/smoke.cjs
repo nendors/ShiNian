@@ -340,6 +340,28 @@ app.whenReady().then(async()=>{
     if(!dimensionPreview.some(r=>r.source===tiffBad&&r.error)||!dimensionResults.some(r=>r.source===tiffBad&&r.error)||!(await fs.readFile(tiffBad)).equals(ambiguous))throw Error('Ambiguous TIFF was not safely blocked');
     console.log('BMP AND TIFF DIMENSION PREVIEW COPY AND AMBIGUITY REFUSAL PASS');
     console.log('LOCAL IMAGE DIMENSION CONDITION PREVIEW COPY AND UNKNOWN REFUSAL PASS');
+    // Actual local native application receipt: approval uses the normal picker
+    // IPC, preview cannot launch it, and the external process writes the
+    // archived synthetic bytes and path independently. Production histories
+    // still correctly describe arbitrary external opens as unverified.
+    const {createReceiptApp,waitForReceipt}=require('../fixtures/native-open-receipt.cjs');
+    const receiver=await createReceiptApp(folder),receiptSource=path.join(folder,'receipt-source'),receiptDest=path.join(folder,'receipt-archive');await fs.mkdir(receiptSource);
+    const receiptInput=path.join(receiptSource,'synthetic image.png'),receiptBytes=require('../fixtures/synthetic-media.cjs')['solid.png'];await fs.writeFile(receiptInput,receiptBytes);
+    const originalReceiptPicker=dialog.showOpenDialog;let receiptApproval;
+    try{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[receiver.application]});receiptApproval=await main.webContents.executeJavaScript('api.applicationPick()');}finally{dialog.showOpenDialog=originalReceiptPicker;}
+    if(receiptApproval?.path!==receiver.application||!(/^[0-9a-f]{64}$/.test(receiptApproval.sha256)))throw Error('Actual selected application approval missing');
+    const receiptRule={id:'desktop-open-receipt',name:'本机指定应用独立回执',enabled:true,kind:'any',sources:[receiptSource],destination:receiptDest,grouping:'year',action:'copy',workflowVersion:1,workflow:[{id:'receiver',type:'openWith',application:receiptApproval,confirmExternal:true}]};
+    await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(receiptRule)+'],paused:true})');
+    const receiptPreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-open-receipt')");
+    if(!receiptPreview.some(r=>r.source===receiptInput&&r.workflowPlan?.preview?.[0]?.applicationPreview?.application?.sha256===receiptApproval.sha256)||await fs.stat(receiver.receipt).then(()=>true,()=>false)||await fs.stat(receiptDest).then(()=>true,()=>false))throw Error('Actual native receiver preview launched or wrote files');
+    const receiptResult=(await main.webContents.executeJavaScript("api.scan(false,'desktop-open-receipt')")).find(r=>r.source===receiptInput);
+    if(receiptResult?.workflowStatus!=='completed'||receiptResult.workflowSteps?.[1]?.desktopRequest!=='submitted'||receiptResult.workflowSteps?.[1]?.applicationOpened!=='unverified')throw Error('Actual native receiver workflow did not record submitted external effect '+JSON.stringify(receiptResult));
+    await waitForReceipt(receiver,receiptResult.target,receiptBytes);
+    if(!(await fs.readFile(receiptInput)).equals(receiptBytes)||!(await fs.readFile(receiptResult.target)).equals(receiptBytes))throw Error('Actual native receiver modified original or archive');
+    const repeatReceipt=(await main.webContents.executeJavaScript("api.scan(false,'desktop-open-receipt')")).find(r=>r.source===receiptInput);
+    if(repeatReceipt?.workflowStatus!=='already-done')throw Error('Actual selected app workflow replayed instead of using durable completion state');
+    console.log('NATIVE SELECTED APPLICATION INDEPENDENT DOCUMENT RECEIPT PASS');
+
     const kindSource=path.join(folder,'kind-proof-source'),kindDest=path.join(folder,'kind-proof-archive');await fs.mkdir(kindSource);
     const kindGood=path.join(kindSource,'valid.bin'),kindBad=path.join(kindSource,'unknown.gz'),kindBytes=require('node:zlib').gzipSync(Buffer.from('synthetic fixture only'));
     await fs.writeFile(kindGood,kindBytes);await fs.writeFile(kindBad,'synthetic unknown bytes');

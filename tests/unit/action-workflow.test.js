@@ -260,12 +260,13 @@ test('actual macOS Finder alias action generates a native bookmark that resolves
  assert.equal(await fs.readFile(previous,'utf8'),'workflow content');assert.equal(await fs.readFile(f.source,'utf8'),'workflow content');
 });
 
-test('Linux real explicitly selected application is previewed without effects and submitted once after archive', {skip:process.platform!=='linux'}, async t=>{
+test('Linux real explicitly selected application is previewed without effects and independently receives the archived bytes once', {skip:process.platform!=='linux'}, async t=>{
  const f=await fixture(t,'copy','example.png'),bytes=require('../fixtures/synthetic-media.cjs')['solid.png'];await fs.writeFile(f.source,bytes);
- const {snapshotApplication}=require('../../src/main/open-application'),proof=await snapshotApplication(await fs.realpath('/usr/bin/true'));
+ const {createReceiptApp,waitForReceipt}=require('../fixtures/native-open-receipt.cjs'),native=await createReceiptApp(f.root);
+ const {snapshotApplication}=require('../../src/main/open-application'),proof=await snapshotApplication(native.application);
  f.rule.workflow=[{id:'specific',type:'openWith',application:proof.application,confirmExternal:true}];
- const [p]=await f.run(true,async()=>assert.fail('preview persists'));assert.equal(p.workflowPlan.preview[0].applicationPreview.application.sha256,proof.application.sha256);await assert.rejects(fs.access(f.destination));
- const [r]=await f.run();assert.equal(r.workflowStatus,'completed');assert.equal(r.workflowSteps[1].desktopRequest,'submitted');assert.equal(r.workflowSteps[1].applicationOpened,'unverified');assert.deepEqual(await fs.readFile(r.target),bytes);assert.deepEqual(await fs.readFile(f.source),bytes);
+ const [p]=await f.run(true,async()=>assert.fail('preview persists'));assert.equal(p.workflowPlan.preview[0].applicationPreview.application.sha256,proof.application.sha256);await assert.rejects(fs.access(f.destination));await assert.rejects(fs.access(native.receipt));
+ const [r]=await f.run();assert.equal(r.workflowStatus,'completed');assert.equal(r.workflowSteps[1].desktopRequest,'submitted');assert.equal(r.workflowSteps[1].applicationOpened,'unverified');await waitForReceipt(native,r.target,bytes);assert.deepEqual(await fs.readFile(r.target),bytes);assert.deepEqual(await fs.readFile(f.source),bytes);
  assert.equal((await f.run())[0].workflowStatus,'already-done');
 });
 
