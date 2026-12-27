@@ -28,12 +28,12 @@
 
 ## 安全试用 2.0 开发候选
 
-截至 2026-12-27 22:00（北京时间），提交 `4c7a7a5` 的四架构候选各 621 项测试均零失败（含各平台专属跳过），61 项实际故障用例逐项通过；Windows 实际覆盖升级、历史保留与登记MIME验证通过，macOS 两架构和 Linux 实际安装包验证通过。三平台系统登记类型测试、双Mac锁定恢复与撤销及四架构规则同步通过；正式发布仍需同一冻结版本完整长时、外部环境及全功能验收，不冒充正式。
+截至 2026-12-28 00:30（北京时间），冻结提交 `294dd9fc` 四架构各621项测试复验零失败（含平台专属跳过，Windows首次一个近期记录测试失败后原提交复验通过），61项真实故障逐项通过。Windows实际覆盖升级、历史保留与登记MIME验证，通过两Mac及Linux实际安装包验证。真实两小时长测7204秒、初始10000文件、480事务/960输出、11次重启、120轮登记MIME真实核验、零错误与校准差异。[长测证据](https://github.com/nendors/ShiNian/actions/runs/52120018359/artifacts/17986447370)。这仍是开发候选，下一提交的测试修正及正式同次CI、外部环境及全部功能验收未完成。
 
-- [Windows x64](https://github.com/nendors/ShiNian/actions/runs/52115887353/artifacts/17979146923)
-- [macOS Intel](https://github.com/nendors/ShiNian/actions/runs/52115887321/artifacts/17980460292)
-- [macOS Apple Silicon](https://github.com/nendors/ShiNian/actions/runs/52115887321/artifacts/17978554827)
-- [Linux x64](https://github.com/nendors/ShiNian/actions/runs/52115887321/artifacts/17979200854)
+- [Windows x64](https://github.com/nendors/ShiNian/actions/runs/52120018360/artifacts/17981011874)
+- [macOS Intel](https://github.com/nendors/ShiNian/actions/runs/52120018368/artifacts/17980887034)
+- [macOS Apple Silicon](https://github.com/nendors/ShiNian/actions/runs/52120018368/artifacts/17980656907)
+- [Linux x64](https://github.com/nendors/ShiNian/actions/runs/52120018368/artifacts/17979809102)
 
 这些是同一候选提交的 Actions 临时包，可能随保留期限过期；正式发行从 Releases 下载。试用前请按[安全试用指南](docs/TEST_CANDIDATE_2_0.md)备份独立用户数据目录，并使用复制出的合成样本。Mac 仅临时签名、未公证；Windows 未签名；Linux 在 Ubuntu 24.04 x64 真实验证。没有验证所有旧系统、特殊网络盘及真实同步客户端。
 

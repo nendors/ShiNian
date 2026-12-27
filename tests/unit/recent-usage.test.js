@@ -35,8 +35,15 @@ test('recent metadata rejects linked or replaced parent with unchanged leaf iden
  const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'shinian-recent-parent-'))),dir=path.join(root,'folder'),moved=path.join(root,'old-folder'),file=path.join(dir,'file.txt');
  t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));await fs.mkdir(dir);await fs.writeFile(file,'original');
  const {lstatExact}=require('../../src/main/exact-stat'),{sameObjectId}=require('../../src/main/safe-install');const before=await lstatExact(file);let calls=0;
- const provider=new RecentUsage({platform:'darwin',macProvider:async()=>{calls++;return before.birthtimeMs;}});
+ // Synthetic Spotlight metadata uses the fixture's exact (possibly fractional) NTFS birthtime.
+ // Anchor the injected clock to that same fixture instead of an unrelated wall-clock tick.
+ const fixtureNow=Math.ceil(before.birthtimeMs)+1000;
+ const provider=new RecentUsage({platform:'darwin',now:()=>fixtureNow,macProvider:async()=>{calls++;return before.birthtimeMs;}});
  assert.equal((await provider.lookup(file,'mac',before)).time,before.birthtimeMs);
+ const future=new RecentUsage({platform:'darwin',now:()=>fixtureNow,macProvider:async()=>fixtureNow+1});
+ await assert.rejects(future.lookup(file,'mac',before),/不存在可核验/);
+ const older=new RecentUsage({platform:'darwin',now:()=>fixtureNow,macProvider:async()=>before.birthtimeMs-1});
+ await assert.rejects(older.lookup(file,'mac',before),/不存在可核验/);
  await fs.writeFile(file,'modified');await assert.rejects(provider.lookup(file,'mac',before),/未变化/);assert.equal(calls,1);
  const revision=await lstatExact(file);provider.macProvider=async()=>{await fs.rename(dir,moved);await fs.symlink(moved,dir,process.platform==='win32'?'junction':'dir');return revision.birthtimeMs;};
  await assert.rejects(provider.lookup(file,'mac',revision));assert.ok(sameObjectId(revision,await lstatExact(file)));assert.equal(await fs.readFile(file,'utf8'),'modified');

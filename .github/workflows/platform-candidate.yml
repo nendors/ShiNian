@@ -113,6 +113,7 @@ on:
       - 'src/main/registered-mime-value.js'
       - 'src/main/linux-registered-mime.js'
       - 'tests/unit/linux-registered-mime.test.js'
+      - 'tests/unit/recent-usage.test.js'
       - 'scripts/soak-integrated.cjs'
       - 'scripts/validate-release-evidence.cjs'
       - 'tests/unit/release-evidence.test.js'
