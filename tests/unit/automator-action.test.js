@@ -18,7 +18,7 @@ test('real native macOS Automator framework executes a genuine synthetic pass-th
  const snap=await A.snapshotWorkflow(workflow),binding={path:workflow,sha256:snap.proof.sha256},input=await fs.stat(target,{bigint:true});let checked=0;
  const guard=async file=>{checked++;assert.equal(file,target);const now=await fs.lstat(file,{bigint:true});assert.equal(now.ino,input.ino);assert.equal(now.dev,input.dev);assert.equal(await fs.readFile(file,'utf8'),'synthetic');};
  const result=await A.runAutomator(binding,snap.proof,target,guard);assert.equal(checked,1);
- assert.equal(result.exitCode,0);assert.equal(result.outputCount,1);assert.equal(result.sha256,binding.sha256);assert.equal(result.output,undefined);assert.equal(await fs.readFile(target,'utf8'),'synthetic');assert.ok(A.samePlan(snap.proof,(await A.snapshotWorkflow(workflow)).proof));
+ assert.equal(result.exitCode,0);assert.equal(result.actionCount,1);assert.equal(result.outputCount,1);assert.equal(result.sha256,binding.sha256);assert.equal(result.output,undefined);assert.equal(await fs.readFile(target,'utf8'),'synthetic');assert.ok(A.samePlan(snap.proof,(await A.snapshotWorkflow(workflow)).proof));
  // A real staged package must not be handed to the native framework if
  // the exact caller evidence fails after staging, even for a trusted bundle.
  await assert.rejects(A.runAutomator(binding,snap.proof,target,async file=>{await fs.writeFile(file,'changed synthetic');await guard(file);}),/输入复核未通过，未调用原生工作流/);
@@ -30,6 +30,8 @@ test('Automator failure diagnostics are bounded categories and never expose work
  assert.match(A.nativeFailure({killed:true,signal:'SIGKILL',stderr:'private'}),/60秒/);
  assert.match(A.nativeFailure({code:'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',message:'private'}),/256KiB/);
  assert.match(A.nativeFailure({code:3,stderr:'private'}),/框架报告失败/);
+ assert.match(A.nativeFailure({code:4,stderr:'private'}),/完整动作完成回执/);
+ const incomplete=A.nativeFailure({code:4,stderr:'private\nincomplete|1|1|0\nother private'});assert.match(incomplete,/结束1，开始1，完成0/);assert.ok(!incomplete.includes('private'));
  assert.ok(!A.nativeFailure({message:'private'}).includes('private'));
 });
 
@@ -37,4 +39,10 @@ test('Automator rejects absent exact input guard or control characters before ac
  const root=await fixture(t),target=path.join(root,'archive.txt');
  await assert.rejects(A.runAutomator(null,null,target),/文件证据无效/);
  await assert.rejects(A.runAutomator(null,null,target+'\0',async()=>{}),/文件证据无效/);
+});
+
+test('Automator receipt requires completed native actions, supports genuine zero output but rejects incomplete or legacy success lines',()=>{
+ assert.deepEqual(A.parseNativeResult('ok|0|1'),{outputCount:0,actionCount:1});
+ assert.deepEqual(A.parseNativeResult('ok|2|3'),{outputCount:2,actionCount:3});
+ for(const line of ['ok|0','ok|1|0','ok|0|99999999999999999999','incomplete|1|1|0','ok|1|1\nprivate data','ok|-1|1'])assert.throws(()=>A.parseNativeResult(line),/动作完成证据/);
 });

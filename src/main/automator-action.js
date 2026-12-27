@@ -11,7 +11,18 @@ function nativeFailure(error){
  if(error?.killed&&error?.signal==='SIGKILL')return '原生执行超过60秒';
  if(error?.code===2)return '原生程序输入校验失败';
  if(error?.code===3)return 'Automator框架报告失败';
+ if(error?.code===4){
+  const lines=String(error.stderr||'').split(/\r?\n/),matches=lines.filter(line=>/^incomplete\|[01]\|\d{1,6}\|\d{1,6}$/.test(line));
+  if(matches.length===1){const [,finished,started,completed]=matches[0].split('|');return '原生工作流未返回完整动作完成回执（结束'+finished+'，开始'+started+'，完成'+completed+'）';}
+  return '原生工作流未返回完整动作完成回执';
+ }
  return '原生调用失败';
+}
+function parseNativeResult(output){
+ const m=/^ok\|(\d+)\|(\d+)$/.exec(output);
+ const outputCount=m?Number(m[1]):NaN,actionCount=m?Number(m[2]):NaN;
+ if(!Number.isSafeInteger(outputCount)||outputCount<0||!Number.isSafeInteger(actionCount)||actionCount<1)throw fail('未获得原生动作完成证据，保留私有工作流');
+ return {outputCount,actionCount};
 }
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const validBinding=v=>Boolean(v&&typeof v.path==='string'&&path.isAbsolute(v.path)&&path.resolve(v.path)===v.path&&path.extname(v.path).toLowerCase()==='.workflow'&&v.path.length<=4096&&!/[\x00-\x1f]/.test(v.path)&&typeof v.sha256==='string'&&/^[a-f0-9]{64}$/.test(v.sha256));
@@ -90,8 +101,8 @@ async function runAutomator(binding,expected,file,verifyInput){
  }
  try{output=(await run(helper,[stage.staged,file],{timeout:MAX_TIME,maxBuffer:MAX_OUTPUT,killSignal:'SIGKILL',env:environment()})).stdout.trim();}
  catch(error){throw Object.assign(fail(nativeFailure(error)+'，外部效果未确认；保留私有工作流，不自动重试'),{retainedTarget:stage.root});}
- const m=/^ok\|(\d+)$/.exec(output);if(!m)throw Object.assign(fail('未获得原生成功证据，保留私有工作流'),{retainedTarget:stage.root});
+ let evidence;try{evidence=parseNativeResult(output);}catch(error){throw Object.assign(error,{retainedTarget:stage.root});}
  try{await cleanupStage(stage);}catch(e){throw Object.assign(fail('原生工作流已返回，但清理私有工作流证据未确认，不自动重试'),{retainedTarget:stage.root});}
- return {sha256:snap.proof.sha256,exitCode:0,outputCount:Number(m[1]),externalEffects:true};
+ return {sha256:snap.proof.sha256,exitCode:0,...evidence,externalEffects:true};
 }
-module.exports={validBinding,snapshotWorkflow,samePlan,preflight,runAutomator,nativeFailure};
+module.exports={validBinding,snapshotWorkflow,samePlan,preflight,runAutomator,nativeFailure,parseNativeResult};
