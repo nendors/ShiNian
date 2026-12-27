@@ -52,6 +52,22 @@ test('version archive refuses newly occupied target, changed candidate and prote
  let p=await f.review.prepareArchive(c.comparisonId,'left',f.archive);await fs.writeFile(p.target,'competitor');await assert.rejects(f.review.confirmArchive(p.planId),/占用/);assert.equal(await fs.readFile(p.target,'utf8'),'competitor');assert.equal(await fs.readFile(f.old,'utf8'),'标题：归档方案\n第一版');
  p=await f.review.prepareArchive(c.comparisonId,'left',f.archive);await fs.writeFile(f.latest,'external changed');await assert.rejects(f.review.confirmArchive(p.planId),/变化/);assert.equal(await fs.readFile(f.old,'utf8'),'标题：归档方案\n第一版');assert.equal(f.saves(),0);
 });
+test('version archive refuses replacement of the previewed destination directory even when the target filename is still vacant',async t=>{
+ const f=await archiveFixture(t),c=await f.review.compare(f.oldId,f.newId),p=await f.review.prepareArchive(c.comparisonId,'left',f.archive),relocated=path.join(f.dir,'old-archive');
+ await fs.rename(f.archive,relocated);await fs.mkdir(f.archive);await fs.writeFile(path.join(f.archive,'unrelated.txt'),'other user file');
+ await assert.rejects(f.review.confirmArchive(p.planId),/目录身份已变化/);
+ assert.equal(await fs.readFile(f.old,'utf8'),'标题：归档方案\n第一版');assert.equal(await fs.readFile(f.latest,'utf8'),'标题：归档方案\n第二版');
+ assert.deepEqual(await fs.readdir(f.archive),['unrelated.txt']);assert.deepEqual(await fs.readdir(relocated),[]);assert.equal(f.saves(),0);
+});
+test('version comparison binds original ancestor identities even if both files keep their inode, bytes and revision',async t=>{
+ const f=await archiveFixture(t),c=await f.review.compare(f.oldId,f.newId),p=await f.review.prepareArchive(c.comparisonId,'left',f.archive),oldRoot=path.join(f.dir,'old-source');
+ const system=require('../../src/main/filesystem'),{signature}=require('../../src/shared/file-signature'),before=[signature(await system.lstat(f.old)),signature(await system.lstat(f.latest))];
+ await fs.rename(f.source,oldRoot);await fs.mkdir(f.source);await fs.rename(path.join(oldRoot,'a'),path.join(f.source,'a'));await fs.rename(path.join(oldRoot,'b'),path.join(f.source,'b'));
+ assert.deepEqual([signature(await system.lstat(f.old)),signature(await system.lstat(f.latest))],before);
+ await assert.rejects(f.review.confirmArchive(p.planId),/目录身份已变化/);
+ await assert.rejects(f.review.prepareArchive(c.comparisonId,'left',f.archive),/目录身份已变化/);
+ assert.equal(await fs.readFile(f.old,'utf8'),'标题：归档方案\n第一版');assert.equal(await fs.readFile(f.latest,'utf8'),'标题：归档方案\n第二版');assert.deepEqual(await fs.readdir(f.archive),[]);assert.equal(f.saves(),0);
+});
 test('same-object hardlinks are not treated as independent old versions for archiving',async t=>{
  const f=await archiveFixture(t);await fs.unlink(f.latest);await fs.link(f.old,f.latest);await f.names.rescan();
  const ids=f.review.list({scope:'selected',crossDirectory:true}).groups[0].items,c=await f.review.compare(ids.find(i=>i.file===f.old).id,ids.find(i=>i.file===f.latest).id);assert.equal(c.sameObject,true);await assert.rejects(f.review.prepareArchive(c.comparisonId,'left',f.archive),/同一文件对象/);

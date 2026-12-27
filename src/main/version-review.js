@@ -2,11 +2,11 @@
 const path=require('node:path'),{randomUUID}=require('node:crypto');
 const {pathKey}=require('../shared/path-key');
 const {signature}=require('../shared/file-signature');
-const {isRecoveryArtifact,sameIdentity,optionalStat}=require('./safe-install');
+const {isRecoveryArtifact,sameIdentity,hasExactIdentity,optionalStat}=require('./safe-install');
 const filesystem=require('./filesystem');
 const {pathPolicy,intersectsProtected,contains}=require('./sync-protection');
 const {findOnlineOnly,syncRoots}=require('./cloud-files');
-const {checkedParent,recheck,finalizeVerifiedCopy}=require('./verified-copy');
+const {checkedParent,finalizeVerifiedCopy}=require('./verified-copy');
 const {execute,availableTarget}=require('./organizer');
 const taskHistory=require('../shared/task-history');
 function familyHint(name){
@@ -62,6 +62,18 @@ function textDifferences(a,b,{leftTruncated=false,rightTruncated=false}={}){
   leftCount:m,rightCount:n,matched:common,removedCount:m-common,addedCount:n-common,
   similarity:Math.round(200*common/Math.max(1,m+n)),available:!!(m||n),limited:true,sampleTruncated:l.truncated||r.truncated};
 }
+// A version comparison/confirmation must refer to the same directory objects
+// as the user's original selection. Do not silently bind a fresh pathname if
+// another process moved the selected directory and recreated it in place.
+// Unrelated directory entry changes are allowed; the final target is checked
+// separately for collisions by the existing verified transaction.
+async function assertDirectoryChain(chain,fileSystem){
+ if(!Array.isArray(chain)||!chain.length)throw Error('目录选择凭证缺失，请重新比较或预览');
+ for(const {dir,st} of chain){
+  const current=await fileSystem.lstat(dir);
+  if(!hasExactIdentity(st)||!hasExactIdentity(current)||!current.isDirectory()||current.isSymbolicLink()||!sameIdentity(st,current)||typeof st.birthtimeNsExact==='string'&&st.birthtimeNsExact!==current.birthtimeNsExact)throw Error('原始目录身份已变化，请重新比较或预览；保留全部版本');
+ }
+}
 class VersionReview{
  constructor({history,recognizer,settings=()=>({}),fileSystem=filesystem,nameReview=null,saveHistory=async()=>{},broadcast=()=>{}}){Object.assign(this,{history,recognizer,settings,fileSystem,nameReview,saveHistory,broadcast});this.comparisons=new Map();this.plans=new Map();}
  roots(){return [...new Set([...(this.settings().syncProtectedRoots||[]),...syncRoots()])];}
@@ -77,9 +89,9 @@ class VersionReview{
  guardPath(file){if(!file||isRecoveryArtifact(file)||this.privateRoots().some(root=>contains(root,file))||intersectsProtected(file,this.roots()))throw Error('不移动同步保护、应用私有或恢复目录中的文件');}
  async assertEvidence(item){
   if(this.item(item.id).target!==item.file)throw Error('文件记录已变化，请重新比较');
-  this.guardPath(item.file);const parents=await checkedParent(item.file),st=await this.fileSystem.lstat(item.file);
+  this.guardPath(item.file);await assertDirectoryChain(item.parents,this.fileSystem);const st=await this.fileSystem.lstat(item.file);
   if(!st.isFile()||st.isSymbolicLink()||signature(st)!==item.revision||await this.fileSystem.fingerprint(item.file)!==item.hash)throw Error('文件内容或身份已变化，请重新比较');
-  await recheck(parents);if(signature(await this.fileSystem.lstat(item.file))!==item.revision)throw Error('核验期间文件变化');
+  await assertDirectoryChain(item.parents,this.fileSystem);if(signature(await this.fileSystem.lstat(item.file))!==item.revision)throw Error('核验期间文件变化');
  }
  async prepareArchive(comparisonId,side,folder){
   if(this.settings().versionReviewEnabled===false)throw Error('版本整理已关闭');
@@ -87,21 +99,25 @@ class VersionReview{
   if(c.sameObject)throw Error('两个名称指向同一文件对象，不按独立旧版本归档');
   const older=c[side],keep=c[side==='left'?'right':'left'];
   if(typeof folder!=='string'||!path.isAbsolute(folder)||path.resolve(folder)===path.parse(path.resolve(folder)).root)throw Error('请选择具体的本地归档文件夹');
-  this.guardPath(folder);if(pathKey(folder)===pathKey(path.dirname(older.file)))throw Error('请选择不同于原位置的版本归档目录');
+  folder=path.resolve(folder);this.guardPath(folder);if(pathKey(folder)===pathKey(path.dirname(older.file)))throw Error('请选择不同于原位置的版本归档目录');
   if((this.settings().watches||[]).some(root=>contains(root,folder)||contains(folder,root)))throw Error('版本归档目标与监控目录重叠，选择独立归档目录以免再次整理');
-  await checkedParent(path.join(folder,'_'));await this.assertEvidence(older);await this.assertEvidence(keep);
+  const targetParents=await checkedParent(path.join(folder,'_'));await assertDirectoryChain(targetParents,this.fileSystem);await this.assertEvidence(older);await this.assertEvidence(keep);
   const target=await availableTarget(path.join(folder,path.basename(older.file)));this.guardPath(target);
   if(pathKey(target)===pathKey(older.file)||pathKey(target)===pathKey(keep.file))throw Error('目标和比较文件相同');
-  const planId=this.remember(this.plans,{older,keep,target});
+  await assertDirectoryChain(targetParents,this.fileSystem);
+  const planId=this.remember(this.plans,{older,keep,target,targetParents});
   return {planId,source:older.file,keep:keep.file,target,identical:c.identical,collisionRenamed:path.basename(target)!==path.basename(older.file)};
  }
  async confirmArchive(planId){
   const p=this.plans.get(planId);this.plans.delete(planId);
   if(this.settings().versionReviewEnabled===false||!p||p.expires<Date.now())throw Error('归档计划无效或过期，请重新比较');
   this.guardPath(p.target);if((this.settings().watches||[]).some(root=>contains(root,path.dirname(p.target))||contains(path.dirname(p.target),root)))throw Error('监控范围已变化，不归档');
-  await this.assertEvidence(p.older);await this.assertEvidence(p.keep);
+  await assertDirectoryChain(p.targetParents,this.fileSystem);await this.assertEvidence(p.older);await this.assertEvidence(p.keep);
   if(await optionalStat(this.fileSystem,p.target))throw Error('归档目标刚被占用，不覆盖，请重新预览');
-  const check=()=>this.assertEvidence(p.older);
+  const check=async()=>{
+   this.guardPath(p.target);if((this.settings().watches||[]).some(root=>contains(root,path.dirname(p.target))||contains(path.dirname(p.target),root)))throw Error('监控范围已变化，不归档');
+   await assertDirectoryChain(p.targetParents,this.fileSystem);await this.assertEvidence(p.older);await this.assertEvidence(p.keep);
+  };
   const moved=await execute({source:p.older.file,target:p.target,action:'move',directory:false,conflictPolicy:'skip'},check);
   if(moved.undoFingerprint!==p.older.hash||moved.target!==p.target||moved.skipped)throw Error('旧版本归档未核验成功，请检查恢复中心');
   let keepWarning='';try{await this.assertEvidence(p.keep);}catch{keepWarning='保留版本在归档过程中被外部修改或移走，请重新比较；旧版本已安全归档。';}
@@ -128,10 +144,10 @@ class VersionReview{
    const preview=async file=>{try{return await this.recognizer.text(file,{preview:true,previewTextOnly:true});}catch(e){issues.push(e.message);return{}}};
    const left=await preview(f1),right=await preview(f2);if(left.contentError)issues.push(left.contentError);if(right.contentError)issues.push(right.contentError);if(!left.contentError&&!right.contentError&&typeof left.text==='string'&&typeof right.text==='string')differences=textDifferences(left.text,right.text,{leftTruncated:left.textTruncated===true,rightTruncated:right.textTruncated===true});
   }
-  await recheck(parents1);await recheck(parents2);
+  await assertDirectoryChain(parents1,this.fileSystem);await assertDirectoryChain(parents2,this.fileSystem);
   if(this.item(a).target!==f1||this.item(b).target!==f2||signature(await this.fileSystem.lstat(f1))!==signature(s1)||signature(await this.fileSystem.lstat(f2))!==signature(s2))throw Error('比较期间有文件发生变化，请重新比较');
   const metadata=(h,stat)=>({file:h.target,name:path.basename(h.target),size:stat.size,modifiedAt:new Date(stat.mtimeMs).toISOString(),labels:familyHint(path.basename(h.target)).labels});
-  const comparisonId=this.remember(this.comparisons,{left:{id:a,file:f1,revision:signature(s1),hash:hash1},right:{id:b,file:f2,revision:signature(s2),hash:hash2},sameObject,identical});
+  const comparisonId=this.remember(this.comparisons,{left:{id:a,file:f1,revision:signature(s1),hash:hash1,parents:parents1},right:{id:b,file:f2,revision:signature(s2),hash:hash2,parents:parents2},sameObject,identical});
   return{comparisonId,left:metadata(one,s1),right:metadata(two,s2),exactDuplicate:identical&&!sameObject,sameObject,identical,differences,issues,newer:s1.mtimeMs===s2.mtimeMs?null:s1.mtimeMs>s2.mtimeMs?'left':'right',advice:identical?(sameObject?'两个名称指向同一文件对象，不自动回收。':'内容核验一致；不要仅凭文件名删除。'):'内容不同，按疑似版本处理；时间与标签是参考，不代表权威最新版。'};
  }
 }

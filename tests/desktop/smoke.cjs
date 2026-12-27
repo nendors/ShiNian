@@ -751,6 +751,32 @@ app.whenReady().then(async()=>{
         const status=await main.webContents.executeJavaScript('api.pdfPasswordClearAll()');if(status.rememberedCount||status.sessionCount)throw Error('Native vault not cleared');
       }finally{dialog.showOpenDialog=oldPick;}
     }
+    // Actual version archive IPC: a user-selected directory that is replaced
+    // after preview is not silently rebound to a new directory object.
+    const versionParentSource=path.join(folder,'version-parent-source'),versionParentArchive=path.join(folder,'version-parent-archive'),versionPriorArchive=path.join(folder,'version-prior-archive');
+    const versionParentOld=path.join(versionParentSource,'方案_v1.txt'),versionParentKeep=path.join(versionParentSource,'方案_v2.txt');
+    await fs.mkdir(versionParentSource);await fs.mkdir(versionParentArchive);await fs.writeFile(versionParentOld,'first independently preserved');await fs.writeFile(versionParentKeep,'second independently preserved');
+    const versionParentPicker=dialog.showOpenDialog;
+    try{
+      dialog.showOpenDialog=async()=>({canceled:false,filePaths:[versionParentSource]});
+      await main.webContents.executeJavaScript('api.nameReviewChooseFolder(true)');
+      const groups=await main.webContents.executeJavaScript("api.versionReviewList({scope:'selected',crossDirectory:true})"),group=groups.groups.find(g=>g.items.some(x=>x.file===versionParentOld)&&g.items.some(x=>x.file===versionParentKeep));
+      if(!group)throw Error('Actual version parent test did not discover both selected versions');
+      const oldId=group.items.find(x=>x.file===versionParentOld).id,keepId=group.items.find(x=>x.file===versionParentKeep).id;
+      const comparison=await main.webContents.executeJavaScript('api.versionReviewCompare('+JSON.stringify(oldId)+','+JSON.stringify(keepId)+')');
+      if(comparison.identical)throw Error('Actual selected versions should differ');
+      dialog.showOpenDialog=async()=>({canceled:false,filePaths:[versionParentArchive]});
+      const preview=await main.webContents.executeJavaScript('api.versionReviewArchivePrepare('+JSON.stringify(comparison.comparisonId)+',"left")');
+      await fs.rename(versionParentArchive,versionPriorArchive);await fs.mkdir(versionParentArchive);await fs.writeFile(path.join(versionParentArchive,'independent.txt'),'do not alter');
+      const denied=await main.webContents.executeJavaScript('api.versionReviewArchiveConfirm('+JSON.stringify(preview.planId)+').then(()=>"",e=>e.message)');
+      if(!denied.includes('目录身份已变化')||await fs.readFile(versionParentOld,'utf8')!=='first independently preserved'||await fs.readFile(versionParentKeep,'utf8')!=='second independently preserved'||(await fs.readdir(versionParentArchive)).join()!=='independent.txt'||(await fs.readdir(versionPriorArchive)).length)throw Error('Replaced version archive destination did not fail closed');
+      const renewed=await main.webContents.executeJavaScript('api.versionReviewArchivePrepare('+JSON.stringify(comparison.comparisonId)+',"left")');
+      const done=await main.webContents.executeJavaScript('api.versionReviewArchiveConfirm('+JSON.stringify(renewed.planId)+')');
+      if(!done.record?.versionArchive||done.record.target!==renewed.target||await fs.readFile(renewed.target,'utf8')!=='first independently preserved'||await fs.readFile(versionParentKeep,'utf8')!=='second independently preserved'||await fs.readFile(path.join(versionParentArchive,'independent.txt'),'utf8')!=='do not alter')throw Error('Fresh explicit version archive did not preserve independent files');
+      await main.webContents.executeJavaScript('api.undo('+JSON.stringify(done.record.id)+')');
+      if(await fs.readFile(versionParentOld,'utf8')!=='first independently preserved'||await fs.readFile(versionParentKeep,'utf8')!=='second independently preserved')throw Error('Actual version archive undo failed');
+      console.log('VERSION ARCHIVE DIRECTORY IDENTITY REFUSAL FRESH APPROVAL AND UNDO PASS');
+    }finally{dialog.showOpenDialog=versionParentPicker;}
     // Actual application history is independently protected and browsable.
     const historyState=await main.webContents.executeJavaScript('api.state()'),archiveStatus=await main.webContents.executeJavaScript('api.historyArchiveStatus()');
     if(!archiveStatus.committed||archiveStatus.committed.count!==historyState.history.length)throw Error('Independent actual history count differs from live history');

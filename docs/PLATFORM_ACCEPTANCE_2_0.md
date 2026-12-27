@@ -25,8 +25,22 @@ Mac、Linux必须真实运行安装包或便携包及实际文件事务。工具
 - 原生开发者签名或公证需要正式证书和账号授权，临时签名仅用于运行兼容性，不作安全信任背书。
 
 ### Linux 回收站目录容量缓存（候选）
-依据 [FreeDesktop Trash Specification §7](https://specifications.freedesktop.org/trash/latest/#directorysizes)，对用户主回收站的 `directorysizes` 进行本机只读、有界解析，仅将直接目录名、合法整数及对应 `trashinfo` 修改时间完全相符的记录作为系统缓存估计；拒绝重复、越界、非法编码、链接、硬链接、未知或变化中的缓存。原本未知目录大小仍为未知；缓存为历史磁盘占用，不与普通文件逻辑字节相加，不触发容量超限或自动清理。其他卷、实际已释放空间仍未知，不读取目录正文或其子项，不修改系统缓存。隔离Linux定向测试包含实际目录、匹配/过期/重复缓存、硬链接及符号链接拒绝；原生安装包复验待CI。
+依据 [FreeDesktop Trash Specification §7](https://specifications.freedesktop.org/trash/latest/#directorysizes)，对用户主回收站的 `directorysizes` 进行本机只读、有界解析，仅将直接目录名、合法整数及对应 `trashinfo` 修改时间完全相符的记录作为系统缓存估计；拒绝重复、越界、非法编码、链接、硬链接、未知或变化中的缓存。原本未知目录大小仍为未知；缓存为历史磁盘占用，不与普通文件逻辑字节相加，不触发容量超限或自动清理。其他卷、实际已释放空间仍未知，不读取目录正文或其子项，不修改系统缓存。隔离Linux定向测试包含实际目录、匹配/过期/重复缓存、硬链接及符号链接拒绝；ac4805 实际Linux AppImage/TAR的隔离缓存估算与原件保留验证已通过；正式版仍须复验。
 
 ### Linux 用户主动选择独立本机卷（候选）
 
-基于 [FreeDesktop 回收站规范](https://specifications.freedesktop.org/trash/latest/)，仅在用户选择真实本机挂载卷的根目录后，从有界内核 mountinfo 核验挂载ID、设备号、文件系统类型及原生文件身份；排除网络、未知、绑定挂载、系统根及回收站下的其他挂载。对共享 sticky `.Trash/<uid>` 和独立 `.Trash-<uid>` 分开检查，只读本人的私有、安全权限目录；不枚举其他人、不创建、删除或修复，不跨卷或读取正文。只接受卷下相对原始路径；拒绝不可信绝对路径。两种范围独立展示，不能将已知容量相加冒称全盘总量。隔离实际元数据夹具和拒绝项已通过；真实独立挂载根测试与安装包UI入口待Linux CI，不假称所有磁盘支持。
+基于 [FreeDesktop 回收站规范](https://specifications.freedesktop.org/trash/latest/)，仅在用户选择真实本机挂载卷的根目录后，从有界内核 mountinfo 核验挂载ID、设备号、文件系统类型及原生文件身份；排除网络、未知、绑定挂载、系统根及回收站下的其他挂载。对共享 sticky `.Trash/<uid>` 和独立 `.Trash-<uid>` 分开检查，只读本人的私有、安全权限目录；不枚举其他人、不创建、删除或修复，不跨卷或读取正文。只接受卷下相对原始路径；拒绝不可信绝对路径。两种范围独立展示，不能将已知容量相加冒称全盘总量。96e4c68 真实Linux独立本机挂载卷两种FreeDesktop元数据及实际安装入口验证通过；网络、绑定、未知卷仍拒绝，不假称所有磁盘支持。
+
+
+## 最近完整开发候选证据（2026-12-27 16:30，北京时间）
+
+此表只记录 `8af7177d9039dec0b9a02ea3a5e0f4810117d79b` 的逐架构实际结果；后续提交须独立核验。开发候选整体交互P95≤200ms，但个别主题切换耗时异常仍需观察，不把所有单次操作称为达标。
+
+| 架构 | 测试总数/通过/失败/专属跳过 | 实际交互P95（毫秒） | 对应测试包 |
+|---|---:|---:|---|
+| Windows x64 | 594 / 559 / 0 / 35 | 48.3 | [覆盖安装/升级](https://github.com/nendors/ShiNian/actions/runs/52079458233/artifacts/17964107602) |
+| Mac Intel x64 | 594 / 570 / 0 / 24 | 134.1 / 133.9 | [DMG/ZIP候选](https://github.com/nendors/ShiNian/actions/runs/52079458257/artifacts/17964496789) |
+| Mac Apple Silicon arm64 | 594 / 570 / 0 / 24 | 67.4 / 68.1 | [DMG/ZIP候选](https://github.com/nendors/ShiNian/actions/runs/52079458257/artifacts/17963534663) |
+| Linux x64 | 594 / 569 / 0 / 25 | 50.7 / 50.6 | [AppImage/TAR候选](https://github.com/nendors/ShiNian/actions/runs/52079458257/artifacts/17963908129) |
+
+每个架构的61项故障用例逐名通过；原生双Mac实际Automator合成透传的动作与结果回执符合断言，Windows实际覆盖升级及历史保留通过。测试包仍非正式发行且未正式公证/签名。后续 `d8a2d93` 的原生ARM任务两次无执行步骤或日志取消，三架构597测试结果不能冒称四架构。正式验收仍须严格执行[九项门槛](ACCEPTANCE_2_0.md)，以同一冻结提交/同次完整正式流程的原生包、安装、2小时长测、性能、逐功能实证和SHA256为依据。真实独立同步客户端和系统媒体应用验证不能由本机文件事务或容器元数据代替。
