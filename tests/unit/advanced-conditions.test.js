@@ -29,6 +29,23 @@ test('local weekday and overnight current window are evaluated by window start d
  assert.equal((await evaluate(rule(leaf('weekday',{basis:'created',days:[1]})),'a.txt',stat)).matched,true);
  assert.throws(()=>validateRuleConditions(rule(leaf('currentWindow',{days:[1],start:'09:00',end:'09:00'}))),{code:'RULE_SCHEMA_INVALID'});
 });
+test('current calendar date range uses evaluation clock instead of file date and fails closed on invalid clock',async()=>{
+ const current=rule(leaf('dateRange',{basis:'current',from:'2026-12-24',to:'2026-12-26'}));
+ validateRuleConditions(current);
+ for(const [day,hour,expected] of [[23,23,false],[24,0,true],[26,23,true],[27,0,false]]) {
+  const result=await evaluate(current,'a.txt',{...stat,mtimeMs:null,birthtimeMs:null},{now:timestamp(2026,12,day,hour,59)});
+  assert.equal(result.matched,expected);
+  assert.ok(result.checks.some(c=>c.detail.includes('当前本地时钟')));
+ }
+ assert.equal((await evaluate(rule(leaf('dateRange',{basis:'current',from:'2026-12-27'})),'a.txt',stat,{now:timestamp(2026,12,28)})).matched,true);
+ assert.equal((await evaluate(rule(leaf('dateRange',{basis:'current',to:'2026-12-24'})),'a.txt',stat,{now:timestamp(2026,12,24,23,59)})).matched,true);
+ assert.throws(()=>validateRuleConditions(rule(leaf('dateRange',{basis:'current',from:'2026-12-27',to:'2026-12-24'}))),{code:'RULE_SCHEMA_INVALID'});
+ assert.throws(()=>validateRuleConditions(rule(leaf('ageMax',{basis:'current',days:1}))),{code:'RULE_SCHEMA_INVALID'});
+ for(const leafNode of [current.conditionTree.children[0],leaf('weekday',{basis:'current',days:[1]}),leaf('currentWindow',{days:[1],start:'09:00',end:'18:00'})]){
+  const result=await evaluateOrderedRules([rule(leafNode),{id:'later',enabled:true,action:'trash'}],'a.txt',stat,{now:NaN});
+  assert.equal(result.winner,null);assert.equal(result.evidence.blocked,true);assert.equal(result.error.code,'RULE_METADATA_UNAVAILABLE');
+ }
+});
 test('real relative depth chooses closest configured source; readonly bits do not claim lock detection',async()=>{
  const base=path.resolve('source'),nested=path.join(base,'inside'),file=path.join(nested,'deep','x.txt');
  const r={...rule(leaf('depth',{op:'eq',value:1}),leaf('readonly',true)),sources:[base,nested]};

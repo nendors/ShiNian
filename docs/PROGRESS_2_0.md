@@ -175,3 +175,10 @@
 1bd0f7097d1978ebaf15a3e0501ef5b4921e8867 四架构各578项零失败（Windows544/34平台跳过，Intel/ARM/Linux554/24；Intel4+574独立测试）。每架构61项A03实际按名称通过；真实Git索引394路径28 Markdown59本地链接156源码模块0错误/词法候选。Windows源版、三原生平台来源和安装包真实GZIP签名预览/复制与未知拒绝通过；Windows覆盖升级/卸载重装及Mac/Linux两种包和四件手册许可通过。全局实际界面P95 Windows48.2，Linux50.5/50.6、Intel133.5/134.6、ARM69.3/81.5ms（源/包）；Intel包版1440×900浅色视口335ms，单次主题切换最大507.4ms。实际同机Windows 1.4→2.0扫描10000文件完整摘要相同，峰值16，完整中位215.40→226.66ms、P95 237.35→240.59ms；单项中位.364→.455/P95 .681→3.845ms；3万无关索引SQL均仅1行、重复中位.695→.852ms，不称全面更快。证据：[性能](https://github.com/nendors/ShiNian/actions/runs/52018996221/artifacts/17940031309)｜[Windows](https://github.com/nendors/ShiNian/actions/runs/52018996180/artifacts/17939473364)｜[Intel](https://github.com/nendors/ShiNian/actions/runs/52018996264/artifacts/17940136760)｜[ARM](https://github.com/nendors/ShiNian/actions/runs/52018996264/artifacts/17939641952)｜[Linux](https://github.com/nendors/ShiNian/actions/runs/52018996264/artifacts/17939219346)。
 
 后续批次针对macOS系统CloudStorage按需目录：依据客户端公开目录布局，默认从自动扫描/监控、归档、文件内容读取、撤销、改名、回收和恢复清理中排除，不试图水合或识别具体客户端。子目录标记不能放宽此边界。保留普通本机同步根的既有显式授权安全复制方式；平台非Mac不增系统根，保留Windows历史OneDrive逻辑。配置32项上限不变，内部自动根合并的检查限64。隔离路径测试和原生Mac候选测试使用自造目录，不碰真实用户目录；实际安装第三方客户端和第二设备尚未通过，不能称已实机兼容。
+
+
+### 09:30 同一候选的实测证据与下一开发批
+
+bb95f28f2ceaa450ff36b94ecd9f77639a375d85 的四架构各581项零失败（Windows546/35、Linux556/25、Intel与ARM557/24；平台专属跳过）。61项故障注入逐名称真实通过，Mac两架构合成系统按需目录保护实际通过；原生安装、Windows覆盖旧版和卸载重装、真实手册许可一致。Intel真实Automator首次64.691秒输出0失败，保留原证据，同SHA复验通过；ARM两次矩阵取消、第三次真实通过。实际同SHA Windows连续7202秒、10000初始文件/10120最终监控、2369轮询、480实际事务、960输出、120重复阻断、120变更、11重启、0错误/校正、最大轮询431ms，[真实报告](https://github.com/nendors/ShiNian/actions/runs/52022571864/artifacts/17945777969)。未等同正式版或实际第三方同步客户端，不省略其余验收项。
+
+下一开发批扩展当前日历日期区间，不改变已有规则、不隐含自动触发：界面明确当前日期与已有文件定时扫描分离；无效时钟不视为不匹配，不执行后续危险规则。当前专项20项、16通过、0失败、4平台跳过；本机完整582项、556通过、0失败、26平台跳过（79222ms）；源/包桌面真实规则IPC待原生CI验收。

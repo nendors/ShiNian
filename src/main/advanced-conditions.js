@@ -2,7 +2,7 @@
 const path=require('node:path');
 const filesystem=require('./filesystem');
 const KEYS=['nameEquals','nameStarts','nameEnds','extensionNot','ageMax','dateRange','weekday','currentWindow','depth','readonly','childCount','contentNotContains','contentEmpty','localTag','localTagMissing','localColor','localCommentContains','firstSeenWithinDays','firstSeenAge','lastSuccessWithinDays','lastSuccessNever','baseNameEquals','baseNameContains','baseNameStarts','baseNameEnds','baseNameNotContains','extensionNone','fileKind','imageDimension','baseNameRegex','downloadHost','downloadPath','macDownloadHost','macDownloadPath','mailHeaderFrom','macFinderTag','macFinderColor','macFinderCommentContains','macLastUsedWithinDays','macLastUsedOlderDays','windowsRecentRecordWithinDays','customPredicate'];
-const LABELS={nameEquals:'名称完全等于',nameStarts:'名称开头',nameEnds:'名称结尾',extensionNot:'扩展名不属于',ageMax:'最近多少天内',dateRange:'文件日期区间',weekday:'星期条件',currentWindow:'当前时间窗口',depth:'来源子目录深度',readonly:'文件只读位',childCount:'子项数量（直接/递归）',contentNotContains:'文本内容不包含',contentEmpty:'文本内容为空',localTag:'含拾年本地标签',localTagMissing:'不含拾年本地标签',localColor:'拾年本地颜色',localCommentContains:'拾年本地注释包含',firstSeenWithinDays:'最近首次监控到（天）',firstSeenAge:'首次监控到至少（天）',lastSuccessWithinDays:'本规则最近成功执行（天）',lastSuccessNever:'本规则尚无记录成功执行',baseNameEquals:'不含扩展名的名称等于',baseNameContains:'不含扩展名的名称包含',baseNameStarts:'不含扩展名的名称开头',baseNameEnds:'不含扩展名的名称结尾',baseNameNotContains:'不含扩展名的名称不含',extensionNone:'普通文件无扩展名',fileKind:'真实文件头签名类型',imageDimension:'图片原始像素尺寸',baseNameRegex:'不含扩展名的名称正则',downloadHost:'Windows下载来源域名',downloadPath:'Windows下载来源路径（无查询参数）',macDownloadHost:'macOS 来源域名',macDownloadPath:'macOS 来源路径（无查询参数）',mailHeaderFrom:'本地EML邮件From地址',macFinderTag:'macOS Finder 标签',macFinderColor:'macOS Finder 标签颜色',macFinderCommentContains:'macOS Finder 注释包含',macLastUsedWithinDays:'macOS 最近系统使用（天）',macLastUsedOlderDays:'macOS 最近系统使用早于（天）',windowsRecentRecordWithinDays:'Windows Recent路径记录（天）',customPredicate:'自定义只读表达式'};
+const LABELS={nameEquals:'名称完全等于',nameStarts:'名称开头',nameEnds:'名称结尾',extensionNot:'扩展名不属于',ageMax:'最近多少天内',dateRange:'日期区间（文件 / 当前）',weekday:'星期条件',currentWindow:'当前时间窗口',depth:'来源子目录深度',readonly:'文件只读位',childCount:'子项数量（直接/递归）',contentNotContains:'文本内容不包含',contentEmpty:'文本内容为空',localTag:'含拾年本地标签',localTagMissing:'不含拾年本地标签',localColor:'拾年本地颜色',localCommentContains:'拾年本地注释包含',firstSeenWithinDays:'最近首次监控到（天）',firstSeenAge:'首次监控到至少（天）',lastSuccessWithinDays:'本规则最近成功执行（天）',lastSuccessNever:'本规则尚无记录成功执行',baseNameEquals:'不含扩展名的名称等于',baseNameContains:'不含扩展名的名称包含',baseNameStarts:'不含扩展名的名称开头',baseNameEnds:'不含扩展名的名称结尾',baseNameNotContains:'不含扩展名的名称不含',extensionNone:'普通文件无扩展名',fileKind:'真实文件头签名类型',imageDimension:'图片原始像素尺寸',baseNameRegex:'不含扩展名的名称正则',downloadHost:'Windows下载来源域名',downloadPath:'Windows下载来源路径（无查询参数）',macDownloadHost:'macOS 来源域名',macDownloadPath:'macOS 来源路径（无查询参数）',mailHeaderFrom:'本地EML邮件From地址',macFinderTag:'macOS Finder 标签',macFinderColor:'macOS Finder 标签颜色',macFinderCommentContains:'macOS Finder 注释包含',macLastUsedWithinDays:'macOS 最近系统使用（天）',macLastUsedOlderDays:'macOS 最近系统使用早于（天）',windowsRecentRecordWithinDays:'Windows Recent路径记录（天）',customPredicate:'自定义只读表达式'};
 const basis=['created','modified'];
 const plainTextExts=new Set(['.txt','.md','.csv','.json','.xml','.html','.htm','.log','.yaml','.yml','.js','.ts','.css','.sql','.ini']);
 function localDate(value){
@@ -33,7 +33,7 @@ function validAdvanced(key,value){switch(key){
  case 'customPredicate':try{require('./custom-predicate').compile(value);return true;}catch{return false;}
  case 'readonly':return typeof value==='boolean';
  case 'ageMax':return !!value&&basis.includes(value.basis)&&Number.isFinite(value.days)&&value.days>0&&value.days<=365000;
- case 'dateRange':return !!value&&basis.includes(value.basis)&&Boolean(value.from||value.to)&&(!value.from||!!localDate(value.from))&&(!value.to||!!localDate(value.to))&&(!value.from||!value.to||value.from<=value.to);
+ case 'dateRange':return !!value&&[...basis,'current'].includes(value.basis)&&Boolean(value.from||value.to)&&(!value.from||!!localDate(value.from))&&(!value.to||!!localDate(value.to))&&(!value.from||!value.to||value.from<=value.to);
  case 'weekday':return !!value&&[...basis,'current'].includes(value.basis)&&daysValid(value.days);
  case 'currentWindow':return !!value&&daysValid(value.days)&&minutes(value.start)!==null&&minutes(value.end)!==null&&minutes(value.start)!==minutes(value.end);
  case 'depth':return !!value&&opValid(value.op)&&Number.isInteger(value.value)&&value.value>=0&&value.value<=1000;
@@ -42,7 +42,8 @@ function validAdvanced(key,value){switch(key){
 }}
 const type=(stat,key)=>typeof stat[key==='file'?'isFile':'isDirectory']==='function'?stat[key==='file'?'isFile':'isDirectory']():stat.type===(key==='file'?'file':'directory');
 function unknown(message){throw Object.assign(Error(message+'，保留源项目，条件未判定'),{code:'RULE_METADATA_UNAVAILABLE'});}
-function refDate(stat,which,now){if(which==='current')return new Date(now);const ms=which==='created'?stat.birthtimeMs:stat.mtimeMs;if(!Number.isFinite(ms)||which==='created'&&ms<=0)unknown(which==='created'?'实际创建时间不可用':'实际修改时间不可用');return new Date(ms);}
+function currentDate(now){if(!Number.isFinite(now)||!Number.isFinite(new Date(now).getTime()))unknown('当前本地时钟不可用');return new Date(now);}
+function refDate(stat,which,now){if(which==='current')return currentDate(now);const ms=which==='created'?stat.birthtimeMs:stat.mtimeMs;if(!Number.isFinite(ms)||which==='created'&&ms<=0)unknown(which==='created'?'实际创建时间不可用':'实际修改时间不可用');return new Date(ms);}
 function check(key,passed,detail,cost='metadata'){return{key,label:LABELS[key],passed,status:passed?'passed':'failed',detail,cost};}
 function cmp(x,op,y){return op==='eq'?x===y:op==='gte'?x>=y:x<=y;}
 function sourceDepth(rule,file){
@@ -80,9 +81,9 @@ function evaluateMetadata(node,file,stat,rule,now=Date.now()){
   case 'readonly':if(!Number.isInteger(stat.mode))unknown('实际文件只读位不可用');return check(key,((stat.mode&0o222)===0)===value,'按文件写入权限位判断只读，不代表其他进程占用/ACL');
   case 'depth':{const actual=sourceDepth(rule,file);return check(key,cmp(actual,value.op,value.value),'最内层匹配来源的相对深度：'+actual+'；直接子项为0');}
   case 'ageMax':{const days=(Number(now)-refDate(stat,value.basis,now).getTime())/86400000;return check(key,days>=0&&days<=value.days,'实际年龄约 '+days.toFixed(2)+' 天');}
-  case 'dateRange':{const actual=refDate(stat,value.basis,now),from=value.from?localDate(value.from):null,to=value.to?localDate(value.to):null;if(to)to.setDate(to.getDate()+1);return check(key,(!from||actual>=from)&&(!to||actual<to),'实际本地时间：'+actual.toLocaleString()+'；含起止日期全天');}
+  case 'dateRange':{const actual=refDate(stat,value.basis,now),from=value.from?localDate(value.from):null,to=value.to?localDate(value.to):null;if(to)to.setDate(to.getDate()+1);return check(key,(!from||actual>=from)&&(!to||actual<to),(value.basis==='current'?'当前本地时钟：':'实际本地时间：')+actual.toLocaleString()+'；含起止日期全天');}
   case 'weekday':{const actual=refDate(stat,value.basis,now).getDay();return check(key,value.days.includes(actual),'实际本地星期：'+actual+'（0为周日）');}
-  case 'currentWindow':{const date=new Date(now),minute=date.getHours()*60+date.getMinutes(),start=minutes(value.start),end=minutes(value.end),overnight=start>end;const day=overnight&&minute<end?(date.getDay()+6)%7:date.getDay();const time=overnight?minute>=start||minute<end:minute>=start&&minute<end;return check(key,time&&value.days.includes(day),'本地时钟 '+date.toTimeString().slice(0,5)+'；跨午夜以窗口开始日计，结束时刻不含');}
+  case 'currentWindow':{const date=currentDate(now),minute=date.getHours()*60+date.getMinutes(),start=minutes(value.start),end=minutes(value.end),overnight=start>end;const day=overnight&&minute<end?(date.getDay()+6)%7:date.getDay();const time=overnight?minute>=start||minute<end:minute>=start&&minute<end;return check(key,time&&value.days.includes(day),'本地时钟 '+date.toTimeString().slice(0,5)+'；跨午夜以窗口开始日计，结束时刻不含');}
   default:unknown('未知元数据条件');
  }
 }
