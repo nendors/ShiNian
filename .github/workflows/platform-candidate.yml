@@ -107,6 +107,9 @@ on:
       - 'tests/desktop/smoke.cjs'
       - 'src/main/mac-registered-type.js'
       - 'tests/unit/mac-registered-type.test.js'
+      - 'src/main/registered-type-source.js'
+      - 'src/main/windows-registered-mime.js'
+      - 'tests/unit/windows-registered-mime.test.js'
   workflow_dispatch:
   workflow_call:
 permissions:

@@ -9,7 +9,7 @@ const LABELS={
 };
 const groupNames={all:'所有条件（AND）',any:'任一条件（OR）',none:'无条件命中（NONE）'};
 const hasTreeConfig=rule=>Object.hasOwn(rule,'conditionVersion')||Object.hasOwn(rule,'conditionTree');
-const leafCost=key=>(key==='nameRegex'||key==='baseNameRegex')?'regex':['contentContains','contentNotContains','contentEmpty'].includes(key)?'content':(key==='childCount'||key==='nativeLock'||key==='macDeclaredType'||key==='fileKind'||key==='imageDimension'||key==='audioProperty'||key==='videoProperty'||['downloadHost','downloadPath','macDownloadHost','macDownloadPath','mailHeaderFrom'].includes(key)||key.startsWith('macFinder')||key.startsWith('macLastUsed')||key.startsWith('windowsRecentRecord')||key.startsWith('local')||key.startsWith('firstSeen')||key.startsWith('lastSuccess'))?'structure':'metadata';
+const leafCost=key=>(key==='nameRegex'||key==='baseNameRegex')?'regex':['contentContains','contentNotContains','contentEmpty'].includes(key)?'content':(key==='childCount'||key==='nativeLock'||key==='macDeclaredType'||key==='windowsDeclaredMime'||key==='fileKind'||key==='imageDimension'||key==='audioProperty'||key==='videoProperty'||['downloadHost','downloadPath','macDownloadHost','macDownloadPath','mailHeaderFrom'].includes(key)||key.startsWith('macFinder')||key.startsWith('macLastUsed')||key.startsWith('windowsRecentRecord')||key.startsWith('local')||key.startsWith('firstSeen')||key.startsWith('lastSuccess'))?'structure':'metadata';
 function schemaError(message,nodePath='root'){
   return Object.assign(new Error('复合条件结构无效：'+message+'（'+nodePath+'）'),{code:'RULE_SCHEMA_INVALID',nodePath});
 }
@@ -38,7 +38,7 @@ function validateConditionTree(rule,{validateRegex=null}={}){
     if(rule.action==='trash'&&key==='nativeLock')throw schemaError('原生锁证据不代表未来可写状态，不允许直接触发回收站',nodePath);
     if(rule.action==='trash'&&key==='childCount'&&value?.scope==='recursive')throw schemaError('递归计数条件不允许直接触发回收站，先使用安全复制或移动核对',nodePath);
     if(rule.action==='trash'&&key.startsWith('macFinder'))throw schemaError('Finder可变属性不能直接触发回收站，先使用安全复制或移动核对',nodePath);
-    if(rule.action==='trash'&&key==='macDeclaredType')throw schemaError('系统登记扩展名类型不证明内容，不允许直接触发回收站',nodePath);
+    if(rule.action==='trash'&&['macDeclaredType','windowsDeclaredMime'].includes(key))throw schemaError('系统登记扩展名类型不证明内容，不允许直接触发回收站',nodePath);
     if(rule.action==='trash'&&key==='fileKind')throw schemaError('文件头签名不代表完整内容，不允许直接触发回收站',nodePath);
     if(rule.action==='trash'&&key==='videoProperty')throw schemaError('视频容器属性不能证明完整内容，不允许直接触发回收站',nodePath);
     if(rule.action==='trash'&&key==='audioProperty')throw schemaError('音频容器属性不能证明完整内容，不允许直接触发回收站',nodePath);

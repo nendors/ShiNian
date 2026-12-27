@@ -120,6 +120,21 @@ function verifyHistoryArchive(file,expected,expectedId){
  const nextSource=path.join(root,'new-source');await fs.mkdir(nextSource);await fs.writeFile(path.join(nextSource,'new.txt'),'new candidate history');
  await c.eval(`(async()=>api.save({...await api.state(),paused:true,rules:(await api.state()).rules.map(r=>r.id===${JSON.stringify(ruleId)}?{...r,sources:[${JSON.stringify(nextSource)}]}:r)}))()`);
  const result=await c.eval(`api.scan(false,${JSON.stringify(ruleId)})`);assert.equal(result.filter(x=>x.target&&x.undoFingerprint&&!x.error&&!x.skipped).length,1);
+ // Native registered type is also verified through the actually installed
+ // candidate, using only stock read-only Windows registration and fixture
+ // folders. Unknown registration is previewed but not processed.
+ const mimeSource=path.join(root,'installed-mime-source'),mimeUnknownSource=path.join(root,'installed-mime-unknown'),mimeDest=path.join(root,'installed-mime-archive');
+ await fs.mkdir(mimeSource);await fs.mkdir(mimeUnknownSource);
+ const mimeFile=path.join(mimeSource,'synthetic.txt'),mimeUnknown=path.join(mimeUnknownSource,'unknown.shinian-unregistered-9f7a2'),mimePayload='synthetic installed MIME fixture';
+ await fs.writeFile(mimeFile,mimePayload);await fs.writeFile(mimeUnknown,'unknown');
+ const mimeRule={id:'installed-mime-fixture',name:'本机登记MIME验收',enabled:true,kind:'any',sources:[mimeSource,mimeUnknownSource],destination:mimeDest,grouping:'year',action:'copy',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'windowsDeclaredMime',value:{mime:'text/*'}}]}};
+ await c.eval(`(async()=>api.save({paused:true,rules:[...(await api.state()).rules,${JSON.stringify(mimeRule)}]}))()`);
+ const mimePreview=await c.eval("api.scan(true,'installed-mime-fixture')");
+ assert.ok(mimePreview.some(x=>x.source===mimeFile&&!x.error&&x.ruleEvidence?.rules?.[0]?.checks?.some(ch=>ch.key==='windowsDeclaredMime'&&ch.passed===true&&ch.detail.includes('text/plain'))));assert.ok(mimePreview.some(x=>x.source===mimeUnknown&&x.error));assert.equal(await exists(mimeDest),false);
+ await c.eval(`(async()=>api.save({paused:true,rules:(await api.state()).rules.map(r=>r.id==='installed-mime-fixture'?{...r,sources:[${JSON.stringify(mimeSource)}]}:r)}))()`);
+ const mimeDone=(await c.eval("api.scan(false,'installed-mime-fixture')")).find(x=>x.source===mimeFile);
+ assert.ok(mimeDone?.target&&!mimeDone.error&&!mimeDone.skipped&&mimeDone.undoFingerprint);assert.equal(await fs.readFile(mimeFile,'utf8'),mimePayload);assert.equal(await fs.readFile(mimeDone.target,'utf8'),mimePayload);assert.equal(await fs.readFile(mimeUnknown,'utf8'),'unknown');
+ mark('actual installed Windows registered MIME preview/copy and unknown refusal');
  // A local, synthetic protected root proves packaged integration, NOT a
  // real sync-client or remote transfer. No external location or credential.
  const syncSource=path.join(root,'local-input'),syncRoot=path.join(root,'protected-output');await fs.mkdir(syncSource);await fs.mkdir(syncRoot);
@@ -134,7 +149,7 @@ function verifyHistoryArchive(file,expected,expectedId){
  assert.equal(await fs.readFile(syncFile,'utf8'),syncBytes);assert.equal(await fs.readFile(syncDone.target,'utf8'),syncBytes);assert.equal(path.dirname(syncDone.syncProtection.stageRoot),root);assert.equal(await exists(syncDone.syncProtection.stageRoot),false);
  const syncRepeat=(await c.eval("api.scan(true,'installed-sync-fixture')")).find(x=>x.source===syncFile);assert.match(syncRepeat?.skipped||'',/已完成本地同步安全归档/);mark('actual installed protected archive keeps source and refuses repeat',{remoteStatus:'unverified'});
  await terminateInstalled();
- const saved=await settings(settingsFile),ids=saved.history.map(h=>h.id),independentSaved=verifyHistoryArchive(historyArchiveFile,saved.history,saved.historyArchiveId);assert.equal(saved.historyArchiveId,firstArchive.archiveId);assert.equal(ids.length,before.history.length+2);assert.ok(saved.history.find(h=>h.id===oldEntry.id).undoneAt);
+ const saved=await settings(settingsFile),ids=saved.history.map(h=>h.id),independentSaved=verifyHistoryArchive(historyArchiveFile,saved.history,saved.historyArchiveId);assert.equal(saved.historyArchiveId,firstArchive.archiveId);assert.equal(ids.length,before.history.length+3);assert.ok(saved.history.find(h=>h.id===oldEntry.id).undoneAt);
  c=await launch();const restarted=await c.eval('api.state()');assert.deepEqual(restarted.history.map(h=>h.id),ids);assert.ok(restarted.history.find(h=>h.id===oldEntry.id).undoneAt);await terminateInstalled();mark('candidate restart preserves old, resumed and undo history');
  const beforeUninstall=await fs.readFile(settingsFile),beforeArchiveUninstall=await sha(historyArchiveFile),beforeAppUninstall=appBaseline!==null?await sha(appDb):null;
  const uninstallers=(await fs.readdir(installed)).filter(n=>/^uninstall.*\.exe$/i.test(n));assert.equal(uninstallers.length,1,'unique installed uninstaller required');

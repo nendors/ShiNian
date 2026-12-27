@@ -100,9 +100,9 @@ test('native mutation, desktop, media and remote upload authorizations cannot tr
  assert.deepEqual(combined.rules[0].workflow.map(x=>x.type),['copy']);assert.equal(combined.rules[0].enabled,false);
 });
 test('portable condition values exclude unknown nested private fields',()=>{
- const r={...base,kind:'any',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'nativeLock',value:{provider:'windowsShare',blocked:false,privateToken:'private-secret'}},{type:'condition',key:'dateRange',value:{basis:'modified',from:'2026-12-01',secret:'private-secret'}},{type:'condition',key:'macDeclaredType',value:{identifier:'public.image',match:'conforms',hidden:'private-secret'}}]}};
+ const r={...base,kind:'any',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'nativeLock',value:{provider:'windowsShare',blocked:false,privateToken:'private-secret'}},{type:'condition',key:'dateRange',value:{basis:'modified',from:'2026-12-01',secret:'private-secret'}},{type:'condition',key:'macDeclaredType',value:{identifier:'public.image',match:'conforms',hidden:'private-secret'}},{type:'condition',key:'windowsDeclaredMime',value:{mime:'image/*',hidden:'private-secret'}}]}};
  const snap=sync.makeSnapshot([r]);assert.doesNotMatch(JSON.stringify(snap),/private-secret|privateToken/);
- assert.deepEqual(snap.rules[0].conditionTree.children[0].value,{provider:'windowsShare',blocked:false});assert.deepEqual(snap.rules[0].conditionTree.children[2].value,{identifier:'public.image',match:'conforms'});
+ assert.deepEqual(snap.rules[0].conditionTree.children[0].value,{provider:'windowsShare',blocked:false});assert.deepEqual(snap.rules[0].conditionTree.children[2].value,{identifier:'public.image',match:'conforms'});assert.deepEqual(snap.rules[0].conditionTree.children[3].value,{mime:'image/*'});
 });
 test('identical-byte snapshot replacement and substituted ancestor with same file inode both invalidate preview',async t=>{
  const root=await fixture(t),parent=path.join(root,'parent'),nested=path.join(parent,'nested'),oldParent=path.join(root,'old-parent'),file=path.join(nested,'rules.json');await fs.mkdir(nested,{recursive:true});await sync.exportSnapshot(file,[base]);const bytes=await fs.readFile(file),session=new sync.RuleSyncSession();

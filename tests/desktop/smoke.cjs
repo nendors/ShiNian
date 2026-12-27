@@ -408,6 +408,18 @@ app.whenReady().then(async()=>{
       if(!declaredDone?.target||declaredDone.error||declaredDone.skipped||await fs.readFile(declaredDone.target,'utf8')!=='synthetic bytes not JPEG'||await fs.readFile(declaredImage,'utf8')!=='synthetic bytes not JPEG'||!declaredRun.some(r=>r.source===declaredUnknown&&r.error)||await fs.readFile(declaredUnknown,'utf8')!=='unknown registration'||declaredRun.some(r=>r.source===declaredText&&r.target&&!r.skipped&&!r.error))throw Error('Registered type classification copied wrong file or changed source');
       console.log('MAC REGISTERED UTI HIERARCHY PREVIEW VERIFIED COPY AND UNKNOWN REFUSAL PASS');
     }
+    if(process.platform==='win32'){
+      const mimeSource=path.join(folder,'registered-mime-source'),mimeDest=path.join(folder,'registered-mime-archive');await fs.mkdir(mimeSource);
+      const mimeText=path.join(mimeSource,'synthetic.txt'),mimeUnknown=path.join(mimeSource,'unknown.shinian-unregistered-9f7a2'),mimeBytes=Buffer.from('%PDF-1.4 synthetic not real document');
+      await fs.writeFile(mimeText,mimeBytes);await fs.writeFile(mimeUnknown,'unregistered');
+      const mimeRule={id:'desktop-windows-registered-mime',name:'Windows登记MIME验收',enabled:true,kind:'any',sources:[mimeSource],destination:mimeDest,grouping:'year',action:'copy',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'windowsDeclaredMime',value:{mime:'text/*'}}]}};
+      await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(mimeRule)+'],paused:true})');
+      const mimePreview=await main.webContents.executeJavaScript("api.scan(true,'desktop-windows-registered-mime')");
+      if(!mimePreview.some(r=>r.source===mimeText&&r.ruleEvidence?.rules?.[0]?.checks?.some(c=>c.key==='windowsDeclaredMime'&&c.passed===true&&c.detail.includes('text/plain')))||!mimePreview.some(r=>r.source===mimeUnknown&&r.error)||await fs.stat(mimeDest).then(()=>true,()=>false))throw Error('Native Windows registered MIME preview failed or unknown matched');
+      const mimeRun=await main.webContents.executeJavaScript("api.scan(false,'desktop-windows-registered-mime')"),mimeDone=mimeRun.find(r=>r.source===mimeText);
+      if(!mimeDone?.target||mimeDone.error||mimeDone.skipped||!(await fs.readFile(mimeDone.target)).equals(mimeBytes)||!(await fs.readFile(mimeText)).equals(mimeBytes)||!mimeRun.some(r=>r.source===mimeUnknown&&r.error)||await fs.readFile(mimeUnknown,'utf8')!=='unregistered')throw Error('Native Windows registered MIME rule did not preserve both synthetic originals');
+      console.log('WINDOWS REGISTERED MIME FAMILY PREVIEW VERIFIED COPY AND UNKNOWN REFUSAL PASS');
+    }
 
     const descSource=path.join(folder,'recursive-count-source'),descInput=path.join(descSource,'packet'),descDest=path.join(folder,'recursive-count-archive');
     await fs.mkdir(path.join(descInput,'nested'),{recursive:true});await fs.writeFile(path.join(descInput,'a.txt'),'recursive one');await fs.writeFile(path.join(descInput,'nested','b.txt'),'recursive two');
