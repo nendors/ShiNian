@@ -113,6 +113,9 @@ on:
       - 'src/main/registered-mime-value.js'
       - 'src/main/linux-registered-mime.js'
       - 'tests/unit/linux-registered-mime.test.js'
+      - 'scripts/soak-integrated.cjs'
+      - 'scripts/validate-release-evidence.cjs'
+      - 'tests/unit/release-evidence.test.js'
   workflow_dispatch:
   workflow_call:
 permissions:

@@ -14,7 +14,7 @@
 
 | 模块 | 2.0开发候选已经实现的能力 |
 |---|---|
-| 自动化规则 | 多来源和优先级、嵌套 AND/OR/NONE 条件、精确名称/基名/扩展、文件头（未知阻断；新增音频与压缩格式签名候选）、Mac系统登记扩展名UTI（独立精确/类型层次，非原内容识别，双Mac已实测候选）、Windows系统登记MIME（精确/大类，实机及覆盖安装候选通过）、Linux系统globs2简单末尾扩展名登记MIME（独立开发候选，权重及歧义保护，待原生包复验）、真实文件日期、当前本地日期区间和时间窗口（开发候选；已有文件按明确设置定时扫描）、图片头部原始像素尺寸（开发候选：PNG/JPEG/GIF/WebP、常见未压缩BMP与单页经典TIFF；未知阻断）、常见WAV/FLAC及非分片ISO媒体容器的有界声明属性（不解码，不等同系统媒体库）、原生锁证据（Windows共享冲突、POSIX协作锁、macOS不可变标志，非通用占用证明）、来源深度、直接/递归子项（双次快照、绑定原始身份与实际目录事务）、内容及本地属性，逐条判定证据和只读预览 |
+| 自动化规则 | 多来源和优先级、嵌套 AND/OR/NONE 条件、精确名称/基名/扩展、文件头（未知阻断；新增音频与压缩格式签名候选）、Mac系统登记扩展名UTI（独立精确/类型层次，非原内容识别，双Mac已实测候选）、Windows系统登记MIME（精确/大类，实机及覆盖安装候选通过）、Linux系统globs2简单末尾扩展名登记MIME（独立开发候选，权重及歧义保护，AppImage与TAR真实通过）、真实文件日期、当前本地日期区间和时间窗口（开发候选；已有文件按明确设置定时扫描）、图片头部原始像素尺寸（开发候选：PNG/JPEG/GIF/WebP、常见未压缩BMP与单页经典TIFF；未知阻断）、常见WAV/FLAC及非分片ISO媒体容器的有界声明属性（不解码，不等同系统媒体库）、原生锁证据（Windows共享冲突、POSIX协作锁、macOS不可变标志，非通用占用证明）、来源深度、直接/递归子项（双次快照、绑定原始身份与实际目录事务）、内容及本地属性，逐条判定证据和只读预览 |
 | 文件整理 | 同盘/跨盘普通文件移动、复制、目录事务、名称模板、命名捕获及持久序号、编号清理、同名保护、显式验证覆盖、回收与安全撤销 |
 | 本地识别 | PDF、常用Office、图片OCR和纯文本；疑似无意义名称待办、手动预览改名、保守本地学习、精确样本去重（保留旧库）、版本比较与旧版安全归档（绑定比较文件及预览目标的实际目录身份） |
 | 独立原地重命名（2.0开发候选） | 在原目录应用模板或清理末尾编号，保持文件身份及扩展名、同名拒绝、不改日期；可预览、撤销和查看持久尝试登记，已通过四架构源版及包版候选验收 |
@@ -28,12 +28,12 @@
 
 ## 安全试用 2.0 开发候选
 
-截至 2026-12-27 21:08（北京时间），提交 `f375b4b` 的四架构候选各 618 项测试均零失败（含各平台专属跳过），61 项实际故障用例逐项通过；Windows 实际覆盖升级、历史保留与登记MIME验证通过，macOS 两架构和 Linux 实际安装包验证通过。双Mac登记UTI、用户锁定恢复及撤销源/包均通过；规则同步四架构真实验证通过。已有候选结果不等同全部72项正式验收，也不自动覆盖以后提交。
+截至 2026-12-27 22:00（北京时间），提交 `4c7a7a5` 的四架构候选各 621 项测试均零失败（含各平台专属跳过），61 项实际故障用例逐项通过；Windows 实际覆盖升级、历史保留与登记MIME验证通过，macOS 两架构和 Linux 实际安装包验证通过。三平台系统登记类型测试、双Mac锁定恢复与撤销及四架构规则同步通过；正式发布仍需同一冻结版本完整长时、外部环境及全功能验收，不冒充正式。
 
-- [Windows x64](https://github.com/nendors/ShiNian/actions/runs/52109532090/artifacts/17975474476)
-- [macOS Intel](https://github.com/nendors/ShiNian/actions/runs/52109532174/artifacts/17976334807)
-- [macOS Apple Silicon](https://github.com/nendors/ShiNian/actions/runs/52109532174/artifacts/17977412012)
-- [Linux x64](https://github.com/nendors/ShiNian/actions/runs/52109532174/artifacts/17976373595)
+- [Windows x64](https://github.com/nendors/ShiNian/actions/runs/52115887353/artifacts/17979146923)
+- [macOS Intel](https://github.com/nendors/ShiNian/actions/runs/52115887321/artifacts/17980460292)
+- [macOS Apple Silicon](https://github.com/nendors/ShiNian/actions/runs/52115887321/artifacts/17978554827)
+- [Linux x64](https://github.com/nendors/ShiNian/actions/runs/52115887321/artifacts/17979200854)
 
 这些是同一候选提交的 Actions 临时包，可能随保留期限过期；正式发行从 Releases 下载。试用前请按[安全试用指南](docs/TEST_CANDIDATE_2_0.md)备份独立用户数据目录，并使用复制出的合成样本。Mac 仅临时签名、未公证；Windows 未签名；Linux 在 Ubuntu 24.04 x64 真实验证。没有验证所有旧系统、特殊网络盘及真实同步客户端。
 

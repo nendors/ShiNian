@@ -32,15 +32,15 @@ Mac、Linux必须真实运行安装包或便携包及实际文件事务。工具
 基于 [FreeDesktop 回收站规范](https://specifications.freedesktop.org/trash/latest/)，仅在用户选择真实本机挂载卷的根目录后，从有界内核 mountinfo 核验挂载ID、设备号、文件系统类型及原生文件身份；排除网络、未知、绑定挂载、系统根及回收站下的其他挂载。对共享 sticky `.Trash/<uid>` 和独立 `.Trash-<uid>` 分开检查，只读本人的私有、安全权限目录；不枚举其他人、不创建、删除或修复，不跨卷或读取正文。只接受卷下相对原始路径；拒绝不可信绝对路径。两种范围独立展示，不能将已知容量相加冒称全盘总量。96e4c68 真实Linux独立本机挂载卷两种FreeDesktop元数据及实际安装入口验证通过；网络、绑定、未知卷仍拒绝，不假称所有磁盘支持。
 
 
-## 最近完整开发候选证据（2026-12-27 21:08，北京时间）
+## 最近完整开发候选证据（2026-12-27 22:00，北京时间）
 
-此表只记录 `f375b4b69d494235ce9f2a11e05e337d90725779` 的逐架构实际结果；后续提交须独立核验。开发候选整体交互P95≤200ms，但个别主题切换耗时异常仍需观察，不把所有单次操作称为达标。
+此表只记录 `4c7a7a5b5b59be12a14b8b677039100d4cdec0b2` 的逐架构实际结果；后续提交须独立核验。开发候选整体交互P95≤200ms，但个别主题切换耗时异常仍需观察，不把所有单次操作称为达标。
 
 | 架构 | 测试总数/通过/失败/专属跳过 | 实际交互P95（毫秒） | 对应测试包 |
 |---|---:|---:|---|
-| Windows x64 | 618 / 578 / 0 / 40 | 48.3 | [覆盖安装/升级](https://github.com/nendors/ShiNian/actions/runs/52109532090/artifacts/17975474476) |
-| Mac Intel x64 | 618 / 591 / 0 / 27 | 140.1 / 133.7 | [DMG/ZIP候选](https://github.com/nendors/ShiNian/actions/runs/52109532174/artifacts/17976334807) |
-| Mac Apple Silicon arm64 | 618 / 591 / 0 / 27 | 75.9 / 83.0 | [DMG/ZIP候选](https://github.com/nendors/ShiNian/actions/runs/52109532174/artifacts/17977412012) |
-| Linux x64 | 618 / 588 / 0 / 30 | 50.5 / 50.4 | [AppImage/TAR候选](https://github.com/nendors/ShiNian/actions/runs/52109532174/artifacts/17976373595) |
+| Windows x64 | 621 / 580 / 0 / 41 | 47.8 | [覆盖安装/升级](https://github.com/nendors/ShiNian/actions/runs/52115887353/artifacts/17979146923) |
+| Mac Intel x64 | 621 / 593 / 0 / 28 | 134.4 / 193.6 | [DMG/ZIP候选](https://github.com/nendors/ShiNian/actions/runs/52115887321/artifacts/17980460292) |
+| Mac Apple Silicon arm64 | 621 / 593 / 0 / 28 | 80.1 / 68.5 | [DMG/ZIP候选](https://github.com/nendors/ShiNian/actions/runs/52115887321/artifacts/17978554827) |
+| Linux x64 | 621 / 590 / 0 / 31 | 50.5 / 50.6 | [AppImage/TAR候选](https://github.com/nendors/ShiNian/actions/runs/52115887321/artifacts/17979200854) |
 
-每个架构的61项故障用例逐名通过；原生双Mac实际Automator合成透传的动作与结果回执符合断言，Windows实际覆盖升级及历史保留通过。测试包仍非正式发行且未正式公证/签名。双Mac实际原生锁恢复资格持久和安全撤销均源/包通过；新增Mac登记UTI源/包实机、Windows登记MIME源版及真实安装版通过；Intel个别主题切换393.6ms、ARM个别包版主题切换208.9ms，不能称全部单次及视口均达标。后续候选必须独立复验。正式验收仍须严格执行[九项门槛](ACCEPTANCE_2_0.md)，以同一冻结提交/同次完整正式流程的原生包、安装、2小时长测、性能、逐功能实证和SHA256为依据。真实独立同步客户端和系统媒体应用验证不能由本机文件事务或容器元数据代替。
+每个架构的61项故障用例逐名通过；原生双Mac实际Automator合成透传的动作与结果回执符合断言，Windows实际覆盖升级及历史保留通过。测试包仍非正式发行且未正式公证/签名。双Mac实际原生锁恢复资格持久和安全撤销均源/包通过；Mac登记UTI源/包、Windows登记MIME真实安装版、Linux登记MIME AppImage/TAR实机通过；Intel包版个别视口P95 397.4ms及主题切换618.5ms、ARM主题203.1ms，不能称全部单次及视口均达标。后续候选必须独立复验。正式验收仍须严格执行[九项门槛](ACCEPTANCE_2_0.md)，以同一冻结提交/同次完整正式流程的原生包、安装、2小时长测、性能、逐功能实证和SHA256为依据。真实独立同步客户端和系统媒体应用验证不能由本机文件事务或容器元数据代替。

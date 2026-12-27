@@ -108,6 +108,8 @@ on:
       - 'src/main/registered-mime-value.js'
       - 'src/main/linux-registered-mime.js'
       - 'tests/unit/linux-registered-mime.test.js'
+      - 'scripts/soak-integrated.cjs'
+      - 'tests/unit/release-evidence.test.js'
   workflow_dispatch:
 permissions:
   contents: read

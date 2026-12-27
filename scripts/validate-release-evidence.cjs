@@ -18,6 +18,7 @@ function validate(soak,perf,expected){
  assert.ok(elapsed(soak.initialMs,30000));assert.equal(soak.errors,0);
  assert.ok(integer(soak.rounds,110));assert.ok(integer(soak.restarts,10));assert.ok(integer(soak.polls,1));
  assert.equal(soak.actions,soak.rounds*4);assert.equal(soak.duplicates,soak.rounds);
+ assert.equal(soak.registeredTypeProvider,'windowsDeclaredMime');assert.equal(soak.registeredTypeRounds,soak.rounds);
  assert.equal(soak.mutations,soak.rounds);assert.equal(soak.history,soak.actions);
  assert.equal(soak.outputs,soak.actions*2);assert.equal(soak.monitored,10000+soak.rounds);
  assert.equal(soak.ruleState?.present,soak.monitored);assert.equal(soak.ruleState?.successes,soak.actions);
