@@ -46,6 +46,7 @@ test('native readonly schema requires explicit confirmation, last step and boole
  assert.throws(()=>validateWorkflow({...base,workflow:[{id:'x',type:'nativeReadonly',readonly:true}]}),/明确确认/);
  assert.throws(()=>validateWorkflow({...base,workflow:[{id:'x',type:'nativeReadonly',readonly:true,confirmNative:true},{id:'y',type:'notify',message:'later'}]}),/最后一步/);
  assert.throws(()=>validateWorkflow({...base,workflow:[{id:'x',type:'nativeReadonly',readonly:'yes',confirmNative:true}]}),/明确确认/);
+ assert.throws(()=>validateWorkflow({...base,workflow:[{id:'x',type:'nativeReadonly',readonly:true,attribute:'systemImmutable',confirmNative:true}]}),/明确确认/);
 });
 
 test('native attribute restores recorded write bits exactly and rejects a later changed revision',async t=>{
@@ -58,4 +59,42 @@ test('native attribute restores recorded write bits exactly and rejects a later 
  await new Promise(r=>setTimeout(r,25));await applyNativeReadonly(f.file,await intent(f.file,false));if(process.platform!=='win32'){await new Promise(r=>setTimeout(r,25));await applyNativeReadonly(f.file,await intent(f.file,true));}
  await assert.rejects(applyNativeReadonly(f.file,{...next.postProof,desired:false},{restoreMode:before.mode&0o777,requireExactRevision:true}),/改变/);
  await applyNativeReadonly(f.file,await intent(f.file,false));
+});
+
+
+test('macOS owner immutable attribute is explicit, history-bound and refused before non-Mac primary copy',{skip:process.platform==='darwin'},async t=>{
+ const f=await workflowFixture(t),step=f.rule.workflow[0];step.attribute='macImmutable';
+ const [preview]=await f.run(true);assert.match(preview.skipped,/macOS锁定标志/);await assert.rejects(fs.access(f.archive));
+ const [actual]=await f.run(false);assert.match(actual.skipped,/macOS锁定标志/);
+ assert.equal(await fs.readFile(f.source,'utf8'),'workflow bytes');await assert.rejects(fs.access(f.archive));
+});
+test('native macOS immutable CAS changes only owner flag, verifies original bytes and rejects stale restoration or hardlinks',{skip:process.platform!=='darwin'},async t=>{
+ const f=await fixture(t),mac=require('../../src/main/mac-immutable-action'),setFlag=await require('../fixtures/mac-flag-fixture.cjs').makeFlagFixture(f.root);
+ const before=await lstatExact(f.file),hash=await fingerprint(f.file);
+ try{
+  const locked=await mac.applyMacImmutable(f.file,mac.intentOf(before,hash,true));
+  assert.equal(locked.before,false);assert.equal(locked.after,true);assert.equal(locked.attribute,'macImmutable');assert.equal(await mac.readOwnerFlag(f.file),true);
+  assert.equal((await lstatExact(f.file)).mode,before.mode);assert.equal(await fingerprint(f.file),hash);assert.equal(await fs.readFile(f.file,'utf8'),'original bytes');
+  const restored=await mac.applyMacImmutable(f.file,{...locked.postProof,desired:false},{requireExactRevision:true});
+  assert.equal(restored.before,true);assert.equal(restored.after,false);assert.equal(await mac.readOwnerFlag(f.file),false);
+  const again=await mac.applyMacImmutable(f.file,mac.intentOf(await lstatExact(f.file),hash,true));
+  await new Promise(r=>setTimeout(r,25));setFlag(f.file,false);await new Promise(r=>setTimeout(r,25));setFlag(f.file,true);
+  await assert.rejects(mac.applyMacImmutable(f.file,{...again.postProof,desired:false},{requireExactRevision:true}),/变化/);
+  assert.equal(await mac.readOwnerFlag(f.file),true);
+ }finally{setFlag(f.file,false);}
+ const linked=path.join(f.root,'hardlink.txt');await fs.link(f.file,linked);
+ await assert.rejects(mac.applyMacImmutable(f.file,mac.intentOf(await lstatExact(f.file),hash,true)),/硬链接/);
+ assert.equal(await fs.readFile(linked,'utf8'),'original bytes');
+});
+test('real macOS locked archive waits for durable history, blocks ordinary undo until explicit lock restoration',{skip:process.platform!=='darwin'},async t=>{
+ const f=await workflowFixture(t),mac=require('../../src/main/mac-immutable-action'),setFlag=await require('../fixtures/mac-flag-fixture.cjs').makeFlagFixture(f.root);f.rule.workflow[0].attribute='macImmutable';
+ const [p]=await f.run(true);assert.equal(p.workflowPlan.preview[0].nativePreview.attribute,'macImmutable');await assert.rejects(fs.access(f.archive));
+ let target=null,first=true;
+ try{
+  const [done]=await f.run(false,async()=>{if(first){first=false;const h=f.cfg.history[0];target=h.target;assert.equal(h.workflowSteps.at(-1).status,'pending-finalize');assert.equal((await require('../../src/main/native-lock-state').probe(target,'macImmutable',require('../../src/main/recovery-format').proofOf(await lstatExact(target)))).blocked,false);}});
+  target=done.target;assert.equal(done.workflowStatus,'completed',JSON.stringify(done.workflowSteps));const last=done.workflowSteps.at(-1);assert.equal(last.nativeEvidence.attribute,'macImmutable');assert.equal(last.nativeEvidence.after,true);assert.equal(await mac.readOwnerFlag(target),true);assert.equal(await mac.readOwnerFlag(f.source),false);
+  assert.equal(await fs.readFile(target,'utf8'),'workflow bytes');await assert.rejects(require('../../src/main/undo').undo(done),/先在同一历史步骤/);
+  const restored=await mac.applyMacImmutable(target,{...last.nativeEvidence.postProof,desired:false},{requireExactRevision:true});assert.equal(restored.after,false);assert.equal(await mac.readOwnerFlag(target),false);
+  assert.equal((await f.run(false))[0].workflowStatus,'already-done');
+ }finally{if(target&&await fs.stat(target).then(()=>true,()=>false))setFlag(target,false);}
 });

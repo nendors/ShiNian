@@ -88,9 +88,10 @@ static int finder_cas(int fd,int argc,char **argv,const char *name){
 #define MTIME(st) (st).st_mtim
 #define CTIME(st) (st).st_ctim
 #endif
-static int lock_file_equal(struct stat a,struct stat b){
- return S_ISREG(a.st_mode)&&S_ISREG(b.st_mode)&&a.st_dev==b.st_dev&&a.st_ino==b.st_ino&&a.st_size==b.st_size&&a.st_mode==b.st_mode&&a.st_nlink==b.st_nlink&&MTIME(a).tv_sec==MTIME(b).tv_sec&&MTIME(a).tv_nsec==MTIME(b).tv_nsec&&CTIME(a).tv_sec==CTIME(b).tv_sec&&CTIME(a).tv_nsec==CTIME(b).tv_nsec;
+static int lock_file_content_equal(struct stat a,struct stat b){
+ return S_ISREG(a.st_mode)&&S_ISREG(b.st_mode)&&a.st_dev==b.st_dev&&a.st_ino==b.st_ino&&a.st_size==b.st_size&&a.st_mode==b.st_mode&&a.st_uid==b.st_uid&&a.st_gid==b.st_gid&&a.st_nlink==b.st_nlink&&MTIME(a).tv_sec==MTIME(b).tv_sec&&MTIME(a).tv_nsec==MTIME(b).tv_nsec;
 }
+static int lock_file_equal(struct stat a,struct stat b){return lock_file_content_equal(a,b)&&CTIME(a).tv_sec==CTIME(b).tv_sec&&CTIME(a).tv_nsec==CTIME(b).tv_nsec;}
 static int local_lock_fs(const char *file){
  struct statfs fs;if(statfs(file,&fs)!=0)return 0;
 #ifdef __APPLE__
@@ -102,7 +103,7 @@ static int local_lock_fs(const char *file){
 #endif
 }
 static int lock_probe(int argc,char **argv){
- if(argc!=8)return result(-1,EINVAL);
+ int writing=!strcmp(argv[1],"immutable-cas");if(argc!=(writing?10:8))return result(-1,EINVAL);
  char *end;errno=0;uint64_t dev=strtoull(argv[3],&end,10);if(errno||*end)return result(-1,EINVAL);
  errno=0;uint64_t ino=strtoull(argv[4],&end,10);if(errno||*end||!ino)return result(-1,EINVAL);
  errno=0;long long size=strtoll(argv[5],&end,10);if(errno||*end||size<0)return result(-1,EINVAL);
@@ -118,8 +119,29 @@ static int lock_probe(int argc,char **argv){
   if(printf("%d\n",(before.st_flags&(UF_IMMUTABLE|SF_IMMUTABLE))?1:0)<0)return result(-1,EIO);
   return result(-1,0);
  }
+ if(writing||!strcmp(argv[1],"immutable-owner")){
+  // Only the current owner's single-link ordinary file, never system
+  // immutable/append-only flags, never a symlink or provider placeholder.
+  // CAS operates through a pinned fd. All unrelated BSD flags are preserved.
+  if(before.st_uid!=geteuid()||before.st_nlink!=1||(before.st_flags&(SF_IMMUTABLE|UF_APPEND|SF_APPEND)))return result(-1,EPERM);
+  int old=(before.st_flags&UF_IMMUTABLE)?1:0;
+  if(!writing){
+   if(lstat(argv[2],&visible)!=0||!lock_file_equal(before,visible)||before.st_flags!=visible.st_flags)return result(-1,EAGAIN);
+   if(printf("%d\n",old)<0)return result(-1,EIO);
+   return result(-1,0);
+  }
+  if((strcmp(argv[8],"0")&&strcmp(argv[8],"1"))||(strcmp(argv[9],"0")&&strcmp(argv[9],"1"))||old!=(argv[8][0]=='1'))return result(-1,EAGAIN);
+  int desired=argv[9][0]=='1',fd=open(argv[2],O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);if(fd<0)return result(-1,errno);
+  if(flock(fd,LOCK_EX|LOCK_NB)!=0)return result(fd,errno);
+  if(fstat(fd,&after)||lstat(argv[2],&visible)||!lock_file_equal(before,after)||!lock_file_equal(before,visible)||before.st_flags!=after.st_flags||before.st_flags!=visible.st_flags)return result(fd,EAGAIN);
+  unsigned int requested=desired?(before.st_flags|UF_IMMUTABLE):(before.st_flags&~UF_IMMUTABLE);
+  if(requested!=before.st_flags&&fchflags(fd,requested)!=0)return result(fd,errno);
+  if(fstat(fd,&after)||lstat(argv[2],&visible)||!lock_file_content_equal(before,after)||!lock_file_equal(after,visible)||after.st_flags!=requested||visible.st_flags!=requested)return result(fd,EAGAIN);
+  if(printf("%d|%d\n",old,desired)<0)return result(fd,EIO);
+  return result(fd,0);
+ }
 #else
- if(!strcmp(argv[1],"immutable"))return result(-1,ENOTSUP);
+ if(!strcmp(argv[1],"immutable")||!strcmp(argv[1],"immutable-owner")||writing)return result(-1,ENOTSUP);
 #endif
  int fd=open(argv[2],O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);if(fd<0)return result(-1,errno);
  if(fstat(fd,&after)!=0||!lock_file_equal(before,after))return result(fd,EAGAIN);
@@ -130,7 +152,7 @@ static int lock_probe(int argc,char **argv){
 }
 int main(int argc,char **argv){
  if(argc<3||argv[2][0]!='/')return result(-1,EINVAL);
- if(!strcmp(argv[1],"lock-probe")||!strcmp(argv[1],"immutable"))return lock_probe(argc,argv);
+ if(!strcmp(argv[1],"lock-probe")||!strcmp(argv[1],"immutable")||!strcmp(argv[1],"immutable-owner")||!strcmp(argv[1],"immutable-cas"))return lock_probe(argc,argv);
  int opening=O_RDONLY;
 #ifdef __APPLE__
  if(!strcmp(argv[1],"finder-cas"))opening=O_RDWR;

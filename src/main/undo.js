@@ -32,6 +32,7 @@ async function fingerprint(root, onFileHash = null,onProgress=()=>{}) {
 async function undo(item) {
   if([item.source,item.target].some(f=>require('./cloud-files').macCloudProtected(f)))throw new Error('macOS系统云目录禁止自动撤销，避免同步传播');
   if(item.syncProtection)throw new Error('同步安全归档已保留源文件；禁止直接撤销导致同步删除，请先在客户端核对');
+  if(item.workflowSteps?.some(s=>s.type==='nativeReadonly'&&s.nativeIntent?.attribute==='macImmutable'&&s.status==='completed'&&s.nativeEvidence?.after===true&&s.nativeEvidence.before!==s.nativeEvidence.after&&!s.nativeUndoAt))throw Error('归档文件已设置macOS锁定标志，请先在同一历史步骤明确恢复文件锁定，再撤销整理');
   let undoTagError,undoRecovery;
   if (!item.undoFingerprint || item.undoneAt || item.replacedAt || item.error || item.skipped) throw new Error('该记录不支持撤销、已经撤销或已被新文件替换');
   const confirmUnchanged = async () => {

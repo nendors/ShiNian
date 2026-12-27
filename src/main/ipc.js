@@ -443,17 +443,24 @@ function registerIpc({
       row.hiddenUndoAt=new Date().toISOString();delete row.hiddenUndoPending;row.hiddenUndoEvidence=result;await configStore.save();broadcast();return result;
     },'恢复Finder扩展名显示属性');
   });
-  ipcMain.handle('undoNativeReadonly',(_,id,index)=>{
+  ipcMain.handle('undoNativeReadonly',(_,id,index,confirmed)=>{
     if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改历史记录');
     return fileTasks.run(async()=>{
       const h=configStore.config.history.find(h=>h.id===String(id)),row=h?.workflowSteps?.find(s=>s.index===Number(index)&&s.status==='completed'&&s.type==='nativeReadonly');
       if(!h||!row?.nativeEvidence?.postProof||!row.nativeIntent||!row.output||row.nativeUndoAt||h.replacedAt||h.undoneAt||row.nativeEvidence.before===row.nativeEvidence.after)throw Error('系统属性历史不存在、已恢复或不再有效');
       const roots=[...new Set([...(configStore.config.syncProtectedRoots||[]),...require('./cloud-files').syncRoots()])];
       if(intersectsProtected(row.output,roots)||require('./temporary-files').hasRecoveryPath(row.output))throw Error('同步保护或恢复目录禁止修改');
+      const {postProof,before}=row.nativeEvidence,macLock=row.nativeIntent.attribute==='macImmutable';
+      if(macLock!==(row.nativeEvidence.attribute==='macImmutable'))throw Error('文件属性历史类型不一致');
+      if(macLock){
+        if(confirmed!==true)throw Error('须明确确认恢复macOS用户锁定标志');
+        const saved=getWorkflowJournal().get(h.workflowRunId),original=saved?.evidence?.find(s=>s.index===row.index);
+        if(saved?.phase!=='done'||original?.output!==row.output||original.nativeIntent?.attribute!=='macImmutable'||original.nativeEvidence?.attribute!=='macImmutable'||JSON.stringify(original.nativeEvidence.postProof)!==JSON.stringify(postProof)||original.nativeEvidence.before!==before)throw Error('原生锁定动作登记与历史不一致，不解除文件锁定');
+      }
       // Durable user-initiated intent precedes the write. A crash leaves the
       // original post-proof and pending record; no automatic repeat.
       row.nativeUndoPending=new Date().toISOString();await configStore.save();
-      const {postProof,before}=row.nativeEvidence,result=await require('./native-readonly').applyNativeReadonly(row.output,{...postProof,desired:before},{restoreMode:row.nativeIntent.mode&0o777,requireExactRevision:true});
+      const result=macLock?await require('./mac-immutable-action').applyMacImmutable(row.output,{...postProof,desired:before},{requireExactRevision:true}):await require('./native-readonly').applyNativeReadonly(row.output,{...postProof,desired:before},{restoreMode:row.nativeIntent.mode&0o777,requireExactRevision:true});
       row.nativeUndoAt=new Date().toISOString();delete row.nativeUndoPending;row.nativeUndoEvidence=result;await configStore.save();broadcast();return result;
     },'恢复系统只读属性');
   });

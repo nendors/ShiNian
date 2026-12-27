@@ -30,7 +30,7 @@ contextBridge.exposeInMainWorld('api', {
   openRecycle:()=>ipcRenderer.invoke('openRecycle'),
   undoFinderMetadata:(id,index,confirmed)=>ipcRenderer.invoke('undoFinderMetadata',id,index,confirmed),
   undoHiddenExtension:(id,index)=>ipcRenderer.invoke('undoHiddenExtension',id,index),
-  undoNativeReadonly:(id,index)=>ipcRenderer.invoke('undoNativeReadonly',id,index),
+  undoNativeReadonly:(id,index,confirmed)=>ipcRenderer.invoke('undoNativeReadonly',id,index,confirmed===true),
   undoLocalMetadata:(id,eventId)=>ipcRenderer.invoke('undoLocalMetadata',id,eventId),
   webdavProfiles:()=>ipcRenderer.invoke('webdavProfiles'),
   webdavProfileAdd:data=>ipcRenderer.invoke('webdavProfileAdd',data),

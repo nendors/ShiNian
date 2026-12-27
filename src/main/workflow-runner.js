@@ -56,13 +56,13 @@ async function preflightWorkflow(item,roots=[],notifyWorkflow,watchRoots=[],desk
   else if(['webdav','sftp','ftps'].includes(step.type)){if(activeDirectory||typeof webdavWorkflow!=='function')throw Error('远端动作要求普通文件和本机已授权目标');remoteDestination=(await webdavWorkflow('preview',step.profileId,active,undefined,undefined,step.type)).destination;}
   else if(step.type==='finderMetadata'){if(process.platform!=='darwin'||activeDirectory)throw Error('原生Finder编辑仅支持macOS普通文件');require('./mac-finder-edit-journal').getFinderEditJournal();}
   else if(step.type==='hiddenExtension'&&(process.platform!=='darwin'||activeDirectory||!path.extname(active)||path.basename(active).startsWith('.')))throw Error('Finder扩展名显示仅支持macOS有扩展名普通文件');
-  else if(step.type==='nativeReadonly'&&activeDirectory)throw Error('只读属性仅适用于普通文件');
+  else if(step.type==='nativeReadonly'&&(activeDirectory||step.attribute==='macImmutable'&&process.platform!=='darwin'))throw Error('只读属性仅适用于普通文件；macOS锁定标志仅支持真实macOS');
   else if(step.type==='openWith'){await checkJavaScriptPath(step.application.path,roots);openType(active,activeDirectory);applicationPreview=await require('./open-application').preflightApplication(step.application);}
   else if(['openDefault','reveal'].includes(step.type)){
    if(typeof desktopWorkflow!=='function')throw Error('当前系统桌面调用不可用');
    if(step.type==='openDefault')openType(active,activeDirectory);
   }
-  ensurePath(next,roots);preview.push({id:step.id,type:step.type,input:active,target:next,...(remoteDestination?{remoteDestination}:{}),...(scriptPreview?{scriptPreview}:{}),...(applicationPreview?{applicationPreview}:{}),...(shortcutPreview?{shortcutPreview}:{}),...(mediaPreview?{mediaPreview}:{}),...(step.type==='nativeReadonly'?{nativePreview:{readonly:step.readonly}}:{}),...(step.type==='finderMetadata'?{finderPreview:{mode:step.mode,tag:step.tag,color:step.color,commentLength:step.comment?.length}}:{}),...(step.type==='hiddenExtension'?{hiddenPreview:{hidden:step.hidden}}:{}),...(step.type==='localMetadata'?{metadataPreview:{mode:step.mode,...(step.tags?{tags:step.tags}:{}),...(step.comment?{commentLength:step.comment.length}:{})}}:{})});active=next;if(step.type==='zip')activeDirectory=false;else if(step.type==='unzip')activeDirectory=true;
+  ensurePath(next,roots);preview.push({id:step.id,type:step.type,input:active,target:next,...(remoteDestination?{remoteDestination}:{}),...(scriptPreview?{scriptPreview}:{}),...(applicationPreview?{applicationPreview}:{}),...(shortcutPreview?{shortcutPreview}:{}),...(mediaPreview?{mediaPreview}:{}),...(step.type==='nativeReadonly'?{nativePreview:{readonly:step.readonly,attribute:step.attribute||'writeBits'}}:{}),...(step.type==='finderMetadata'?{finderPreview:{mode:step.mode,tag:step.tag,color:step.color,commentLength:step.comment?.length}}:{}),...(step.type==='hiddenExtension'?{hiddenPreview:{hidden:step.hidden}}:{}),...(step.type==='localMetadata'?{metadataPreview:{mode:step.mode,...(step.tags?{tags:step.tags}:{}),...(step.comment?{commentLength:step.comment.length}:{})}}:{})});active=next;if(step.type==='zip')activeDirectory=false;else if(step.type==='unzip')activeDirectory=true;
  }
  return preview;
 }
@@ -258,7 +258,7 @@ async function runWorkflow(item,{executePrimary,protectedRoots=[],watchRoots=[],
     // The verified copy/move still has private recovery links. Record the
     // intended write now, but apply only after history is durable and the
     // private stages are safely cleaned. No later workflow step may follow.
-    row.nativeIntent=require('./native-readonly').intentOf(activeStat,activeFingerprint,step.readonly);row.status='pending-finalize';journal.update(attempt.id,'running',stepIndex,evidence);
+    row.nativeIntent=(step.attribute==='macImmutable'?require('./mac-immutable-action'):require('./native-readonly')).intentOf(activeStat,activeFingerprint,step.readonly);row.status='pending-finalize';journal.update(attempt.id,'running',stepIndex,evidence);
    }else if(['webdav','sftp','ftps'].includes(step.type)){
     const uploaded=await webdavWorkflow('upload',step.profileId,active,async intent=>{row.remoteIntent=intent;journal.update(attempt.id,'running',stepIndex,evidence);},bytes=>reportProgress('正在核验远端副本…',{phase:'workflow',source:active,bytesRead:bytes,bytesTotal:activeStat.size}),step.type);
     await checkedActive(active,activeStat,activeFingerprint);complete(row,active,{remoteEvidence:uploaded,externalEffects:true});
@@ -341,11 +341,11 @@ async function finalizeWorkflow(item,trash,protectedRoots=[]){
    if(item.replacementWarnings?.length)throw Error('恢复暂存未完全清理，不修改文件属性');
    ensurePath(last.input,protectedRoots);
    last.status='running';journal.update(item.workflowRunId,'steps-completed',step,item.workflowSteps);
-   last.nativeEvidence=await require('./native-readonly').applyNativeReadonly(last.input,last.nativeIntent);
+   last.nativeEvidence=last.nativeIntent.attribute==='macImmutable'?await require('./mac-immutable-action').applyMacImmutable(last.input,last.nativeIntent):await require('./native-readonly').applyNativeReadonly(last.input,last.nativeIntent);
    last.output=last.input;last.status='completed';last.endedAt=new Date().toISOString();
    journal.update(item.workflowRunId,'done',step,item.workflowSteps);item.workflowStatus='completed';
   }catch(error){
-   last.status='failed';last.error=error.message;last.endedAt=new Date().toISOString();item.workflowStatus='partial';item.error='只读属性未确认完成，保留实际文件，不自动重试：'+error.message;
+   last.status='failed';last.error=error.message;last.endedAt=new Date().toISOString();item.workflowStatus='partial';item.error='系统只读或锁定属性未确认完成，保留实际文件，不自动重试：'+error.message;
    try{journal.update(item.workflowRunId,'failed',step,item.workflowSteps);}catch(e){item.workflowJournalError=e.message;}
   }
   return true;

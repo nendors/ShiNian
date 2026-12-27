@@ -43,7 +43,7 @@ function validateWorkflow(rule){
   }
   if(step.type==='finderMetadata'){if(index!==rule.workflow.length-1)fail('原生Finder编辑必须为最后一步');return {...base,...require('./mac-finder-metadata-edit').validateTemplateAction(step)};}
   if(step.type==='hiddenExtension'){if(index!==rule.workflow.length-1||step.confirmNative!==true||typeof step.hidden!=='boolean')fail('Finder扩展名显示必须为最后一步且明确确认');return {...base,hidden:step.hidden,confirmNative:true};}
-  if(step.type==='nativeReadonly'){if(index!==rule.workflow.length-1||step.confirmNative!==true||typeof step.readonly!=='boolean')fail('文件只读属性必须为最后一步且明确确认');return {...base,readonly:step.readonly,confirmNative:true};}
+  if(step.type==='nativeReadonly'){if(index!==rule.workflow.length-1||step.confirmNative!==true||typeof step.readonly!=='boolean'||step.attribute!==undefined&&!['writeBits','macImmutable'].includes(step.attribute))fail('文件只读或macOS锁定属性必须为最后一步且明确确认');return {...base,readonly:step.readonly,confirmNative:true,...(step.attribute?{attribute:step.attribute}:{})};}
   if(step.type==='localMetadata')return {...base,...require('./local-metadata').validateMetadataAction(step)};
   if(step.type==='openWith'){if(index!==rule.workflow.length-1||step.confirmExternal!==true||!require('./open-application').validApplication(step.application))fail('指定应用打开必须为末步、实际本机应用验证及明确授权');return {...base,application:{path:step.application.path,platform:step.application.platform,sha256:step.application.sha256,...(step.application.platform==='darwin'?{infoSha256:step.application.infoSha256}:{})},confirmExternal:true};}
   if(['openDefault','reveal'].includes(step.type)){if(step.confirmExternal!==true)fail('打开或定位动作须明确启用本机桌面调用');return {...base,confirmExternal:true};}

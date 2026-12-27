@@ -1,5 +1,5 @@
 'use strict';
-const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{execFileSync}=require('node:child_process');
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
 const system=require('../../src/main/filesystem'),{proofOf}=require('../../src/main/recovery-format'),{evaluateRuleConditions:evaluate,evaluateOrderedRules,validateRuleConditions}=require('../../src/main/rule-sources');
 const provider=process.platform==='win32'?'windowsShare':'posixFlock';
 const rule=(provider,blocked,action='ignore')=>({id:'native-lock',enabled:true,action,conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'nativeLock',value:{provider,blocked}}]}});
@@ -30,19 +30,14 @@ test('real independent native holder gives conflict evidence and releases normal
 });
 test('macOS native immutable flag is distinct from Unix write bits; probe never clears it',{skip:process.platform!=='darwin'},async t=>{
  const f=await fixture(t),clear=rule('macImmutable',false),locked=rule('macImmutable',true);
- // Separate synthetic native test executable; do not depend on the location
- // or installation of a platform chflags command and never add an unlock
- // operation to the deployed read-only probe.
- const source=path.join(f.root,'set-flag.c'),binary=path.join(f.root,'set-flag');
- await fs.writeFile(source,'#define _DARWIN_C_SOURCE 1\n#include <sys/stat.h>\n#include <string.h>\nint main(int argc,char **argv){struct stat st;if(argc!=3||lstat(argv[1],&st)||!S_ISREG(st.st_mode))return 1;unsigned int wanted=st.st_flags;if(!strcmp(argv[2],"1"))wanted|=UF_IMMUTABLE;else if(!strcmp(argv[2],"0"))wanted&=~UF_IMMUTABLE;else return 2;if(chflags(argv[1],wanted)||lstat(argv[1],&st)||st.st_flags!=wanted)return 3;return 0;}\n');
- execFileSync('/usr/bin/xcrun',['clang','-Wall','-Wextra','-Werror',source,'-o',binary]);
+ const setFlag=await require('../fixtures/mac-flag-fixture.cjs').makeFlagFixture(f.root);
  assert.equal((await evaluate(clear,f.file,await system.lstat(f.file))).matched,true);
  try{
-  execFileSync(binary,[f.file,'1']);
+  setFlag(f.file,true);
   const before=await system.lstat(f.file);assert.notEqual(before.mode&0o222,0);
   assert.equal((await evaluate(locked,f.file,before)).matched,true);
   assert.equal((await evaluate(locked,f.file,await system.lstat(f.file))).matched,true);
   assert.equal(await fs.readFile(f.file,'utf8'),'independent fixture original');
- }finally{execFileSync(binary,[f.file,'0']);}
+ }finally{setFlag(f.file,false);}
  assert.equal((await evaluate(clear,f.file,await system.lstat(f.file))).matched,true);
 });

@@ -576,6 +576,26 @@ app.whenReady().then(async()=>{
     const attributeRestored=await main.webContents.executeJavaScript('api.undoNativeReadonly('+JSON.stringify(attributeHistory.id)+','+JSON.stringify(attributeDone.workflowSteps.at(-1).index)+')');
     if(attributeRestored.after||((await fs.stat(attributeDone.target)).mode&0o222)===0||await fs.readFile(attributeDone.target,'utf8')!=='readonly test')throw Error('Actual readonly history restoration failed');
     if(process.platform==='darwin'){
+      const immutableSource=path.join(folder,'immutable-source'),immutableArchive=path.join(folder,'immutable-archive');
+      await fs.mkdir(immutableSource);const immutableInput=path.join(immutableSource,'fixture.txt');await fs.writeFile(immutableInput,'native user locked archive bytes');
+      const clearFixtureFlag=await require('../fixtures/mac-flag-fixture.cjs').makeFlagFixture(folder),macFlag=fromApp('mac-immutable-action');
+      const immutableRule={id:'desktop-mac-immutable',name:'Mac用户锁定',enabled:true,kind:'file',sources:[immutableSource],destination:immutableArchive,action:'copy',grouping:'year',workflowVersion:1,workflow:[{id:'immutable',type:'nativeReadonly',attribute:'macImmutable',readonly:true,confirmNative:true}]};
+      await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(immutableRule)+'],paused:true})');
+      const immutablePreview=(await main.webContents.executeJavaScript("api.scan(true,'desktop-mac-immutable')")).find(r=>r.source===immutableInput);
+      if(immutablePreview?.workflowPlan?.preview?.[0]?.nativePreview?.attribute!=='macImmutable'||await fs.stat(immutableArchive).then(()=>true,()=>false))throw Error('Mac immutable preview did not remain read only');
+      let immutableTarget=immutablePreview.target;try{
+        const immutableDone=(await main.webContents.executeJavaScript("api.scan(false,'desktop-mac-immutable')")).find(r=>r.source===immutableInput);immutableTarget=immutableDone?.target||immutableTarget;
+        if(immutableDone?.workflowStatus!=='completed'||immutableDone.workflowSteps.at(-1).nativeEvidence?.attribute!=='macImmutable'||!await macFlag.readOwnerFlag(immutableTarget)||await macFlag.readOwnerFlag(immutableInput)||((await fs.stat(immutableTarget)).mode&0o222)===0||await fs.readFile(immutableTarget,'utf8')!=='native user locked archive bytes')throw Error('Actual native macOS user flag workflow failed '+JSON.stringify(immutableDone));
+        const immutableHistory=(await main.webContents.executeJavaScript('api.state()')).history.find(h=>h.workflowRunId===immutableDone.workflowRunId),stepIndex=immutableDone.workflowSteps.at(-1).index;
+        const deniedUndo=await main.webContents.executeJavaScript('api.undo('+JSON.stringify(immutableHistory.id)+').then(()=>"",e=>e.message)');
+        const deniedUnlock=await main.webContents.executeJavaScript('api.undoNativeReadonly('+JSON.stringify(immutableHistory.id)+','+stepIndex+').then(()=>"",e=>e.message)');
+        if(!deniedUndo.includes('先在同一历史步骤')||!deniedUnlock.includes('明确确认')||!await macFlag.readOwnerFlag(immutableTarget))throw Error('Mac immutable ordinary undo or unconfirmed unlock was not refused');
+        const restoredFlag=await main.webContents.executeJavaScript('api.undoNativeReadonly('+JSON.stringify(immutableHistory.id)+','+stepIndex+',true)');
+        if(restoredFlag.after||!restoredFlag.contentVerified||await macFlag.readOwnerFlag(immutableTarget)||await fs.readFile(immutableTarget,'utf8')!=='native user locked archive bytes')throw Error('Mac immutable exact history restoration failed');
+        await main.webContents.executeJavaScript('api.undo('+JSON.stringify(immutableHistory.id)+')');
+        if(await fs.stat(immutableTarget).then(()=>true,()=>false)||await fs.readFile(immutableInput,'utf8')!=='native user locked archive bytes')throw Error('Mac immutable archive undo did not preserve source');
+        console.log('MAC USER IMMUTABLE FLAG WORKFLOW CONFIRMED RESTORE AND UNDO PASS');
+      }finally{if(immutableTarget&&await fs.stat(immutableTarget).then(()=>true,()=>false))clearFixtureFlag(immutableTarget,false);}
       const hiddenSource=path.join(folder,'hidden-extension-source'),hiddenArchive=path.join(folder,'hidden-extension-archive');await fs.mkdir(hiddenSource);const hiddenFile=path.join(hiddenSource,'fixture.txt');await fs.writeFile(hiddenFile,'Finder extension test');
       const hiddenRule={id:'desktop-hidden-extension',name:'Finder扩展名显示',enabled:true,kind:'file',sources:[hiddenSource],destination:hiddenArchive,action:'copy',grouping:'year',workflowVersion:1,workflow:[{id:'hidden',type:'hiddenExtension',hidden:true,confirmNative:true}]};
       await main.webContents.executeJavaScript('api.save({rules:['+JSON.stringify(hiddenRule)+'],paused:true})');
