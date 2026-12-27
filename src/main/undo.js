@@ -47,7 +47,16 @@ async function undo(item) {
     if(reversed.copyRecovery?.id)undoRecovery={kind:'move',source:reversed.source,target:reversed.target,copyRecovery:reversed.copyRecovery,undoFingerprint:reversed.undoFingerprint};
     if(item.tagsBefore&&process.platform==='darwin')try{await writeTags(item.source,item.tagsBefore);}catch(e){undoTagError=e.message;}
   } else if (item.action === 'copy') {
-    const retired=await require('./retire-copy').retireCopy(item);
+    // A restored/native-flag archive may be retired only against the exact
+    // post-restoration revision; matching bytes alone cannot authorize a
+    // different file installed at that name after the explicit unlock.
+    const restoredFlag=item.workflowSteps?.find(s=>s.type==='nativeReadonly'&&s.nativeIntent?.attribute==='macImmutable'&&s.status==='completed');
+    let candidateProof=null;
+    if(restoredFlag){
+      candidateProof=restoredFlag.nativeUndoEvidence?.postProof;
+      if(!restoredFlag.nativeUndoAt||restoredFlag.nativeUndoEvidence?.contentVerified!==true||candidateProof?.expectedFlag!==false||candidateProof.fingerprint!==item.undoFingerprint||await require('./mac-immutable-action').readOwnerFlag(item.target,candidateProof))throw Error('恢复后的归档身份或锁定状态变化，保留文件');
+    }
+    const retired=await require('./retire-copy').retireCopy(item,{candidateProof});
     if(retired?.id)undoRecovery={kind:'copy',...retired};
   }
   else throw new Error('不支持撤销该操作');

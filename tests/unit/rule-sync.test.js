@@ -76,3 +76,47 @@ test('standalone rename rule sync validates no overwrite or side effects, import
  assert.throws(()=>sync.makeSnapshot([{...r,conflictPolicy:'overwrite'}]),/单一命名动作/);
  assert.throws(()=>sync.makeSnapshot([{...r,destination:root}]),/单一命名动作/);
 });
+
+test('native mutation, desktop, media and remote upload authorizations cannot travel through rule snapshots or overwrite local bindings',()=>{
+ const profile='12345678-1234-4123-8123-123456789abc';
+ const steps=[
+  {type:'nativeReadonly',attribute:'macImmutable',readonly:true,confirmNative:true},
+  {type:'nativeReadonly',readonly:true,confirmNative:true},
+  {type:'hiddenExtension',hidden:true,confirmNative:true},
+  {type:'finderMetadata',mode:'setComment',comment:'private native comment',confirmNative:true},
+  {type:'webdav',profileId:profile,confirmExternal:true},{type:'sftp',profileId:profile,confirmExternal:true},{type:'ftps',profileId:profile,confirmExternal:true},
+  {type:'openDefault',confirmExternal:true},{type:'reveal',confirmExternal:true},
+  {type:'mediaLibrary',libraryType:'photo',directory:path.join(root,'private-library'),conflictPolicy:'skip',confirmLibrary:true}
+ ];
+ const first=sync.makeSnapshot([base]),initial=sync.mergePlan([],first,{}),remote=sync.makeSnapshot([{...base,name:'incoming modified'}],first.channel,first.revision);
+ for(const [index,step] of steps.entries()){
+  const local=initial.rules.map(r=>({...r,enabled:true,workflowVersion:1,workflow:[{id:'action'+index,...step}]})),snapshot=sync.makeSnapshot(local);
+  assert.equal(snapshot.rules[0].enabled,false);assert.equal(snapshot.rules[0].workflow,undefined);assert.doesNotMatch(JSON.stringify(snapshot),/confirmNative|confirmExternal|confirmLibrary|private-library|private native comment|12345678-1234/);
+  assert.equal(sync.buildPlan(local,remote,initial.sync).rows[0].status,'conflict');assert.equal(sync.buildPlan(local,remote,initial.sync).rows[0].local.localScript,true);
+  assert.deepEqual(sync.mergePlan(local,remote,initial.sync,{r:'local'}).rules[0].workflow,local[0].workflow);
+  assert.equal(sync.mergePlan(local,remote,initial.sync,{r:'incoming'}).rules[0].enabled,false);
+ }
+ const combined=sync.makeSnapshot([{...base,workflowVersion:1,workflow:[{id:'copy-more',type:'copy',directory:root,conflictPolicy:'skip'},{id:'lock',...steps[0]}]}]);
+ assert.deepEqual(combined.rules[0].workflow.map(x=>x.type),['copy']);assert.equal(combined.rules[0].enabled,false);
+});
+test('portable condition values exclude unknown nested private fields',()=>{
+ const r={...base,kind:'any',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'nativeLock',value:{provider:'windowsShare',blocked:false,privateToken:'private-secret'}},{type:'condition',key:'dateRange',value:{basis:'modified',from:'2026-12-01',secret:'private-secret'}}]}};
+ const snap=sync.makeSnapshot([r]);assert.doesNotMatch(JSON.stringify(snap),/private-secret|privateToken/);
+ assert.deepEqual(snap.rules[0].conditionTree.children[0].value,{provider:'windowsShare',blocked:false});
+});
+test('identical-byte snapshot replacement and substituted ancestor with same file inode both invalidate preview',async t=>{
+ const root=await fixture(t),parent=path.join(root,'parent'),nested=path.join(parent,'nested'),oldParent=path.join(root,'old-parent'),file=path.join(nested,'rules.json');await fs.mkdir(nested,{recursive:true});await sync.exportSnapshot(file,[base]);const bytes=await fs.readFile(file),session=new sync.RuleSyncSession();
+ let preview=await session.preview(file,[],null);await fs.rename(file,path.join(nested,'prior.json'));await fs.writeFile(file,bytes);
+ await assert.rejects(session.confirm(preview.token,{},[],null),/变化/);assert.deepEqual(await fs.readFile(file),bytes);
+ preview=await session.preview(file,[],null);const system=require('../../src/main/filesystem'),original=await system.lstat(file);
+ await fs.rename(parent,oldParent);await fs.mkdir(parent);await fs.rename(path.join(oldParent,'nested'),nested);
+ assert.equal((await system.lstat(file)).inoExact,original.inoExact);assert.deepEqual(await fs.readFile(file),bytes);
+ await assert.rejects(session.confirm(preview.token,{},[],null),/目录已变化/);
+});
+test('export destination selected before queue remains bound to original directory, and linked parent refuses without writing',async t=>{
+ const root=await fixture(t),selected=path.join(root,'chosen'),moved=path.join(root,'moved'),file=path.join(selected,'rules.json');await fs.mkdir(selected);
+ const proof=await sync.prepareExportPath(file);await fs.rename(selected,moved);await fs.mkdir(selected);await fs.writeFile(path.join(selected,'independent.txt'),'rival');
+ await assert.rejects(sync.exportSnapshot(file,[base],null,proof),/目录已变化/);assert.deepEqual(await fs.readdir(selected),['independent.txt']);assert.deepEqual(await fs.readdir(moved),[]);
+ const link=path.join(root,'linked');await fs.symlink(moved,link,process.platform==='win32'?'junction':'dir');
+ await assert.rejects(sync.exportSnapshot(path.join(link,'rules.json'),[base]),/变化|链接/);assert.deepEqual(await fs.readdir(moved),[]);
+});

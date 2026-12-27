@@ -40,4 +40,14 @@ async function applyMacImmutable(file,intent,{requireExactRevision=false}={}){
  await recheck(parents);
  return {...result,attribute:'macImmutable',platform:'darwin',contentVerified:true,postProof:{...intentOf(after,intent.fingerprint,result.after),expectedFlag:result.after}};
 }
-module.exports={intentOf,readOwnerFlag,applyMacImmutable};
+// Only a plain copied archive plus one restored user flag has no other
+// workflow side effects. Re-enable ordinary verified copy retirement only
+// from the durable original journal, never by inventing a fresh digest.
+function restoredCopyUndoFingerprint(history,run,restoration){
+ const h=history||{},plan=h.workflowPlan?.steps,rows=h.workflowSteps,original=run?.evidence;
+ if(h.action!=='copy'||h.workflowStatus!=='completed'||h.error||h.skipped||h.replacedAt||h.undoneAt||h.syncProtection||h.conflictPolicy==='overwrite'||h.overwriteRecovery||h.workflowRecoveries?.some(r=>r.overwriteRecovery)||h.replacementWarnings?.length||h.pendingRecycle?.length||h.recycledDuplicates?.length||!Array.isArray(plan)||plan.length!==1||plan[0]?.type!=='nativeReadonly'||plan[0]?.attribute!=='macImmutable'||!Array.isArray(rows)||rows.length!==2||run?.phase!=='done'||run.step!==1||!Array.isArray(original)||original.length!==2)return null;
+ const [primary,flag]=original,[localPrimary,localFlag]=rows,proof=flag?.nativeEvidence?.postProof,digest=primary?.fingerprint;
+ if(primary?.index!==0||primary.type!=='copy'||primary.status!=='completed'||primary.input!==h.source||primary.output!==h.target||localPrimary?.fingerprint!==digest||localPrimary.input!==primary.input||localPrimary.output!==primary.output||typeof digest!=='string'||!/^[a-f0-9]{64}$/.test(digest)||flag?.index!==1||flag.type!=='nativeReadonly'||flag.status!=='completed'||flag.input!==h.target||flag.output!==h.target||localFlag?.index!==1||localFlag.output!==flag.output||flag.nativeIntent?.attribute!=='macImmutable'||flag.nativeEvidence?.attribute!=='macImmutable'||flag.nativeEvidence.before!==false||flag.nativeEvidence.after!==true||proof?.fingerprint!==digest||JSON.stringify(localFlag.nativeEvidence?.postProof)!==JSON.stringify(proof)||restoration?.attribute!=='macImmutable'||restoration.before!==true||restoration.after!==false||restoration.contentVerified!==true||restoration.postProof?.expectedFlag!==false||restoration.postProof.fingerprint!==digest)return null;
+ return digest;
+}
+module.exports={intentOf,readOwnerFlag,applyMacImmutable,restoredCopyUndoFingerprint};

@@ -96,5 +96,19 @@ test('real macOS locked archive waits for durable history, blocks ordinary undo 
   assert.equal(await fs.readFile(target,'utf8'),'workflow bytes');await assert.rejects(require('../../src/main/undo').undo(done),/先在同一历史步骤/);
   const restored=await mac.applyMacImmutable(target,{...last.nativeEvidence.postProof,desired:false},{requireExactRevision:true});assert.equal(restored.after,false);assert.equal(await mac.readOwnerFlag(target),false);
   assert.equal((await f.run(false))[0].workflowStatus,'already-done');
+  last.nativeUndoAt=new Date().toISOString();last.nativeUndoEvidence=restored;
+  const digest=mac.restoredCopyUndoFingerprint(done,f.getWorkflowJournal().get(done.workflowRunId),restored);assert.equal(digest,await fingerprint(target));
+  done.undoFingerprint=digest;delete done.undoUnavailable;
+  const retired=await require('../../src/main/undo').undo(done);assert.ok(retired.undoneAt);await require('../../src/main/undo').finalizeUndo(retired);await assert.rejects(fs.access(target));assert.equal(await fs.readFile(f.source,'utf8'),'workflow bytes');
  }finally{if(target&&await fs.stat(target).then(()=>true,()=>false))setFlag(target,false);}
+});
+
+
+test('restored owner flag enables ordinary copy retirement only for a sole flag step with matching durable primary evidence',()=>{
+ const {restoredCopyUndoFingerprint:allow}=require('../../src/main/mac-immutable-action'),hash='a'.repeat(64);
+ const primary={index:0,type:'copy',status:'completed',input:'/source',output:'/target',fingerprint:hash},flag={index:1,type:'nativeReadonly',status:'completed',input:'/target',output:'/target',nativeIntent:{attribute:'macImmutable'},nativeEvidence:{attribute:'macImmutable',before:false,after:true,postProof:{fingerprint:hash}}};
+ const history={action:'copy',source:'/source',target:'/target',workflowStatus:'completed',workflowPlan:{steps:[{type:'nativeReadonly',attribute:'macImmutable'}]},workflowSteps:[structuredClone(primary),structuredClone(flag)]},run={phase:'done',step:1,evidence:[primary,flag]},restored={attribute:'macImmutable',before:true,after:false,contentVerified:true,postProof:{expectedFlag:false,fingerprint:hash}};
+ assert.equal(allow(history,run,restored),hash);
+ for(const invalid of [{action:'move'},{conflictPolicy:'overwrite'},{syncProtection:true},{error:'failed'},{replacementWarnings:['pending']},{workflowRecoveries:[{overwriteRecovery:{id:'old'}}]},{workflowSteps:[primary,flag,{type:'notify'}]},{workflowPlan:{steps:[{type:'copy'},{type:'nativeReadonly',attribute:'macImmutable'}]}}])assert.equal(allow({...history,...invalid},run,restored),null);
+ assert.equal(allow(history,{...run,phase:'failed'},restored),null);assert.equal(allow(history,{...run,evidence:[{...primary,fingerprint:'b'.repeat(64)},flag]},restored),null);assert.equal(allow(history,run,{...restored,contentVerified:false}),null);assert.equal(allow(history,run,{...restored,postProof:{expectedFlag:false,fingerprint:'b'.repeat(64)}}),null);
 });

@@ -521,12 +521,27 @@ app.whenReady().then(async()=>{
       await main.webContents.executeJavaScript('(async()=>api.save({rules:(await api.state()).rules.map(r=>({...r,name:"本机修改"}))}))()');
       const revised=syncModule.makeSnapshot(first.snapshot.rules.map(r=>({...r,name:'远端修改'})),first.snapshot.channel,first.snapshot.revision);
       await fs.writeFile(incomingFile,JSON.stringify(revised));dialog.showOpenDialog=async()=>({canceled:false,filePaths:[incomingFile]});
-      const syncPlan=await main.webContents.executeJavaScript('api.ruleSyncPreview()');
+      let syncPlan=await main.webContents.executeJavaScript('api.ruleSyncPreview()');
       if(syncPlan.rows[0]?.status!=='conflict')throw new Error('Desktop rule synchronization lost conflicting local edit');
+      // A verbatim replacement is still not the file the user previewed.
+      const previousBytes=await fs.readFile(incomingFile);await fs.rename(incomingFile,incomingFile+'.prior');await fs.writeFile(incomingFile,previousBytes);
+      const denied=await main.webContents.executeJavaScript('api.ruleSyncConfirm('+JSON.stringify(syncPlan.token)+','+JSON.stringify({[syncPlan.rows[0].id]:'incoming'})+').then(()=>"",e=>e.message)');
+      if(!denied.includes('已变化')||(await main.webContents.executeJavaScript('api.state()')).rules[0].name!=='本机修改')throw Error('Replaced sync snapshot incorrectly modified rules');
+      syncPlan=await main.webContents.executeJavaScript('api.ruleSyncPreview()');
       const merged=await main.webContents.executeJavaScript('api.ruleSyncConfirm('+JSON.stringify(syncPlan.token)+','+JSON.stringify({[syncPlan.rows[0].id]:'incoming'})+')');
       if(merged.rules[0].enabled||merged.rules[0].name!=='远端修改'||!merged.ruleSync.revision)throw new Error('Desktop rule synchronization did not retain safe stopped incoming state');
       const disk=JSON.parse(await fs.readFile(path.join(profile,'settings.json'),'utf8'));
       if(disk.rules[0].enabled||disk.ruleSync.revision!==revised.revision)throw new Error('Desktop sync state was not persisted');
+      // Explicit native action remains machine-local and is never exported
+      // with a permission that a receiving device could re-enable.
+      const localNativeSource=path.join(folder,'sync-auth-source');await fs.mkdir(localNativeSource);const localNative={id:'sync-native-local',name:'本机锁定授权',enabled:false,kind:'file',sources:[localNativeSource],destination:path.join(folder,'sync-auth-archive'),action:'copy',grouping:'year',workflowVersion:1,workflow:[{id:'local-lock',type:'nativeReadonly',attribute:'macImmutable',readonly:true,confirmNative:true}]};
+      await main.webContents.executeJavaScript('api.save({paused:true,rules:['+JSON.stringify(localNative)+']})');
+      const nativeSnapshot=path.join(folder,'rule-sync-no-native-auth.json');dialog.showSaveDialog=async()=>({canceled:false,filePath:nativeSnapshot});
+      await main.webContents.executeJavaScript('api.ruleSyncExport()');
+      const rawNative=await fs.readFile(nativeSnapshot,'utf8'),exportedNative=JSON.parse(rawNative).rules[0];
+      if(exportedNative.enabled||exportedNative.workflow||/confirmNative|macImmutable/.test(rawNative))throw Error('Native operation authority leaked in actual rule snapshot');
+      await main.webContents.executeJavaScript('api.save({paused:true,rules:'+JSON.stringify(merged.rules)+'})');
+      console.log('RULE SYNC IDENTICAL REPLACEMENT REFUSAL AND NATIVE AUTHORIZATION STRIPPING PASS');
     }finally{dialog.showSaveDialog=oldSaveDialog;dialog.showOpenDialog=oldOpenDialog;}
     await main.webContents.executeJavaScript("document.querySelector('[data-tab=overview]').click()");
     const {ContentRecognizer}=fromApp('content');const recognizer=new ContentRecognizer(path.join(folder,'smoke-content.sqlite'));

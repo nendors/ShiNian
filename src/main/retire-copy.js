@@ -35,7 +35,7 @@ async function cleanupRetired(data,{trash}={}){
  if(!matchesProof(await fs.lstat(root),data.rootProof)||!matchesProof(await fs.lstat(journal),data.journalProof))throw changedError(root);
  await fs.unlink(journal);await fs.rmdir(root);
 }
-async function retireCopy(item,{recycle=false,witnessFingerprint=item.undoFingerprint,trash}={}){
+async function retireCopy(item,{recycle=false,witnessFingerprint=item.undoFingerprint,trash,candidateProof=null}={}){
  if([item.source,item.target].some(f=>require('./cloud-files').macCloudProtected(f)))throw Error('macOS系统云目录禁止自动回收或清理重复副本');
  const {source,target,undoFingerprint:fingerprint}=item;
  if(!source||!target||samePath(source,target)||contains(source,target)||contains(target,source))throw Error('原件与待撤销副本重叠，禁止撤销');
@@ -43,6 +43,7 @@ async function retireCopy(item,{recycle=false,witnessFingerprint=item.undoFinger
  const [witness,candidate]=await Promise.all([optionalStat(fs,source),optionalStat(fs,target)]);
  if(!witness||!candidate||witness.isSymbolicLink()||candidate.isSymbolicLink()||(!witness.isFile()&&!witness.isDirectory())||witness.isFile()!==candidate.isFile()||witness.isDirectory()!==candidate.isDirectory())throw Error('原件缺失、类型不一致或经过链接，不能安全撤销副本');
  if(targetParents.at(-1).st.dev!==candidate.dev||recycle&&!candidate.isFile())throw changedError(target);
+ if(candidateProof&&(!require('./safe-install').hasExactIdentity(candidateProof)||!sameRevision(candidateProof,candidate)))throw changedError(target);
  if(recycle&&sameIdentity(witness,candidate))throw Error('候选与新件实际为同一inode的不同名称，保留硬链接，不作为独立重复副本回收');
  const witnessTree=await checkTree(source,witness),candidateTree=await checkTree(target,candidate);
  if(await fs.fingerprint(source)!==witnessFingerprint||await fs.fingerprint(target)!==fingerprint)throw Error('见证文件或旧副本内容已变化，保留两个版本，不清理');

@@ -422,7 +422,7 @@ function registerIpc({
     return fileTasks.run(async()=>{
       const h=configStore.config.history.find(h=>h.id===String(id)),row=h?.workflowSteps?.find(s=>s.index===Number(index)&&s.status==='completed'&&s.type==='finderMetadata');
       if(!h||h.workflowStatus!=='completed'||!row?.output||row.finderEvidence?.status!=='committed'||row.finderEvidence.eventId!==h.workflowRunId||row.finderUndoAt||row.finderUndoPending||h.replacedAt||h.undoneAt)throw Error('Finder编辑历史不存在或不再有效');
-      const saved=getWorkflowJournal().get(h.workflowRunId),original=saved?.evidence?.find(s=>s.index===row.index);
+      const saved=getWorkflowJournal().get(h.workflowRunId),original=saved?.evidence?.find(s=>s.index===row.index);originalRun=saved;
       if(saved?.phase!=='done'||original?.output!==row.output||original?.finderEvidence?.fingerprint!==row.finderEvidence.fingerprint)throw Error('本机动作链登记不一致');
       const roots=[...new Set([...(configStore.config.syncProtectedRoots||[]),...require('./cloud-files').syncRoots()])];
       if(intersectsProtected(row.output,roots)||require('./temporary-files').hasRecoveryPath(row.output))throw Error('同步保护或恢复目录禁止修改');
@@ -450,7 +450,7 @@ function registerIpc({
       if(!h||!row?.nativeEvidence?.postProof||!row.nativeIntent||!row.output||row.nativeUndoAt||h.replacedAt||h.undoneAt||row.nativeEvidence.before===row.nativeEvidence.after)throw Error('系统属性历史不存在、已恢复或不再有效');
       const roots=[...new Set([...(configStore.config.syncProtectedRoots||[]),...require('./cloud-files').syncRoots()])];
       if(intersectsProtected(row.output,roots)||require('./temporary-files').hasRecoveryPath(row.output))throw Error('同步保护或恢复目录禁止修改');
-      const {postProof,before}=row.nativeEvidence,macLock=row.nativeIntent.attribute==='macImmutable';
+      const {postProof,before}=row.nativeEvidence,macLock=row.nativeIntent.attribute==='macImmutable';let originalRun=null;
       if(macLock!==(row.nativeEvidence.attribute==='macImmutable'))throw Error('文件属性历史类型不一致');
       if(macLock){
         if(confirmed!==true)throw Error('须明确确认恢复macOS用户锁定标志');
@@ -461,7 +461,9 @@ function registerIpc({
       // original post-proof and pending record; no automatic repeat.
       row.nativeUndoPending=new Date().toISOString();await configStore.save();
       const result=macLock?await require('./mac-immutable-action').applyMacImmutable(row.output,{...postProof,desired:before},{requireExactRevision:true}):await require('./native-readonly').applyNativeReadonly(row.output,{...postProof,desired:before},{restoreMode:row.nativeIntent.mode&0o777,requireExactRevision:true});
-      row.nativeUndoAt=new Date().toISOString();delete row.nativeUndoPending;row.nativeUndoEvidence=result;await configStore.save();broadcast();return result;
+      row.nativeUndoAt=new Date().toISOString();delete row.nativeUndoPending;row.nativeUndoEvidence=result;
+      if(macLock){const digest=require('./mac-immutable-action').restoredCopyUndoFingerprint(h,originalRun,result);if(digest){h.undoFingerprint=digest;delete h.undoUnavailable;}}
+      await configStore.save();broadcast();return result;
     },'恢复系统只读属性');
   });
   ipcMain.handle('undoLocalMetadata',(_,id,eventId)=>{
@@ -667,8 +669,9 @@ function registerIpc({
     if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改规则状态');
     const result=await dialog.showSaveDialog({title:'保存新的规则同步快照（不覆盖旧文件）',defaultPath:'shinian-rules-sync-'+Date.now()+'.json',filters:[{name:'规则同步快照',extensions:['json']}]});
     if(result.canceled||!result.filePath)return null;
+    const selection=await require('./rule-sync').prepareExportPath(result.filePath);
     return fileTasks.run(async()=>{
-      const cfg=configStore.config,previous=cfg.ruleSync,hash=require('./workflow-schema').ruleHash,original=hash(cfg.rules),originalSync=hash(previous||{}),output=await require('./rule-sync').exportSnapshot(result.filePath,cfg.rules,previous);
+      const cfg=configStore.config,previous=cfg.ruleSync,hash=require('./workflow-schema').ruleHash,original=hash(cfg.rules),originalSync=hash(previous||{}),output=await require('./rule-sync').exportSnapshot(result.filePath,cfg.rules,previous,selection);
       if(configStore.config!==cfg||hash(cfg.rules)!==original||hash(cfg.ruleSync||{})!==originalSync)throw Error('快照已保存，但本机规则在导出期间变化；请重新导出以更新同步状态');
       cfg.ruleSync=output.sync;try{await configStore.save();}catch(error){cfg.ruleSync=previous;throw Error('快照已保存，规则同步状态保存失败：'+error.message);}broadcast();return {file:result.filePath,state:cfg};
     },'导出规则同步快照');
