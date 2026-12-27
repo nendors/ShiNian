@@ -582,6 +582,9 @@ app.whenReady().then(async()=>{
       const nativeShell=require('electron').shell;if(!nativeShell.writeShortcutLink(path.join(recentFixture,'recent.lnk'),'create',{target:recentFile}))throw Error('Native recent fixture shortcut failed');
       const recentProvider=new(fromApp('recent-usage').RecentUsage)({platform:'win32',recentRoot:recentFixture});
       const recentEvidence=await recentProvider.lookup(recentFile,'windows');if(!recentEvidence.time||!recentEvidence.provenance.includes('不是实际打开时刻'))throw Error('Real Windows shortcut evidence not verified');
+      const oldRecent=recentFixture+'-old';await fs.rename(recentFixture,oldRecent);await fs.mkdir(recentFixture);
+      if(!await recentProvider.lookup(recentFile,'windows').then(()=>false,()=>true)||await fs.readFile(recentFile,'utf8')!=='recent fixture'||!(await fs.stat(path.join(oldRecent,'recent.lnk'))).isFile())throw Error('Native Recent cache accepted stale folder evidence');
+      console.log('NATIVE RECENT ACTUAL SHORTCUT STALE CACHE REJECTION PASS');
       const recycle=await main.webContents.executeJavaScript('api.reviewRecycle({days:30,limitGB:5})');
       if(!recycle.supported||!Number.isSafeInteger(recycle.totalCount)||!Number.isSafeInteger(recycle.totalBytes))throw Error('Actual Windows read-only recycle review failed');
       const appReview=await main.webContents.executeJavaScript('api.appSweepReview()');if(!appReview.supported||!Number.isInteger(appReview.currentCount)||appReview.knownCount!==0||appReview.candidates.length)throw Error('Native app registry read-only preview failed');

@@ -59,15 +59,29 @@ class RecentUsage{
   for(const n of names){try{const r=await readLink(path.join(root,n));if(r&&Number.isFinite(r.time)&&r.time>0&&r.time<=this.now())values.set(r.key,Math.max(values.get(r.key)||0,r.time));}catch{/* unsupported private shortcut, no result */}}
   if(!sameRevision(original,await lstatExact(root)))throw fail('Recent目录检查中改变');await recheck(parents);return values;
  }
- async windowsRecords(){if(this.cache&&this.now()-this.cache.at<10000)return this.cache.values;if(!this.inflight)this.inflight=this.scanWindows().then(values=>{this.cache={at:this.now(),values};return values;}).finally(()=>this.inflight=null);return this.inflight;}
- async lookup(file,kind){
-  const before=await lstatExact(file);if(!before.isFile()||before.isSymbolicLink()||!hasExactIdentity(before))throw fail('仅对实际普通文件提供证据');
+ async windowsRecords(){
+  if(this.cache&&this.now()-this.cache.at<10000){
+   try{await recheck(this.cache.parents);if(sameRevision(this.cache.root,await lstatExact(this.recentRoot)))return this.cache.values;}catch{/* Root or chain changed; never reuse old evidence. */}
+   this.cache=null;
+  }
+  if(!this.inflight)this.inflight=(async()=>{
+   const parents=await checkedParent(path.join(this.recentRoot,'_')),root=await lstatExact(this.recentRoot);
+   const values=await this.scanWindows();
+   await recheck(parents);if(!sameRevision(root,await lstatExact(this.recentRoot)))throw fail('Recent目录检查中改变');
+   this.cache={at:this.now(),values,parents,root};return values;
+  })().finally(()=>this.inflight=null);
+  return this.inflight;
+ }
+ async lookup(file,kind,expected=null){
+  if(typeof file!=='string'||!path.isAbsolute(file)||path.normalize(file)!==file)throw fail('仅接受明确的本机绝对路径');
+  const parents=await checkedParent(file),before=await lstatExact(file);
+  if(!before.isFile()||before.isSymbolicLink()||!hasExactIdentity(before)||expected&&!sameRevision(expected,before))throw fail('仅对原始且未变化的普通文件提供证据');
   let time,provenance;
   if(kind==='mac'&&this.platform==='darwin'){time=await this.macProvider(file);provenance='macOS Spotlight LaunchServices 最近使用日期';}
   else if(kind==='windows'&&this.platform==='win32'){if(!localWinPath(file))throw fail('仅支持本机盘符路径');const canonical=await fs.realpath(file),records=await this.windowsRecords();time=Math.max(records.get(winKey(file))||0,localWinPath(canonical)?records.get(winKey(canonical))||0:0);provenance='Windows Recent快捷方式本地路径记录（快捷方式修改时间，不是实际打开时刻）';}
   else throw fail('当前平台无所选证据接口，不使用访问时间替代');
   if(!Number.isFinite(time)||time<=0||time>this.now()||!Number.isFinite(before.birthtimeMs)||before.birthtimeMs<=0||time<before.birthtimeMs||!sameRevision(before,await lstatExact(file)))throw fail('不存在可核验的当前文件最近使用记录');
-  return{time,provenance};
+  await recheck(parents);return{time,provenance};
  }
 }
 function macMetadata(file){return new Promise((resolve,reject)=>{
