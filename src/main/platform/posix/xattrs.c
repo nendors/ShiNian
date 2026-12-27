@@ -3,6 +3,11 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/file.h>
+#ifdef __APPLE__
+#include <sys/mount.h>
+#else
+#include <sys/vfs.h>
+#endif
 #include <stdint.h>
 #include <sys/xattr.h>
 #include <fcntl.h>
@@ -73,8 +78,59 @@ static int finder_cas(int fd,int argc,char **argv,const char *name){
  free(buf);if(!code&&fputs("OK\n",stdout)==EOF)code=EIO;return result(fd,code);
 }
 #endif
+// Local filesystem probe. An exclusive advisory lock is attempted only
+// momentarily and only on an explicitly selected ordinary file; no bytes
+// read or written. It cannot establish whether non-cooperating apps are open.
+#ifdef __APPLE__
+#define MTIME(st) (st).st_mtimespec
+#define CTIME(st) (st).st_ctimespec
+#else
+#define MTIME(st) (st).st_mtim
+#define CTIME(st) (st).st_ctim
+#endif
+static int lock_file_equal(struct stat a,struct stat b){
+ return S_ISREG(a.st_mode)&&S_ISREG(b.st_mode)&&a.st_dev==b.st_dev&&a.st_ino==b.st_ino&&a.st_size==b.st_size&&a.st_mode==b.st_mode&&a.st_nlink==b.st_nlink&&MTIME(a).tv_sec==MTIME(b).tv_sec&&MTIME(a).tv_nsec==MTIME(b).tv_nsec&&CTIME(a).tv_sec==CTIME(b).tv_sec&&CTIME(a).tv_nsec==CTIME(b).tv_nsec;
+}
+static int local_lock_fs(const char *file){
+ struct statfs fs;if(statfs(file,&fs)!=0)return 0;
+#ifdef __APPLE__
+ return (fs.f_flags&MNT_LOCAL)!=0;
+#else
+ // Known local filesystems only, including our container's overlayfs.
+ const unsigned long kind=(unsigned long)fs.f_type;
+ return kind==0xEF53UL||kind==0x58465342UL||kind==0x9123683EUL||kind==0x01021994UL||kind==0x794c7630UL||kind==0xF2F52010UL||kind==0x2FC12FC1UL;
+#endif
+}
+static int lock_probe(int argc,char **argv){
+ if(argc!=8)return result(-1,EINVAL);
+ char *end;errno=0;uint64_t dev=strtoull(argv[3],&end,10);if(errno||*end)return result(-1,EINVAL);
+ errno=0;uint64_t ino=strtoull(argv[4],&end,10);if(errno||*end||!ino)return result(-1,EINVAL);
+ errno=0;long long size=strtoll(argv[5],&end,10);if(errno||*end||size<0)return result(-1,EINVAL);
+ errno=0;long long mt=strtoll(argv[6],&end,10);if(errno||*end)return result(-1,EINVAL);
+ errno=0;long long ct=strtoll(argv[7],&end,10);if(errno||*end)return result(-1,EINVAL);
+ struct stat before,visible,after;if(lstat(argv[2],&before)!=0||!S_ISREG(before.st_mode)||(uint64_t)before.st_dev!=dev||(uint64_t)before.st_ino!=ino||before.st_size!=size||(__int128)MTIME(before).tv_sec*1000000000+MTIME(before).tv_nsec!=mt||(__int128)CTIME(before).tv_sec*1000000000+CTIME(before).tv_nsec!=ct||!local_lock_fs(argv[2]))return result(-1,EAGAIN);
+#ifdef __APPLE__
+#ifdef SF_DATALESS
+ if(before.st_flags&SF_DATALESS)return result(-1,EINVAL);
+#endif
+ if(!strcmp(argv[1],"immutable")){
+  if(lstat(argv[2],&visible)!=0||!lock_file_equal(before,visible)||before.st_flags!=visible.st_flags)return result(-1,EAGAIN);
+  if(printf("%d\n",(before.st_flags&(UF_IMMUTABLE|SF_IMMUTABLE))?1:0)<0)return result(-1,EIO);
+  return result(-1,0);
+ }
+#else
+ if(!strcmp(argv[1],"immutable"))return result(-1,ENOTSUP);
+#endif
+ int fd=open(argv[2],O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);if(fd<0)return result(-1,errno);
+ if(fstat(fd,&after)!=0||!lock_file_equal(before,after))return result(fd,EAGAIN);
+ int state=0;if(flock(fd,LOCK_EX|LOCK_NB)!=0){if(errno!=EWOULDBLOCK&&errno!=EAGAIN)return result(fd,errno);state=1;}
+ if(fstat(fd,&after)!=0||lstat(argv[2],&visible)!=0||!lock_file_equal(before,after)||!lock_file_equal(before,visible))return result(fd,EAGAIN);
+ if(printf("%d\n",state)<0)return result(fd,EIO);
+ return result(fd,0);
+}
 int main(int argc,char **argv){
  if(argc<3||argv[2][0]!='/')return result(-1,EINVAL);
+ if(!strcmp(argv[1],"lock-probe")||!strcmp(argv[1],"immutable"))return lock_probe(argc,argv);
  int opening=O_RDONLY;
 #ifdef __APPLE__
  if(!strcmp(argv[1],"finder-cas"))opening=O_RDWR;

@@ -109,11 +109,11 @@ function treeMetadataLeaf(node,file,stat,rule,now){
   return result;
 }
 
-async function evaluateTree(rule,file,stat,{extractText,matchRegex,now}){
+async function evaluateTree(rule,file,stat,{extractText,matchRegex,now,protectedRoots}){
   let contentPromise=null;
   try{return await tree.evaluateConditionTree(rule,{
     metadata:node=>treeMetadataLeaf(node,file,stat,rule,now),
-    structure:node=>advanced.evaluateStructure(node,file,stat,rule,now),
+    structure:node=>advanced.evaluateStructure(node,file,stat,rule,now,protectedRoots),
     regex:async node=>{
       const value=node.value,input=node.key==='baseNameRegex'&&!itemType(stat,'folder')?path.parse(file).name:path.basename(file),passed=await matchRegex(value,input);
       if(typeof passed!=='boolean')throw Object.assign(new Error('文件名正则服务返回无效结果'),{code:'RULE_REGEX_SERVICE'});
@@ -143,8 +143,8 @@ function metadataDecision(rule,file,stat){
   return any&&cheap.length?'not-matched':'matched';
 }
 
-async function evaluateRuleConditions(rule,file,stat,{extractText,matchRegex=regexService.test.bind(regexService),now=Date.now()}={}){
-  if(tree.hasTreeConfig(rule))return evaluateTree(rule,file,stat,{extractText,matchRegex,now});
+async function evaluateRuleConditions(rule,file,stat,{extractText,matchRegex=regexService.test.bind(regexService),now=Date.now(),protectedRoots=[]}={}){
+  if(tree.hasTreeConfig(rule))return evaluateTree(rule,file,stat,{extractText,matchRegex,now,protectedRoots});
   const any=rule.matchMode==='any',cheap=collectMetadataChecks(rule,file,stat);
   const checks=new Map(cheap.map(c=>[c.key,c]));
   const complete=(matched,reason)=>{
@@ -193,7 +193,7 @@ function sourceScope(rule,file){
 // Shared first-match evaluator for planning, diagnosing and folder discovery.
 // A necessary condition error stops rule selection rather than acting as a
 // normal negative condition and falling through to a different action.
-async function evaluateOrderedRules(rules,file,stat,{extractText,matchRegex,scope=sourceScope,mode='normal',now=Date.now()}={}){
+async function evaluateOrderedRules(rules,file,stat,{extractText,matchRegex,scope=sourceScope,mode='normal',now=Date.now(),protectedRoots=[]}={}){
   const evidence={version:1,mode,outcome:'not-matched',winnerRuleId:null,winnerRuleName:null,winnerIndex:null,blocked:false,blockedByRuleId:null,blockedReason:null,rules:[]};
   let winner=null,error=null;
   for(const [index,rule]of rules.entries()){
@@ -206,7 +206,7 @@ async function evaluateOrderedRules(rules,file,stat,{extractText,matchRegex,scop
       entry.blockedReason=reason=winner?`优先规则「${evidence.winnerRuleName}」已命中，未执行此规则`:`优先规则评估异常，停止后续规则：${evidence.blockedReason}`;
     }else{
       try{
-        Object.assign(entry,await evaluateRuleConditions(rule,file,stat,{extractText,matchRegex,now}));
+        Object.assign(entry,await evaluateRuleConditions(rule,file,stat,{extractText,matchRegex,now,protectedRoots}));
         if(entry.matched&&rule.action==='continue'){entry.status='matched-continue';entry.continued=true;}
         else if(entry.matched){
           winner=rule;evidence.outcome='matched';evidence.winnerRuleId=entry.id;evidence.winnerRuleName=entry.name;evidence.winnerIndex=index;

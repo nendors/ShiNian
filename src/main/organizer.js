@@ -262,7 +262,7 @@ async function plan(source, config, rules = true, extractText = null, dateOverri
     if (!matchedRoots.length) return { source, skipped: '不在归档目录内' };
     const archiveRoot = matchedRoots[0];
     const evaluated = await evaluateOrderedRules(config.rules || [], source, evaluationStat, {
-      mode, extractText, scope: r => {
+      mode, extractText, protectedRoots:config.syncProtectedRoots||[], scope: r => {
         const destination=r.destination||config.destination;
         const matched=Boolean(!['trash','ignore','continue','rename'].includes(r.action)&&destination&&samePath(path.resolve(destination),archiveRoot));
         return{kind:'archive-destination',matched,sources:Array.isArray(r.sources)?r.sources:null,recursive:Boolean(r.recursive),maxDepth:Number(r.maxDepth||0),destination:destination||null,archiveRoot,detail:matched?'归档纠偏目标与规则归档根一致':['trash','ignore','continue','rename'].includes(r.action)?'归档纠偏不启用回收站、忽略或继续匹配规则':'归档根与规则不一致'};
@@ -279,7 +279,7 @@ async function plan(source, config, rules = true, extractText = null, dateOverri
     const candidateRules = typeof rules === 'string' && !fallback
       ? (config.rules||[]).filter(r => r.id === rules)
       : config.rules||[];
-    const evaluated=await evaluateOrderedRules(candidateRules,source,evaluationStat,{mode,extractText});
+    const evaluated=await evaluateOrderedRules(candidateRules,source,evaluationStat,{mode,extractText,protectedRoots:config.syncProtectedRoots||[]});
     ruleEvidence=evaluated.evidence;
     if(evaluated.error)throw evaluated.error;
     rule=evaluated.winner;
@@ -365,7 +365,7 @@ async function diagnose(source, config, extractText = null, ruleId = null) {
   const exifDate = stat.isFile() && EXIF_EXTENSIONS.test(source) ? await readExifDate(source) : null;
   const dateInfo = analyze(source, stat, config.datePolicy, exifDate);
   const rulesToCheck = ruleId ? config.rules.filter(r => r.id === ruleId) : config.rules;
-  const evaluated=await evaluateOrderedRules(rulesToCheck||[],source,ruleMetadata(stat,dateInfo,true),{extractText});
+  const evaluated=await evaluateOrderedRules(rulesToCheck||[],source,ruleMetadata(stat,dateInfo,true),{extractText,protectedRoots:strictRoots});
   const results=await Promise.all(evaluated.evidence.rules.map(async entry=>{
     let previewTarget=null;
     if(entry.status==='matched-continue')previewTarget='无操作，继续匹配';

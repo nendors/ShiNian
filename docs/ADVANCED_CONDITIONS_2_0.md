@@ -63,3 +63,10 @@ macOS Finder标签/颜色/注释条件（开发候选）：取真实已有本机
 ### 文件头签名条件的边界（C03）
 
 文件头仅读取最多16字节，扩展名不是证据。除 PDF、PNG、JPEG、GIF、ZIP、WebP、ISO媒体容器、OLE 外，增加 WAV、FLAC、7-Zip、RAR 4/5、GZIP、XZ 的签名；不解压、不解码、不以容器确认具体文档或媒体内容。原始文件身份及精确版本须与规则选择时一致（与日期投影分开），父路径和打开句柄复核；同步保护、仅在线、未知或不支持格式阻断，`NONE` 不把未知变成已知否定，也不跳至后续有风险的规则。旧的直接回收规则需改成安全复制/移动，不能以头部签名单独授权回收；用户可先预览。该变更可能使此前接受未知格式的规则停止，须明确检查预览证据。
+
+
+### 原生文件锁证据（候选）
+
+与旧只读位条件严格分离。用户明确选用规则时才对本机普通文件执行瞬时探测；Windows 使用不共享的只读 `CreateFileW` 句柄查询及精确身份验证，仅明确共享冲突为已观察到；macOS/Linux 使用本机非阻塞 `flock` 协作锁探测（只能观测使用同类协作锁的进程），macOS 另读取 BSD 用户/系统不可变文件标志。探测不读取文件数据、不永久获得或释放他人锁、不更改权限或标志，也不证明未来仍可访问。非对应平台、非本机或未知卷、系统检测及用户配置同步目录/恢复私有路径、占位/reparse、旧身份或权限异常均阻断，禁止直接触发回收。实际独立子进程持有与放开锁专项，本机Linux已通过；双Mac和Windows真实复验待完成。
+
+参考：[Microsoft CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)；[Apple 文件系统权限与 BSD 标志](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemDetails/FileSystemDetails.html)。

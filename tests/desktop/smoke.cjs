@@ -406,6 +406,22 @@ app.whenReady().then(async()=>{
     const descResult=(await main.webContents.executeJavaScript("api.scan(false,'desktop-descendants')")).find(r=>r.source===descInput);
     if(!descResult?.target||descResult.error||descResult.skipped||await fs.readFile(path.join(descResult.target,'nested','b.txt'),'utf8')!=='recursive two'||await fs.readFile(path.join(descInput,'a.txt'),'utf8')!=='recursive one')throw Error('Actual recursive count rule did not safely copy folder');
     console.log('DIRECT RECURSIVE COUNT EXACT SNAPSHOT VERIFIED COPY PASS');
+    const lockProbeSource=path.join(folder,'native-lock-source'),lockProbeDest=path.join(folder,'native-lock-archive'),lockProbeInput=path.join(lockProbeSource,'held.txt');
+    await fs.mkdir(lockProbeSource);await fs.writeFile(lockProbeInput,'independent native lock fixture');
+    const lockProbeProvider=process.platform==='win32'?'windowsShare':'posixFlock';
+    const lockProbeRules=[{id:'native-lock-ignore',name:'真实协作/共享冲突忽略',enabled:true,kind:'any',sources:[lockProbeSource],action:'ignore',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'nativeLock',value:{provider:lockProbeProvider,blocked:true}}]}},{id:'native-lock-copy',name:'原生锁探测后安全复制',enabled:true,kind:'any',sources:[lockProbeSource],destination:lockProbeDest,grouping:'year',action:'copy',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'nativeLock',value:{provider:lockProbeProvider,blocked:false}}]}}];
+    await main.webContents.executeJavaScript('api.save({rules:'+JSON.stringify(lockProbeRules)+',paused:true})');
+    const releaseLockProbe=await require('../fixtures/native-lock-holder.cjs').hold(lockProbeInput,path.join(folder,'native-lock-holder-build'));
+    try{
+      const lockProbeDiag=await main.webContents.executeJavaScript('api.diagnose('+JSON.stringify(lockProbeInput)+')');
+      if(lockProbeDiag.winnerRuleId!=='native-lock-ignore'||!lockProbeDiag.rules[0].checks.some(c=>c.key==='nativeLock'&&c.passed===true&&c.detail.includes('冲突'))||await fs.stat(lockProbeDest).then(()=>true,()=>false))throw Error('Actual independent native holder did not match only non-writing ignore rule');
+    }finally{await releaseLockProbe();}
+    const lockProbePreview=await main.webContents.executeJavaScript("api.scan(true,'native-lock-copy')");
+    if(!lockProbePreview.some(r=>r.source===lockProbeInput&&r.ruleEvidence?.rules?.[0]?.checks?.some(c=>c.key==='nativeLock'&&c.passed===true))||await fs.stat(lockProbeDest).then(()=>true,()=>false))throw Error('Actual released native lock preview did not match');
+    const lockProbeResult=(await main.webContents.executeJavaScript("api.scan(false,'native-lock-copy')")).find(r=>r.source===lockProbeInput);
+    if(!lockProbeResult?.target||lockProbeResult.error||lockProbeResult.skipped||await fs.readFile(lockProbeResult.target,'utf8')!=='independent native lock fixture'||await fs.readFile(lockProbeInput,'utf8')!=='independent native lock fixture')throw Error('Actual released native lock rule did not copy safely');
+    console.log('INDEPENDENT NATIVE LOCK CONFLICT IGNORE AND RELEASED VERIFIED COPY PASS');
+
     if(process.platform==='win32'){
       const originSource=path.join(folder,'origin-path-source'),originDest=path.join(folder,'origin-path-archive');await fs.mkdir(originSource);const input=path.join(originSource,'fixture.txt');await fs.writeFile(input,'source path actual fixture');await fs.writeFile(input+':Zone.Identifier','[ZoneTransfer]\r\nHostUrl=https://example.com/reports/private-fixture?key=private-token#private-fragment\r\n');
       const originRule={id:'desktop-origin-path',name:'来源路径真实验收',enabled:true,kind:'any',sources:[originSource],destination:originDest,grouping:'year',action:'copy',conditionVersion:2,conditionTree:{type:'group',op:'all',children:[{type:'condition',key:'kind',value:'file'},{type:'condition',key:'downloadPath',value:{field:'hosturl',host:'example.com',includeSubdomains:false,scheme:'https',pathname:'/reports',match:'segmentPrefix'}}]}};

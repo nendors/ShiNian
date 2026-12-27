@@ -9,7 +9,7 @@ const LABELS={
 };
 const groupNames={all:'所有条件（AND）',any:'任一条件（OR）',none:'无条件命中（NONE）'};
 const hasTreeConfig=rule=>Object.hasOwn(rule,'conditionVersion')||Object.hasOwn(rule,'conditionTree');
-const leafCost=key=>(key==='nameRegex'||key==='baseNameRegex')?'regex':['contentContains','contentNotContains','contentEmpty'].includes(key)?'content':(key==='childCount'||key==='fileKind'||key==='imageDimension'||key==='audioProperty'||key==='videoProperty'||['downloadHost','downloadPath','macDownloadHost','macDownloadPath','mailHeaderFrom'].includes(key)||key.startsWith('macFinder')||key.startsWith('macLastUsed')||key.startsWith('windowsRecentRecord')||key.startsWith('local')||key.startsWith('firstSeen')||key.startsWith('lastSuccess'))?'structure':'metadata';
+const leafCost=key=>(key==='nameRegex'||key==='baseNameRegex')?'regex':['contentContains','contentNotContains','contentEmpty'].includes(key)?'content':(key==='childCount'||key==='nativeLock'||key==='fileKind'||key==='imageDimension'||key==='audioProperty'||key==='videoProperty'||['downloadHost','downloadPath','macDownloadHost','macDownloadPath','mailHeaderFrom'].includes(key)||key.startsWith('macFinder')||key.startsWith('macLastUsed')||key.startsWith('windowsRecentRecord')||key.startsWith('local')||key.startsWith('firstSeen')||key.startsWith('lastSuccess'))?'structure':'metadata';
 function schemaError(message,nodePath='root'){
   return Object.assign(new Error('复合条件结构无效：'+message+'（'+nodePath+'）'),{code:'RULE_SCHEMA_INVALID',nodePath});
 }
@@ -35,6 +35,7 @@ function validateConditionTree(rule,{validateRegex=null}={}){
     const {key,value}=node;if(rule.action==='trash'&&key==='windowsRecentRecordWithinDays')throw schemaError('Windows路径记录不是实际打开时间，不允许直接用作回收站规则',nodePath);
     if(rule.action==='trash'&&key==='mailHeaderFrom')throw schemaError('邮件头部可伪造，不允许直接触发回收站',nodePath);
     if(rule.action==='trash'&&['downloadPath','macDownloadHost','macDownloadPath'].includes(key))throw schemaError('来源标记可由外部程序改变，不允许直接用来源路径触发回收站',nodePath);
+    if(rule.action==='trash'&&key==='nativeLock')throw schemaError('原生锁证据不代表未来可写状态，不允许直接触发回收站',nodePath);
     if(rule.action==='trash'&&key==='childCount'&&value?.scope==='recursive')throw schemaError('递归计数条件不允许直接触发回收站，先使用安全复制或移动核对',nodePath);
     if(rule.action==='trash'&&key.startsWith('macFinder'))throw schemaError('Finder可变属性不能直接触发回收站，先使用安全复制或移动核对',nodePath);
     if(rule.action==='trash'&&key==='fileKind')throw schemaError('文件头签名不代表完整内容，不允许直接触发回收站',nodePath);

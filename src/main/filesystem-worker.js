@@ -215,6 +215,7 @@ module.exports={
     for(const entry of b){if(!entry.relative||(!includeHidden&&entry.relative.split(path.sep).some(n=>n.startsWith('.'))))continue;counts.all++;if(entry.kind==='file')counts.file++;else if(entry.kind==='directory')counts.folder++;else throw Object.assign(Error('递归目录项类型未知'),{code:'RULE_METADATA_UNAVAILABLE'});}
     return {...counts,digest:tree.countSnapshotDigest(b,'recursive')};
   },
+  nativeLockState:(file,provider,expected)=>require('./native-lock-state').probe(file,provider,expected),
   mailHeaderFrom:(file,address)=>require('./mail-header').matchMailHeader(file,address),
   downloadOrigin:(file,pathRule)=>require('./download-origin').downloadOrigin(file,pathRule),
   macFinderMetadata:(file,key,value)=>require('./mac-finder-metadata').matchFinder(file,key,value),

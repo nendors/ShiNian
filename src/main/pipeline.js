@@ -401,7 +401,7 @@ async function processBatchNow({
           const rejected=new Set(),ancestors=new Map();
           const evaluateIgnore=async(source,stat,mode)=>{
             const rules=typeof mode==='string'&&mode!=='fallback'?config.rules.filter(r=>r.id===mode):config.rules;
-            const evaluated=await evaluateOrderedRules(rules,source,stat,{mode:mode==='fallback'?'fallback':'normal',extractText:file=>contentRecognizer.text(file)});
+            const evaluated=await evaluateOrderedRules(rules,source,stat,{mode:mode==='fallback'?'fallback':'normal',extractText:file=>contentRecognizer.text(file),protectedRoots});
             if(evaluated.error)throw evaluated.error;
             if(continuationContext&&!evaluated.winner)return {source,ignoredByRule:true,continuationNoMatch:true,skipped:'后续规则无匹配，原件保持不变',ruleEvidence:evaluated.evidence};
             if(continuationContext&&evaluated.winner&&!continuationPolicy.eligibleNext(evaluated.winner))return {source,ignoredByRule:true,continuationBlocked:true,skipped:'后续规则含回收、覆盖或其他外部动作，须单独人工执行',ruleId:evaluated.winner.id,ruleEvidence:evaluated.evidence};
