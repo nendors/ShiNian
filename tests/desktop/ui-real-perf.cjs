@@ -3,7 +3,7 @@
 // renderer/backend mocks. Native window sizing preferred; if the CI display
 // restricts it, explicitly label the real-renderer viewport override.
 const fs=require('node:fs/promises'),path=require('node:path'),assert=require('node:assert/strict');
-const targets=[[1280,720],[1440,900],[1920,1080]],tabs=['overview','rules','history','names','versions','recovery','settings'];
+const targets=[[1280,720],[1440,900],[1920,1080]],tabs=['overview','rules','history','manual','names','versions','recovery','settings'];
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const p95=values=>[...values].sort((a,b)=>a-b)[Math.ceil(values.length*.95)-1];
 async function runRealUiPerf(main,fixture,artifactDir){
