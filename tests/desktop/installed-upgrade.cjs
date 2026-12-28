@@ -5,7 +5,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=r
 const {createHash}=require('node:crypto'),{createReadStream}=require('node:fs'),{DatabaseSync}=require('node:sqlite');
 const {setTimeout:delay}=require('node:timers/promises');
 const [oldInstaller,newInstaller]=process.argv.slice(2).map(p=>path.resolve(p));
-const version=require('../../package.json').version,report={version,sha:process.env.GITHUB_SHA||'local',steps:[]};
+const version=require('../../package.json').version,baseline=process.env.HAZEL_UPGRADE_BASELINE_VERSION||'1.4.0';
+const baselineHashes={'1.4.0':'68326126823ca39171b61b44723498065befbd4522864d186157f9e2d19f2663','2.0.0':'749719849615d25ff9aa9cf7d1bef54c226dddaed467fb2ef1f3bc12ffe78084'};
+const report={version,baseline,sha:process.env.GITHUB_SHA||'local',steps:[]};
 let root,installed,appProcess=null,connection=null,runtimeEvidence=null;
 const runtimeNotices=require("../../scripts/runtime-notices.cjs");
 const exists=async p=>fs.access(p).then(()=>true,()=>false);
@@ -92,18 +94,19 @@ function verifyHistoryArchive(file,expected,expectedId){
  // Refuse to seed an existing profile even on a CI runner.
  assert.equal(await exists(userData),false,'disposable runner must not contain an existing app profile');
  report.oldInstallerSha256=await sha(oldInstaller);report.newInstallerSha256=await sha(newInstaller);
- assert.equal(report.oldInstallerSha256,'68326126823ca39171b61b44723498065befbd4522864d186157f9e2d19f2663','official 1.4.0 release checksum');
+ assert.ok(Object.hasOwn(baselineHashes,baseline),'only known official upgrade baselines are permitted');
+ assert.equal(report.oldInstallerSha256,baselineHashes[baseline],'official '+baseline+' release checksum');
  const sourceDir=path.join(root,'source'),archive=path.join(root,'archive');await fs.mkdir(sourceDir);
  const files=['legacy-a.txt','legacy-b.txt'];for(const name of files)await fs.writeFile(path.join(sourceDir,name),'synthetic 1.4 history '+name);
  const ruleId='installed-upgrade-fixture',rule={id:ruleId,name:'实际升级测试',enabled:true,kind:'file',sources:[sourceDir],destination:archive,grouping:'year',action:'move',conflictPolicy:'rename'};
  await install(oldInstaller);let c=await launch();
  await c.eval(`(async()=>api.save({...await api.state(),paused:true,rules:[${JSON.stringify(rule)}],datePolicy:{enabled:false}}))()`);
  const legacyRun=await c.eval(`api.scan(false,${JSON.stringify(ruleId)})`);
- assert.equal(legacyRun.filter(x=>x.target&&x.undoFingerprint&&!x.error&&!x.skipped).length,2,'actual 1.4 file operations failed');
+ assert.equal(legacyRun.filter(x=>x.target&&x.undoFingerprint&&!x.error&&!x.skipped).length,2,'actual '+baseline+' file operations failed');
  const legacyState=await c.eval('api.state()');assert.equal(legacyState.history.filter(x=>x.ruleId===ruleId&&x.undoFingerprint).length,2);
  await terminateInstalled();
  const oldBytes=await fs.readFile(settingsFile),before=JSON.parse(oldBytes);assert.equal(before.history.filter(h=>h.ruleId===ruleId).length,2);
- const oldIndexCount=verifyIndex(indexFile);assert.ok(oldIndexCount>0,'legacy actual index empty');mark('official 1.4 real install and generated history',{history:before.history.length,indexCount:oldIndexCount,settingsSha256:await sha(settingsFile)});
+ const oldIndexCount=verifyIndex(indexFile);assert.ok(oldIndexCount>0,'legacy actual index empty');mark('official '+baseline+' real install and generated history',{history:before.history.length,indexCount:oldIndexCount,settingsSha256:await sha(settingsFile)});
  await install(newInstaller);c=await launch();const after=await c.eval('api.state()');assert.equal(after.savedAppVersion,version);verifyRecords(before,after,ruleId);
  const upgraded=await settings(settingsFile);assert.ok(upgraded.upgradeBackup,'missing pre-upgrade backup');const backupBytes=await fs.readFile(path.join(userData,upgraded.upgradeBackup));assert.ok(backupBytes.equals(oldBytes),'pre-upgrade bytes are not identical');
  const newIndexCount=verifyIndex(indexFile);assert.ok(newIndexCount>0,'upgraded index empty');const firstArchive=verifyHistoryArchive(historyArchiveFile,after.history,upgraded.historyArchiveId);assert.equal((await c.eval('api.historyArchiveStatus()')).committed.count,after.history.length);mark('in-place candidate install retains history/rules/index and exact backup',{history:after.history.length,indexCount:newIndexCount,backup:upgraded.upgradeBackup,independentHistory:firstArchive});
@@ -115,7 +118,7 @@ function verifyHistoryArchive(file,expected,expectedId){
  let appBaseline=null;if(appReview.complete){const capture=await c.eval('api.appSweepCapture()');assert.ok(capture.supported&&capture.knownCount>=capture.currentCount);assert.ok(await exists(appDb));appBaseline=capture.knownCount;}
  mark('actual installed Windows read-only recycle and app review',{recycleScanned:recycle.scanned,complete:appReview.complete,appBaseline});
  const oldEntry=before.history.find(h=>h.ruleId===ruleId&&h.source.endsWith('legacy-a.txt'));
- const undo=await c.eval(`api.undo(${JSON.stringify(oldEntry.id)})`);assert.ok(undo.undoneAt);assert.equal(await fs.readFile(oldEntry.source,'utf8'),'synthetic 1.4 history legacy-a.txt');assert.equal(await exists(oldEntry.target),false);mark('candidate actually undoes a 1.4 record');
+ const undo=await c.eval(`api.undo(${JSON.stringify(oldEntry.id)})`);assert.ok(undo.undoneAt);assert.equal(await fs.readFile(oldEntry.source,'utf8'),'synthetic 1.4 history legacy-a.txt');assert.equal(await exists(oldEntry.target),false);mark('candidate actually undoes a '+baseline+' record');
  // Add a new candidate record from a separate folder so the undone file stays.
  const nextSource=path.join(root,'new-source');await fs.mkdir(nextSource);await fs.writeFile(path.join(nextSource,'new.txt'),'new candidate history');
  await c.eval(`(async()=>api.save({...await api.state(),paused:true,rules:(await api.state()).rules.map(r=>r.id===${JSON.stringify(ruleId)}?{...r,sources:[${JSON.stringify(nextSource)}]}:r)}))()`);

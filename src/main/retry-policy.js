@@ -28,12 +28,25 @@ function due(history,now=Date.now(),limit=10,eligible=()=>true){
   return items;
 }
 function initialize(history,now=Date.now()){for(const item of history)if(item.verificationPending&&!item.resolvedAt&&!item.retryExhausted){item.retryAttempts||=0;item.retryAfter=Math.max(Number(item.retryAfter)||0,now+30000);}}
-function deleteExhausted(history,id){
+function deleteExhausted(history,id,now=new Date().toISOString()){
+  if(!id||!(typeof id==='string'||typeof id==='number'&&Number.isFinite(id)))throw Error('无效的待办记录标识');
   const index=history.findIndex(item=>item.id===id);
   const selected=history[index];
-  if(!canDeleteRetry(selected))throw new Error('仅可删除已停止自动重试的待办记录');
-  // Older pending records would become eligible for retry again after deletion.
-  return history.map((item,position)=>position<index||!isPending(item)||!item.source||!samePath(item.source,selected.source)?item:
-    {...item,resolvedAt:new Date().toISOString(),resolution:'用户关闭待办；保留历史记录',retryExhausted:true,retryAfter:null});
+  // The renderer's snapshot can be older than this serialized file task:
+  // an earlier retry may have completed in the meantime. Never mutate a
+  // different/newer record or reopen a handled record on a repeated click.
+  if(!selected)return {history,status:'not-found',closedCount:0};
+  if(history.some((item,position)=>position!==index&&item.id===id))return {history,status:'state-changed',closedCount:0};
+  if(!isPending(selected))return {history,status:'already-handled',closedCount:0};
+  if(!canDeleteRetry(selected))return {history,status:'state-changed',closedCount:0};
+  // Older pending records would become eligible for retry again after closure.
+  // Keep newer records, successful history and unrelated sources unchanged.
+  let closedCount=0;
+  const updated=history.map((item,position)=>{
+    if(position<index||!isPending(item)||!item.source||!samePath(item.source,selected.source))return item;
+    closedCount++;
+    return {...item,resolvedAt:now,resolution:'用户关闭待办；保留历史记录',retryExhausted:true,retryAfter:null};
+  });
+  return {history:updated,status:'closed',closedCount};
 }
 module.exports={retryable,schedule,due,initialize,deleteExhausted,MAX_ATTEMPTS};

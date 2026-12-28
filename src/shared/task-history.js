@@ -2,6 +2,10 @@
   const pinyin=typeof require==='function'?require('./pinyin-search'):root.PinyinSearch;
   function isPending(item){return !item.resolvedAt&&(item.verificationPending||item.duplicates?.length&&item.skipped);}
   function canDeleteRetry(item){return Boolean(item?.id && item.source && item.retryExhausted && isPending(item));}
+  function archiveDateDescription(item,formatDate=value=>new Date(value).toLocaleDateString()){
+    const label=({filename:'名称年份优先',exif:'使用照片拍摄日期',modified:'使用较早的修改日期',created:'使用创建日期'})[item.dateSource]||'历史日期记录';
+    return `归档日期：${formatDate(item.date)} · ${label}${item.dateNormalization?.creationUnsupported>0?' · 系统不支持写创建日期，已按文件名年份归档':''}`;
+  }
   function pending(history,key=source=>source){const sources=new Map();for(const item of history)if(isPending(item)&&item.source){const id=key(item.source);if(!sources.has(id))sources.set(id,{source:item.source,rules:item.rules??!item.verificationPending});}return [...sources.values()];}
   function matches(item,filter){return filter==='all'||filter==='todo'&&(isPending(item)||item.pendingTrash)||filter==='review'&&!item.resolvedAt&&item.duplicates?.length&&item.skipped||filter==='error'&&!!item.error||filter==='undone'&&!!item.undoneAt||filter==='success'&&(item.target||item.trashed)&&!item.error&&!item.skipped&&!item.undoneAt;}
   function summary(items){const files=items.filter(item=>!item.taskOnly);return{total:files.length,success:files.filter(item=>(item.target||item.trashed)&&!item.error&&!item.skipped).length,pending:files.filter(item=>isPending(item)||item.pendingTrash).length,failed:files.filter(item=>item.error).length,skipped:files.filter(item=>item.skipped).length,recycled:files.reduce((count,item)=>count+(item.recycledDuplicates?.length||0),0)};}
@@ -14,5 +18,5 @@
     for(const item of history){const id=item.taskId||'legacy';let task=groups.get(id);if(!task){task={id,label:item.taskLabel||(id==='legacy'?'旧版历史记录':'整理任务'),time:item.taskStartedAt||item.time,items:[],savedSummary:item.taskSummary};groups.set(id,task);}task.items.push(item);}
     return [...groups.values()].map(task=>({...task,summary:summary(task.items),visible:task.items.filter(item=>!item.taskOnly&&matches(item,filter)&&searchMatches(item,query)&&(!day||dayKey(item.taskStartedAt||item.time)===day))})).filter(task=>filter==='all'&&!String(query).trim()&&!day||task.visible.length||day&&filter==='all'&&!String(query).trim()&&task.items.some(item=>item.taskOnly&&dayKey(item.taskStartedAt||item.time)===day));
   }
-  const api={group,stamp,summary,isPending,canDeleteRetry,pending,matches,searchMatches,dayKey,activity};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.HistoryModel=api;
+  const api={group,stamp,summary,isPending,canDeleteRetry,archiveDateDescription,pending,matches,searchMatches,dayKey,activity};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.HistoryModel=api;
 })(globalThis);

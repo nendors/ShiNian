@@ -24,3 +24,12 @@ test('历史按任务汇总，已核实项目退出待办，截断仍保留任�
  assert.equal(group([{source:'old1'},{source:'old2'}]).length,1);
  assert.equal(group(stamp([],{id:'empty',label:'整理文件',startedAt:Date.now()}))[0].summary.total,0);
 });
+
+test('archive date renders correct label and conditional native capability without literal expressions',()=>{
+ const {archiveDateDescription}=require('../../src/shared/task-history');
+ const date='2026-12-14T00:00:00.000Z',fmt=()=> '2026/12/14';
+ const cases={filename:'名称年份优先',exif:'使用照片拍摄日期',modified:'使用较早的修改日期',created:'使用创建日期',unknown:'历史日期记录'};
+ for(const [dateSource,label] of Object.entries(cases))assert.equal(archiveDateDescription({date,dateSource},fmt),`归档日期：2026/12/14 · ${label}`);
+ assert.equal(archiveDateDescription({date,dateSource:'created',dateNormalization:{creationUnsupported:0}},fmt),'归档日期：2026/12/14 · 使用创建日期');
+ assert.equal(archiveDateDescription({date,dateSource:'filename',dateNormalization:{creationUnsupported:2}},fmt),'归档日期：2026/12/14 · 名称年份优先 · 系统不支持写创建日期，已按文件名年份归档');
+});

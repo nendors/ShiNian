@@ -10,6 +10,7 @@ function HistoryItemCard({ h, autoRetry, onUndo, onRename, onRetryVerification, 
   const [draftName, setDraftName] = useState('');
   const [renameBusy, setRenameBusy] = useState(false);
   const [workflowError,setWorkflowError]=useState('');
+  const [retryClosing,setRetryClosing]=useState(false);
   const statusLabel = h.undoneAt
     ? '已撤销'
     : h.replacedAt
@@ -31,16 +32,6 @@ function HistoryItemCard({ h, autoRetry, onUndo, onRename, onRetryVerification, 
                   : h.action === 'copy'
                     ? '已复制'
                     : '已归档';
-
-  const dateLabel = h.dateSource === 'filename'
-    ? '名称年份优先'
-    : h.dateSource === 'exif'
-      ? '使用照片拍摄日期'
-      : h.dateSource === 'modified'
-        ? '使用较早的修改日期'
-        : h.dateSource === 'created'
-          ? '使用创建日期'
-          : '历史日期记录';
 
   const canOpen = Boolean((h.replacement || h.target) && !h.error && !h.skipped);
   const canUndo = Boolean(!h.syncProtection && h.undoFingerprint && !h.undoneAt && !h.replacedAt && !h.error && !h.skipped);
@@ -75,7 +66,7 @@ function HistoryItemCard({ h, autoRetry, onUndo, onRename, onRetryVerification, 
       {h.syncProtection?.sourceRetained && <p className="system-chip chip-paused">同步保护：来源保留 · 远端同步未核实</p>}
       {h.suffixCleanup && <p>末尾编号：{h.suffixCleanup.status==='cleaned'?'已安全清理':'保留以避免名称冲突'}；{h.suffixCleanup.reason}</p>}
       {h.fastMove && <p>同一磁盘分区，已直接移动，未复制数据</p>}
-      {h.date && <p>{`归档日期：${new Date(h.date).toLocaleDateString()} · ${dateLabel}{h.dateNormalization?.creationUnsupported>0?' · 系统不支持写创建日期，已按文件名年份归档':''}`}</p>}
+      {h.date && <p>{HistoryModel.archiveDateDescription(h)}</p>}
       {(canUndo || canRename || canDeleteRetry || (h.verificationPending && !h.resolvedAt) || (h.duplicates?.length > 0 && h.skipped && !h.resolvedAt)) && !renaming && (
         <div className="history-actions">
           {canUndo && (
@@ -105,7 +96,7 @@ function HistoryItemCard({ h, autoRetry, onUndo, onRename, onRetryVerification, 
             <button className="btn-sm" onClick={e => { e.stopPropagation(); onRetryVerification(h.id); }}>重试核验</button>
           )}
           {canDeleteRetry && (
-            <button type="button" className="btn-sm btn-danger" onClick={e => { e.stopPropagation(); onDeleteExhaustedRetry(h.id); }}>关闭重试待办</button>
+            <button type="button" className="btn-sm btn-danger" disabled={retryClosing} onClick={async e => {e.stopPropagation();if(retryClosing)return;setRetryClosing(true);try{await onDeleteExhaustedRetry(h.id);}finally{setRetryClosing(false);}}}>{retryClosing?'正在关闭…':'关闭重试待办'}</button>
           )}
           {h.duplicates?.length > 0 && h.skipped && !h.resolvedAt && (
             <button className="btn-sm" onClick={e => { e.stopPropagation(); onReview(h); }}>{`核实 ${h.duplicates.length} 组重复`}</button>

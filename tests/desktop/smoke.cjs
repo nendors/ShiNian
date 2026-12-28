@@ -158,6 +158,8 @@ app.whenReady().then(async()=>{
         const search=await element('#historySearch');setVal(search,'PLAIN.txt');
         await waitFor(()=>document.querySelectorAll('#historyList .history-item').length===1&&document.querySelector('#historyList details')?.open,'one matching open detail');
         if(document.querySelector('#activityCalendar svg')!==originalCalendar)throw new Error('Searching records should reuse the heatmap');
+        const dateText=document.querySelector('#historyList .history-item').textContent;
+        if(!dateText.includes('归档日期：')||dateText.includes('h.dateNormalization')||dateText.includes('creationUnsupported'))throw Error('Archive date leaked literal renderer expression');
         const originalConfirm=window.confirm;window.confirm=()=>true;
         try{(await element('#historyList .history-item button')).click();for(let n=0;n<100;n++){if((await api.state()).history.some(h=>h.source===${JSON.stringify(textSource)}&&h.undoneAt))break;await tick();}}finally{window.confirm=originalConfirm;}
         if(!(await api.state()).history.some(h=>h.source===${JSON.stringify(textSource)}&&h.undoneAt))throw new Error('Undo from search result failed');
@@ -214,6 +216,10 @@ app.whenReady().then(async()=>{
     const pendingVisible=await main.webContents.executeJavaScript(`(async()=>{document.querySelector('.filter-pill[data-filter="todo"]').click();await new Promise(r=>setTimeout(r,20));return document.getElementById('historyList').textContent;})()`);
     if(!pendingVisible.includes('暂无'))throw new Error('Resolved verification must leave the to-do view');
     if((await main.webContents.executeJavaScript('api.tasks()')).busy)throw new Error('File task queue did not return to idle');
+    // A stale close request can have been queued behind a successful retry.
+    const retryClose=await main.webContents.executeJavaScript(`(async()=>{const before=(await api.state()).history;const item=before.find(h=>h.source===${JSON.stringify(changing)}&&h.verificationPending&&h.resolvedAt);if(!item)throw Error('Resolved real retry fixture missing');const one=await api.deleteExhaustedRetry(item.id),two=await api.deleteExhaustedRetry(item.id),missing=await api.deleteExhaustedRetry('missing-stale-fixture-id');return{one,two,missing,same:JSON.stringify(before)===JSON.stringify((await api.state()).history)};})()`);
+    if(retryClose.one.status!=='already-handled'||retryClose.two.status!=='already-handled'||retryClose.missing.status!=='not-found'||!retryClose.same)throw Error('Stale retry IPC must be an idempotent no-op preserving history: '+JSON.stringify(retryClose));
+    console.log('ACTUAL STALE RETRY CLOSE IPC NO-OP AND HISTORY RETAINED PASS');
     // Preview opens before its backend returns; collapsing/reopening does not submit twice.
     const previewSource=path.join(watchDirectory,'preview.txt');await fs.writeFile(previewSource,'preview fixture');await fs.writeFile(path.join(destination,'preview-old.txt'),'preview fixture');
     const historyCount=await main.webContents.executeJavaScript('(async()=>(await api.state()).history.length)()');const recycledBeforePreview=retired.length;

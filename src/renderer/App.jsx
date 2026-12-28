@@ -393,9 +393,11 @@ export function App() {
           onRetryVerification={id => act(async () => handleResults(await backend.retryVerification(id)))}
           onDeleteExhaustedRetry={id => {
             if (!window.confirm('关闭这条待办及同文件更早的重试？历史和源文件均保留。')) return;
-            act(async () => {
-              await backend.deleteExhaustedRetry(id);
-              setMessage('已关闭重试待办，历史仍保留');
+            return act(async () => {
+              const result=await backend.deleteExhaustedRetry(id);
+              if(result.status==='closed')setMessage(`已关闭 ${result.closedCount} 条重试待办，历史仍保留`);
+              else if(result.status==='already-handled'||result.status==='not-found')setMessage('该待办已处理或不再存在，无需重复关闭');
+              else setMessage('待办状态已更新，未关闭正在重试的记录，请查看最新状态');
             });
           }}
           onReview={item => setDuplicateItem(item)}

@@ -7,12 +7,33 @@ test('关闭已停止的重试会保留记录并停止更早同源待办', () =>
   const other = { id: 'other', source: 'b', verificationPending: true, retryAfter: 1 };
   const resolved = { id: 'resolved', source: 'a', verificationPending: true, resolvedAt: 1 };
   const history = [latest, other, older, resolved];
-  assert.throws(() => policy.deleteExhausted(history, 'older'));
-  const remaining = policy.deleteExhausted(history, 'latest');
+  assert.deepEqual(policy.deleteExhausted(history, 'older'),{history,status:'state-changed',closedCount:0});
+  const closed = policy.deleteExhausted(history, 'latest','2026-12-28T06:00:00.000Z');
+  assert.equal(closed.status,'closed');assert.equal(closed.closedCount,2);
+  const remaining=closed.history;
   assert.deepEqual(remaining.map(i=>i.id), [latest.id,other.id,older.id,resolved.id]);
-  assert.ok(remaining[0].resolvedAt && remaining[2].resolvedAt);
+  assert.equal(remaining[0].resolvedAt,'2026-12-28T06:00:00.000Z');assert.equal(remaining[2].resolvedAt,remaining[0].resolvedAt);
+  assert.equal(remaining[0].retryAfter,null);assert.equal(remaining[2].retryAfter,null);
+  assert.equal(remaining[1],other);assert.equal(remaining[3],resolved);
   assert.deepEqual(policy.due(remaining, 2).map(item => item.source), ['b']);
-  assert.equal(policy.deleteExhausted([older, latest], 'latest').length,2);
+  const later=policy.deleteExhausted([older, latest], 'latest');
+  assert.equal(later.closedCount,1);assert.equal(later.history[0],older);
+  assert.equal(history[0].resolvedAt,undefined);assert.equal(history[2].resolvedAt,undefined);
+  assert.deepEqual(policy.deleteExhausted(remaining,'latest'),{history:remaining,status:'already-handled',closedCount:0});
+});
+test('stale history closure is harmless after queued retry, missing id or active state change',()=>{
+  const active={id:'new',source:'a',verificationPending:true,retryAfter:12};
+  const previouslyVisible={id:'stale',source:'a',verificationPending:true,retryExhausted:true,resolvedAt:'done',resolution:'actual retry completed'};
+  const successful={id:'success',source:'a',target:'target',undoFingerprint:{sha256:'original'}};
+  const history=[active,previouslyVisible,successful];const before=structuredClone(history);
+  for(const [id,status] of [['stale','already-handled'],['missing','not-found'],['new','state-changed'],['success','already-handled']]){
+    const result=policy.deleteExhausted(history,id);
+    assert.equal(result.history,history);assert.equal(result.status,status);assert.equal(result.closedCount,0);
+  }
+  assert.deepEqual(history,before);assert.deepEqual(policy.due(history,12),[{source:'a',rules:false}]);
+  const ambiguous=[active,{...active,retryExhausted:true}];
+  assert.deepEqual(policy.deleteExhausted(ambiguous,'new'),{history:ambiguous,status:'state-changed',closedCount:0});
+  assert.throws(()=>policy.deleteExhausted(history,{}),/无效/);
 });
 test('自动重试按退避时间执行、去重、到达上限停止；手动操作重新计数',()=>{
  const history=[],now=100000;let result={source:'a',verificationPending:true,rules:false};policy.schedule(history,[result],false,now);history.unshift(result);

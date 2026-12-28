@@ -557,16 +557,22 @@ function registerIpc({
     if (isQuitting()) throw new Error('应用正在退出，未接收新任务');
     if (configStore.recoveryBlocked) throw new Error('历史配置等待恢复，禁止修改文件或记录');
     return fileTasks.run(async () => {
+      if (isQuitting() || configStore.recoveryBlocked) throw Error('当前禁止修改历史记录');
       const config = configStore.config;
       const previous = config.history;
-      config.history = deleteExhausted(previous, id);
-      try {
-        await configStore.save();
-      } catch (error) {
-        config.history = previous;
-        throw error;
+      const {history,status,closedCount} = deleteExhausted(previous, id);
+      if (status === 'closed') {
+        config.history = history;
+        try {
+          await configStore.save();
+        } catch (error) {
+          config.history = previous;
+          throw error;
+        }
       }
+      // Also refresh a stale UI on no-op; no persistence or file action needed.
       broadcast();
+      return {status,closedCount};
     }, '关闭重试待办');
   });
 
