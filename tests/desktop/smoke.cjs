@@ -87,6 +87,7 @@ app.whenReady().then(async()=>{
       document.getElementById('newRule').click();await tick();
       if(!document.getElementById('editor').open)throw new Error('规则编辑器未打开');
       if(document.getElementById('ruleAdvanced').open)throw new Error('新规则应折叠高级设置');
+      const suffix=document.querySelector('#editor input[name=cleanNumberSuffix]');if(!suffix?.checked||suffix.closest('details')||!suffix.getClientRects().length)throw new Error('新规则须在常用选项直接显示默认安全编号清理');
       document.getElementById('cancelEdit').click();await tick();
       document.querySelector('[data-tab="history"]').click();await tick();
       document.querySelector('.filter-pill[data-filter="review"]').click();await tick();
@@ -118,6 +119,7 @@ app.whenReady().then(async()=>{
       if(!review.preview.offline||!review.preview.excerpt.includes('different plain file contents')||!review.list.items.some(i=>i.id===text.id))throw new Error('Real local name preview or candidate list failed');
       const releaseUI=await main.webContents.executeJavaScript("(async()=>({version:(await api.publicReleaseInfo()).current,check:typeof api.publicReleaseCheck==='function',page:typeof api.publicReleasePage==='function',update:await api.publicUpdateStatus(),sidebar:document.querySelector('#sidebarAppVersion')?.textContent,text:document.querySelector('#releaseCheckPanel')?.textContent}))()");
       if(releaseUI.version!==app.getVersion()||!releaseUI.check||!releaseUI.page||!releaseUI.update||!releaseUI.sidebar?.includes(app.getVersion())||!releaseUI.text?.includes('不后台自动更新'))throw new Error('Manual release panel or exact local version unavailable');
+      const forgedUpdate=await main.webContents.executeJavaScript("api.publicUpdateOpen('forged-install-token').then(()=>false,()=>true)");if(!forgedUpdate)throw Error('Unverified update token must not launch an installer');
       const scanUI=await main.webContents.executeJavaScript("typeof api.nameReviewChooseFolder==='function'&&typeof api.nameReviewRescan==='function'&&!!document.querySelector('#names select[aria-label=\"候选来源\"]')");
       if(!scanUI)throw new Error('Explicit name scan picker/scope not available');
       const fileStatus=await main.webContents.executeJavaScript(`(async()=>({page:await api.nameReviewStatusPage([${JSON.stringify(text.id)}]),forged:await api.nameReviewStatusPage(['forged-candidate']).then(()=>false,()=>true),button:!!document.querySelector('#names button[aria-label="只读检查本页文件状态"]')}))()`);
@@ -881,6 +883,35 @@ app.whenReady().then(async()=>{
       if(h.length!==2||h.some(x=>!x.trashed||x.pendingRecycle?.length))throw Error('Version retirement history not durable');
       console.log('REAL IPC KEEP ONE VERSION AND FIXTURE RECYCLE OTHER TWO PASS');
     }finally{dialog.showOpenDialog=keepPicker;}
+    // A comparison's direct keep action must never retire a third version.
+    const pairRoot=path.join(folder,'keep-compared-pair'),pairFiles=['方案_v1.txt','方案_v2.txt','方案_v3.txt'].map(name=>path.join(pairRoot,name));await fs.mkdir(pairRoot);
+    for(let n=0;n<pairFiles.length;n++)await fs.writeFile(pairFiles[n],'pair fixture '+n);
+    const pairPicker=dialog.showOpenDialog;
+    try{
+      dialog.showOpenDialog=async()=>({canceled:false,filePaths:[pairRoot]});await main.webContents.executeJavaScript('api.nameReviewChooseFolder(true)');
+      const groups=await main.webContents.executeJavaScript("api.versionReviewList({scope:'selected',crossDirectory:false})");
+      const group=groups.groups.find(g=>g.items.length===3&&g.items.some(x=>x.file===pairFiles[0]));if(!group)throw Error('Exact-pair fixture missing');
+      const a=group.items.find(x=>x.file===pairFiles[0]),b=group.items.find(x=>x.file===pairFiles[1]);
+      const comparison=await main.webContents.executeJavaScript('api.versionReviewCompare('+JSON.stringify(a.id)+','+JSON.stringify(b.id)+')');
+      const start=retired.length,outcome=await main.webContents.executeJavaScript('api.versionReviewKeepCompared('+JSON.stringify(comparison.comparisonId)+',"left")');
+      if(!outcome.complete||outcome.recycled.length!==1||outcome.pending.length||retired.length!==start+1||await fs.readFile(pairFiles[0],'utf8')!=='pair fixture 0'||await fs.readFile(pairFiles[2],'utf8')!=='pair fixture 2'||await fs.stat(pairFiles[1]).then(()=>true,()=>false))throw Error('Exact pair retirement touched another version');
+      const replay=await main.webContents.executeJavaScript('api.versionReviewKeepCompared('+JSON.stringify(comparison.comparisonId)+',"left").then(()=>false,()=>true)');if(!replay)throw Error('Consumed comparison must reject replay');
+      console.log('REAL IPC COMPARED PAIR ONLY AND TOKEN REPLAY DENIAL PASS');
+    }finally{dialog.showOpenDialog=pairPicker;}
+    // A suffix collision must be inspected before choosing a specific file.
+    const collisionRoot=path.join(folder,'name-conflict-pair'),collisionSource=path.join(collisionRoot,'报告(1).txt'),collisionTarget=path.join(collisionRoot,'报告.txt');await fs.mkdir(collisionRoot);await fs.writeFile(collisionSource,'标题：新报告内容');await fs.writeFile(collisionTarget,'原报告内容');
+    const collisionPicker=dialog.showOpenDialog;
+    try{
+      dialog.showOpenDialog=async()=>({canceled:false,filePaths:[collisionRoot]});await main.webContents.executeJavaScript('api.nameReviewChooseFolder(true)');
+      const list=await main.webContents.executeJavaScript("api.nameReviewList({scope:'selected',mode:'all'})");
+      const source=list.items.find(x=>x.file===collisionSource);if(!source)throw Error('Name conflict candidate missing');
+      const preview=await main.webContents.executeJavaScript('api.nameReviewPrepare('+JSON.stringify(source.id)+')');
+      const check=await main.webContents.executeJavaScript('api.nameReviewCheckTarget('+JSON.stringify(preview.token)+',"报告.txt")');
+      if(check.status!=='collision'||!check.planId||check.comparison.identical||await fs.readFile(collisionTarget,'utf8')!=='原报告内容')throw Error('Name conflict preview unavailable or writes prematurely');
+      const start=retired.length,result=await main.webContents.executeJavaScript('api.nameReviewResolveConflict('+JSON.stringify(check.planId)+',"current",false)');
+      if(!result.renamed||retired.length!==start+1||await fs.readFile(collisionTarget,'utf8')!=='标题：新报告内容'||await fs.stat(collisionSource).then(()=>true,()=>false))throw Error('Name collision failed exact selection with no overwrite: '+JSON.stringify(result));
+      console.log('REAL IPC SUFFIX CONFLICT EXPLICIT KEEP AND SAFE RENAME PASS');
+    }finally{dialog.showOpenDialog=collisionPicker;}
     // Actual application history is independently protected and browsable.
     const historyState=await main.webContents.executeJavaScript('api.state()'),archiveStatus=await main.webContents.executeJavaScript('api.historyArchiveStatus()');
     if(!archiveStatus.committed||archiveStatus.committed.count!==historyState.history.length)throw Error('Independent actual history count differs from live history');

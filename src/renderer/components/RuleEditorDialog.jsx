@@ -150,7 +150,7 @@ export function RuleEditorDialog({ open, rule, state, onSaveRule, onOpenExclusio
     || form.maxSizeMB
     || form.captureEnabled || form.counterEnabled || form.continueAfterCopy
     || form.renameTemplate
-    || form.cleanNumberSuffix
+    // Safe suffix cleanup is visible in the ordinary action panel; it must not unfold advanced fields.
     || form.subfolderTemplate
     || form.conflictPolicy !== 'rename',
   );

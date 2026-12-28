@@ -103,7 +103,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(await page.locator('#settings').getByRole('button',{name:'Linux：选择本机卷回收站'}).count(),0);
    await page.locator('[data-tab="rules"]').click();
    assert.equal(await page.locator('.rules-tools').count(),0);
-   await page.locator('#newRule').click();const suffix=page.locator('#editor input[name=cleanNumberSuffix]');await suffix.waitFor();assert.equal(await suffix.isChecked(),true);await suffix.uncheck();assert.equal(await suffix.isChecked(),false);await page.locator('#cancelEdit').click();
+   await page.locator('#newRule').click();const suffix=page.locator('#editor input[name=cleanNumberSuffix]');await suffix.waitFor();assert.equal(await suffix.isChecked(),true);assert.equal(await page.locator('#ruleAdvanced').evaluate(e=>e.open),false);await suffix.uncheck();assert.equal(await suffix.isChecked(),false);assert.equal(await page.locator('#ruleAdvanced').evaluate(e=>e.open),false);await page.locator('#cancelEdit').click();
    await page.locator('#ruleList .rule-card').first().getByRole('button',{name:'编辑',exact:true}).click();
    assert.equal(await page.locator('#editor input[name=cleanNumberSuffix]').isChecked(),false);
    const simpleType=page.locator('#editor').getByLabel('条件 1 类型');
