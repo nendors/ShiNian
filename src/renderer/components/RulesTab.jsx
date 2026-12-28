@@ -55,7 +55,7 @@ export function RulesTab({
       : '计划尚未运行';
 
   return (
-    <>
+    <div className="rules-workspace">
       <div className="section-head">
         <div>
           <h2>规则列表</h2>
@@ -85,10 +85,6 @@ export function RulesTab({
         </div>
       </article>
 
-      <SmartFolderPanel/>
-      <RemoteProfilePanel onMessage={onRuleSyncMessage}/>
-      <IncrementalSyncPanel onMessage={onRuleSyncMessage}/>
-      <RuleSyncPanel onState={onRuleSyncState} onMessage={onRuleSyncMessage}/>
       <div className="rule-search-bar">
         <input type="search" aria-label="搜索规则" placeholder="搜索规则名称、来源或去向" value={query} onChange={e=>setQuery(e.target.value)}/>
         <select aria-label="筛选规则状态" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">全部状态</option><option value="enabled">启用</option><option value="disabled">停用</option><option value="missing">未设置来源</option></select>
@@ -199,6 +195,13 @@ export function RulesTab({
           <small>仅在自动整理已启用且应用运行时执行。电脑睡眠或退出期间不会运行，恢复后补执行一次到期计划。</small>
         </article>
       </div>
-    </>
+      <section className="rules-tools" aria-labelledby="rulesToolsHeading">
+        <h2 id="rulesToolsHeading">辅助工具与同步</h2>
+      <SmartFolderPanel/>
+      <RemoteProfilePanel onMessage={onRuleSyncMessage}/>
+      <IncrementalSyncPanel onMessage={onRuleSyncMessage}/>
+      <RuleSyncPanel onState={onRuleSyncState} onMessage={onRuleSyncMessage}/>
+      </section>
+    </div>
   );
 }

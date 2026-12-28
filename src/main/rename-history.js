@@ -22,7 +22,7 @@ function validateFileName(newName) {
   return clean;
 }
 
-async function renameHistoryEntries(history, entries, _legacyFingerprint, { retainJournal = false } = {}) {
+async function renameHistoryEntries(history, entries, _legacyFingerprint, { retainJournal = false, exclusiveMove = false } = {}) {
   const plan = [];
   const sourceKeys = new Set();
   const targetKeys = new Set();
@@ -51,10 +51,11 @@ async function renameHistoryEntries(history, entries, _legacyFingerprint, { reta
     targetKeys.add(nextKey);
     sourceKeys.add(sourceKey);
     const stat = await fs.lstat(currentPath);
+    const parents=exclusiveMove?await require('./verified-copy').checkedParent(currentPath):null;
     if(entry.expectedRevision && signature(stat)!==entry.expectedRevision)throw new Error('文件内容已变化，请重新预览');
     if (stat.isSymbolicLink() || (!stat.isFile() && !stat.isDirectory())) throw new Error('暂不支持重命名符号链接或特殊文件');
     plan.push({
-      index, item, currentPath, nextPath, nextKey, sourceKey, originalStat: stat,
+      index, item, currentPath, nextPath, nextKey, sourceKey, originalStat: stat, parents,
       stagedPath: path.join(path.dirname(currentPath), '.shinian-rename-' + randomUUID()),
       state: 'original',
     });
@@ -84,6 +85,21 @@ async function renameHistoryEntries(history, entries, _legacyFingerprint, { reta
     }
   }
 
+  // A caller may explicitly request the already tested native exclusive name
+  // move for a same-parent regular file (for example a filesystem that has
+  // rejected hard links). No replacing rename, copy/delete, or retry of an
+  // uncertain operation is permitted.
+  const move=async(step,from,to,expected)=>{
+    if(!exclusiveMove)return installNoClobber(fs,from,to,expected);
+    if(!expected?.isFile()||expected.isSymbolicLink()||expected.nlink!==1||
+        !require('./safe-install').hasExactIdentity(expected)||
+        pathKey(path.dirname(from))!==pathKey(path.dirname(to)))throw Error('独占重命名只支持同一目录的独立普通文件');
+    const guard=()=>require('./verified-copy').recheck(step.parents);
+    await guard();
+    const result=await require('./private-quarantine').isolate(from,to,expected,guard);
+    await guard();
+    if(!sameIdentity(expected,result.stat))throw Error('独占重命名未核验文件身份');
+  };
   // Stage every source before installing any target. This handles swaps and
   // case-only changes consistently, and makes rollback independent of order.
   const transactionId = randomUUID();
@@ -98,6 +114,7 @@ async function renameHistoryEntries(history, entries, _legacyFingerprint, { reta
       originalProof: proofOf(step.originalStat),
     })),
   });
+  if(exclusiveMove&&!recoveryId)throw Error('恢复登记不可用，未执行独占重命名');
   const manifest = extra => ({ version: 2, transactionId, operation: 'batch-rename', entries: recovery(), ...extra });
   try {
     await fs.writeFile(journal, JSON.stringify(manifest(), null, 2), { mode: 0o600, flag: 'wx' });
@@ -105,21 +122,22 @@ async function renameHistoryEntries(history, entries, _legacyFingerprint, { reta
     await markRecovery(recoveryId, 'rolled-back', { note: '尚未暂存任何项目：' + error.message });
     throw error;
   }
+  const phase=async name=>{const saved=await markRecovery(recoveryId,name);if(exclusiveMove&&!saved)throw Error('独占重命名恢复登记未确认，停止');};
   try {
-    await markRecovery(recoveryId, 'staging-started');
+    await phase('staging-started');
     for (const step of plan) {
-      await installNoClobber(fs, step.currentPath, step.stagedPath, step.originalStat);
+      await move(step,step.currentPath,step.stagedPath,step.originalStat);
       step.state = 'staged';
       step.stagedStat = await fs.lstat(step.stagedPath);
     }
-    await markRecovery(recoveryId, 'staging-finished');
-    await markRecovery(recoveryId, 'installation-started');
+    await phase('staging-finished');
+    await phase('installation-started');
     for (const step of plan) {
-      await installNoClobber(fs, step.stagedPath, step.nextPath, step.stagedStat);
+      await move(step,step.stagedPath,step.nextPath,step.stagedStat);
       step.state = 'installed';
       step.targetStat = await fs.lstat(step.nextPath);
     }
-    await markRecovery(recoveryId, 'installation-finished');
+    await phase('installation-finished');
   } catch (error) {
     const rollbackFailures = [];
     // Clear all successfully installed target names by moving them back to
@@ -128,7 +146,7 @@ async function renameHistoryEntries(history, entries, _legacyFingerprint, { reta
       if (step.state !== 'installed') continue;
       try {
         if (!step.targetStat || !sameRevision(step.targetStat, await fs.lstat(step.nextPath))) throw new Error('目标已变化');
-        await installNoClobber(fs, step.nextPath, step.stagedPath, step.targetStat);
+        await move(step,step.nextPath,step.stagedPath,step.targetStat);
         step.state = 'staged';
         step.stagedStat = await fs.lstat(step.stagedPath);
       } catch (failure) {
@@ -139,7 +157,7 @@ async function renameHistoryEntries(history, entries, _legacyFingerprint, { reta
       if (step.state !== 'staged') continue;
       try {
         if (!step.stagedStat || !sameRevision(step.stagedStat, await fs.lstat(step.stagedPath))) throw new Error('暂存已变化');
-        await installNoClobber(fs, step.stagedPath, step.currentPath, step.stagedStat);
+        await move(step,step.stagedPath,step.currentPath,step.stagedStat);
         step.state = 'original';
       } catch (failure) {
         rollbackFailures.push(step.stagedPath + ' · ' + failure.message);
@@ -198,9 +216,9 @@ async function renameHistoryEntries(history, entries, _legacyFingerprint, { reta
 async function finalizeRenameRecovery(updatedItems) {
   if (!updatedItems?.recoveryJournal) return;
   const id = updatedItems.recoveryTransactionId;
-  await markRecovery(id, 'history-saved');
-  try { await fs.unlink(updatedItems.recoveryJournal); await markRecovery(id, 'completed'); }
-  catch (cleanup) { await markRecovery(id, 'cleanup-pending', { note: cleanup.message }); }
+  if(!await markRecovery(id, 'history-saved'))return {complete:false,reason:'历史阶段未确认，保留恢复清单'};
+  try { await fs.unlink(updatedItems.recoveryJournal); await markRecovery(id, 'completed'); return {complete:true}; }
+  catch (cleanup) { await markRecovery(id, 'cleanup-pending', { note: cleanup.message }); return {complete:false,reason:cleanup.message}; }
 }
 
 module.exports = { validateFileName, renameHistoryEntries, finalizeRenameRecovery };

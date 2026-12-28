@@ -87,3 +87,55 @@ html button.name-candidate,html[data-theme=dark] button.name-candidate{display:g
 .version-compare-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:10px 0}.version-compare-grid>div{min-width:0;overflow-wrap:anywhere}.version-compare-grid .panel{padding:12px}
 
 .name-review-privacy>span{overflow-wrap:anywhere;min-width:0}.name-review-grid>article{min-width:0;overflow-wrap:anywhere}.name-review-grid select{max-width:100%;min-width:0}.version-compare-grid small{display:block;margin-top:6px;overflow-wrap:anywhere}.version-archive-plan{overflow-wrap:anywhere}
+
+/* 2.0 rules workspace: the rule list is primary; auxiliary panels align
+   without forcing button labels or filenames outside their own cards. */
+.rules-workspace{min-width:0;max-width:100%;display:grid;gap:12px}
+.rules-workspace .section-head,.rules-workspace .watches-top,.rules-workspace .rule-search-bar,.rules-workspace .schedule-panel{margin:0}
+.rules-workspace .section-head{gap:12px;flex-wrap:wrap}
+.rules-workspace .section-head>div:first-child{flex:1 1 300px;min-width:0}
+.rules-workspace .panel,.rules-workspace .rule-card,.rules-workspace fieldset,.rules-workspace .row>*,#editor .row>*,#editor fieldset{min-width:0;max-width:100%}
+.rules-workspace .panel,.rules-workspace .rule-card,#editor{overflow-wrap:anywhere}
+.rules-workspace .row,#editor .row{gap:10px;flex-wrap:wrap}
+.rules-workspace .row>div:first-child{flex:1 1 260px;min-width:0}
+.rules-workspace .row>strong{flex:1 1 240px;overflow-wrap:anywhere}
+.rules-workspace .actions,.rules-workspace .watch-actions,#editor .actions{flex-wrap:wrap;align-items:center}
+.rules-workspace button,#editor .row button,#editor .actions button{flex:0 0 auto;white-space:normal;overflow-wrap:normal;word-break:normal;max-width:100%}
+.rules-workspace .row>button,.rules-workspace .actions>button,.rules-workspace .watch-actions>button,.rules-workspace .rule-btn-group>button{white-space:nowrap}
+.rules-workspace .row>.actions{flex:0 1 auto;max-width:100%;margin:0}
+.rules-workspace .rule-card-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px}
+.rules-workspace .rule-card-head strong{min-width:0;overflow-wrap:anywhere}
+.rules-workspace .status-pill,.rules-workspace .watch-item>button{white-space:nowrap;flex:none}
+.rules-workspace .watch-item>span,#editor .watch-item>span{min-width:0;overflow-wrap:anywhere}
+.rules-workspace .rule-card-footer .rule-btn-group{display:flex;flex-wrap:wrap;min-width:0;max-width:100%;border-radius:7px;gap:4px;padding:4px}
+.rules-workspace .rule-card-footer .rule-btn-group:first-child{flex:0 1 auto}
+.rules-workspace .rule-card-footer .rule-btn-group:last-child{flex:0 0 auto;margin-left:auto}
+.rules-workspace .rules-tools{display:grid;gap:12px;min-width:0}
+.rules-workspace .rules-tools>h2{font-size:16px;margin:4px 0}
+.rules-workspace .rules-tools>article,.rules-workspace .rules-tools .panel{min-width:0;margin:0}
+.rules-workspace .rules-tools>article>.row h3{margin:0 0 5px}
+.rules-workspace .rules-tools>article>.row p{margin:0 0 4px}
+.rules-workspace .sync-path-row{display:flex;flex-wrap:nowrap;align-items:flex-start;gap:8px}
+.rules-workspace .sync-path-row .path{flex:1 1 0;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.rules-workspace .sync-schedule-row{align-items:flex-end}
+.rules-workspace .sync-schedule-row label{margin:0;min-width:104px}
+.rules-workspace .smart-query-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:9px;align-items:center;margin:14px 0}
+.rules-workspace .smart-query-grid input,.rules-workspace .smart-query-grid button{min-width:0;margin:0}
+.rules-workspace .smart-query-grid .check{margin:0;display:flex;gap:7px;align-items:center}
+.rules-workspace .check input[type=checkbox],#editor .check input[type=checkbox]{min-height:0;width:16px;height:16px;flex:0 0 16px;margin:0}
+.rules-workspace .form-grid,#editor .form-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
+.rules-workspace .form-grid label,#editor .form-grid label,.rules-workspace input,.rules-workspace select,#editor input,#editor select,#editor textarea{min-width:0;max-width:100%}
+#editor .watch-item{flex-wrap:wrap}
+#editor .watch-item button{white-space:nowrap;flex:none}
+#editor .condition-group{container-name:rule-condition;container-type:inline-size;min-width:0;margin-left:0}
+#editor .condition-leaf{grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) auto;align-items:start}
+#editor .condition-leaf>*{min-width:0;max-width:100%}
+#editor .condition-group .condition-group{margin-left:8px}
+@container rule-condition (max-width:520px){#editor .condition-leaf{grid-template-columns:minmax(0,1fr)}#editor .condition-leaf>button{justify-self:start}}
+@media(max-width:580px){.rules-workspace .form-grid,#editor .form-grid{grid-template-columns:minmax(0,1fr)}.rules-workspace .rule-card-head{grid-template-columns:auto minmax(0,1fr)}.rules-workspace .status-pill{grid-column:2;justify-self:start}.rules-workspace .sync-path-row{flex-wrap:wrap}.rules-workspace .sync-path-row .path{flex-basis:100%}.rules-workspace .rule-card-footer .rule-btn-group:last-child{margin-left:0}}
+.version-keep-panel{margin:12px 0;min-width:0;display:grid;gap:7px}
+.version-keep-panel h3,.version-keep-panel p,.version-keep-panel label{margin:0}
+.version-keep-panel select{width:100%;min-width:0}
+.version-keep-panel>button{justify-self:start;max-width:100%}
+.version-archive-plan .rule-card strong,.version-archive-plan strong{overflow-wrap:anywhere}
+.version-archive-plan .actions{flex-wrap:wrap}

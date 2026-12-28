@@ -36,7 +36,7 @@ process.on('message',request=>{tail=tail.then(async()=>{
     for(const snapshot of opened)snapshot.close();opened.length=0;
     process.send?.({id:request.id,result});
   }
-  catch(error){process.send?.({id:request.id,error:{message:error.message,code:error.code,path:error.path,retainedTarget:error.retainedTarget}});}
+  catch(error){process.send?.({id:request.id,error:{message:error.message,code:error.code,syscall:error.syscall,path:error.path,retainedTarget:error.retainedTarget}});}
   finally{for(const snapshot of opened)snapshot.close();}
 });});
 process.on('disconnect',()=>{for(const instance of instances.values())instance.close?.();process.exit();});

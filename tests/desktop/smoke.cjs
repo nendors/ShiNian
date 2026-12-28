@@ -851,6 +851,30 @@ app.whenReady().then(async()=>{
       if(await fs.readFile(versionParentOld,'utf8')!=='first independently preserved'||await fs.readFile(versionParentKeep,'utf8')!=='second independently preserved')throw Error('Actual version archive undo failed');
       console.log('VERSION ARCHIVE DIRECTORY IDENTITY REFUSAL FRESH APPROVAL AND UNDO PASS');
     }finally{dialog.showOpenDialog=versionParentPicker;}
+    // Real preload/IPC, real version identification and recovery-backed
+    // retirement; shell trash is the existing fixture-only bin above.
+    const keepRoot=path.join(folder,'keep-one-version'),keepFiles=['设计_v1.txt','设计_v2.txt','设计_v3.txt'].map(name=>path.join(keepRoot,name));await fs.mkdir(keepRoot);
+    for(let n=0;n<keepFiles.length;n++)await fs.writeFile(keepFiles[n],'version '+n);
+    const keepPicker=dialog.showOpenDialog;
+    try{
+      dialog.showOpenDialog=async()=>({canceled:false,filePaths:[keepRoot]});await main.webContents.executeJavaScript('api.nameReviewChooseFolder(true)');
+      const groups=await main.webContents.executeJavaScript("api.versionReviewList({scope:'selected',crossDirectory:false})");
+      const group=groups.groups.find(g=>g.items.length===3&&g.items.some(x=>x.file===keepFiles[1]));if(!group)throw Error('Actual keep-one version group missing');
+      const keep=group.items.find(x=>x.file===keepFiles[1]),plan=await main.webContents.executeJavaScript('api.versionReviewKeepPrepare('+JSON.stringify(group.key)+','+JSON.stringify(keep.id)+',"selected",false)');
+      if(plan.count!==2||plan.byteIdenticalCount!==0||plan.keep.file!==keepFiles[1])throw Error('Actual keep-one plan invalid');
+      for(let n=0;n<keepFiles.length;n++)if(await fs.readFile(keepFiles[n],'utf8')!=='version '+n)throw Error('Keep-one preview modified a file');
+      const retiredBefore=retired.length;
+      const outcome=await main.webContents.executeJavaScript('api.versionReviewKeepConfirm('+JSON.stringify(plan.planId)+')');
+      if(!outcome.complete||outcome.recycled.length!==2||outcome.pending.length||outcome.remaining.length||await fs.readFile(keepFiles[1],'utf8')!=='version 1')throw Error('Actual keep-one confirmation failed: '+JSON.stringify(outcome));
+      for(const n of [0,2]){
+       if(await fs.stat(keepFiles[n]).then(()=>true,()=>false))throw Error('Old version still at public path');
+       const at=retired.findIndex((file,index)=>index>=retiredBefore&&path.basename(file)===path.basename(keepFiles[n])&&file.includes('.shinian-retire-copy-'));
+       if(at<0||await fs.readFile(path.join(folder,'test-trash',at+'-'+path.basename(keepFiles[n])),'utf8')!=='version '+n)throw Error('Old version not safely isolated into fixture bin');
+      }
+      const h=(await main.webContents.executeJavaScript('api.state()')).history.filter(x=>x.manualVersionRetirement&&x.versionRelatedKeep===keepFiles[1]);
+      if(h.length!==2||h.some(x=>!x.trashed||x.pendingRecycle?.length))throw Error('Version retirement history not durable');
+      console.log('REAL IPC KEEP ONE VERSION AND FIXTURE RECYCLE OTHER TWO PASS');
+    }finally{dialog.showOpenDialog=keepPicker;}
     // Actual application history is independently protected and browsable.
     const historyState=await main.webContents.executeJavaScript('api.state()'),archiveStatus=await main.webContents.executeJavaScript('api.historyArchiveStatus()');
     if(!archiveStatus.committed||archiveStatus.committed.count!==historyState.history.length)throw Error('Independent actual history count differs from live history');

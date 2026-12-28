@@ -95,3 +95,45 @@ test('actual version preview signals upstream clipping, compares true empty text
  const e=await review.compare('empty.txt','one.txt');assert.equal(e.differences.available,true);assert.equal(e.differences.leftCount,0);assert.equal(e.differences.addedCount,1);assert.equal(e.differences.similarity,0);
  const invalid=await review.compare('invalid.txt','one.txt');assert.equal(invalid.differences,null);assert.ok(invalid.issues.length);await assert.rejects(fs.access(path.join(dir,'content.sqlite')));
 });
+
+test('keep one selected version and explicitly recycle all other independent versions, including differing contents',async t=>{
+ const f=await archiveFixture(t),third=path.join(path.dirname(f.old),'归档方案_v3.txt');await fs.writeFile(third,'third version contents');await f.names.rescan();
+ const group=f.review.list({scope:'selected',crossDirectory:true}).groups[0],keep=group.items.find(x=>x.file===f.latest),recycled=[];
+ const trashRoot=path.join(f.dir,'synthetic-bin');await fs.mkdir(trashRoot);
+ f.review.trash=async file=>{assert.ok(file.includes('.shinian-retire-copy-'));assert.ok(f.saves()>0,'persist history before trash');const dest=path.join(trashRoot,path.basename(file));await fs.rename(file,dest);recycled.push(dest);};
+ const plan=await f.review.prepareKeep(group.key,keep.id,'selected',true);
+ assert.equal(plan.count,2);assert.equal(plan.byteIdenticalCount,0);assert.equal(recycled.length,0);assert.equal(f.saves(),0);
+ for(const file of [f.old,f.latest,third])await fs.access(file);
+ const result=await f.review.confirmKeep(plan.planId);
+ assert.equal(result.complete,true,JSON.stringify(result));assert.equal(result.recycled.length,2);assert.deepEqual(result.pending,[]);assert.deepEqual(result.remaining,[]);assert.equal(await fs.readFile(f.latest,'utf8'),'标题：归档方案\n第二版');
+ await assert.rejects(fs.access(f.old));await assert.rejects(fs.access(third));assert.equal(recycled.length,2);assert.equal(f.history.filter(r=>r.manualVersionRetirement&&r.trashed).length,2);
+ assert.equal(f.review.list({scope:'both',crossDirectory:true}).total,0);await assert.rejects(f.review.confirmKeep(plan.planId),/过期/);
+});
+test('keep selection stops before any recycle when retained file changes or a new candidate is present',async t=>{
+ const f=await archiveFixture(t),group=f.review.list({scope:'selected',crossDirectory:true}).groups[0];f.review.trash=async()=>assert.fail('should not trash');
+ let plan=await f.review.prepareKeep(group.key,f.newId,'selected',true);await fs.writeFile(f.latest,'different keep revision');
+ await assert.rejects(f.review.confirmKeep(plan.planId),/变化/);await fs.access(f.old);await f.names.rescan();
+ const g=f.review.list({scope:'selected',crossDirectory:true}).groups[0],keep=g.items.find(x=>x.file===f.latest);
+ plan=await f.review.prepareKeep(g.key,keep.id,'selected',true);await fs.writeFile(path.join(path.dirname(f.old),'归档方案_v3.txt'),'new third version');await f.names.rescan();
+ await assert.rejects(f.review.confirmKeep(plan.planId),/变化/);await fs.access(f.old);await fs.access(f.latest);
+});
+test('recycle failure preserves private original in recovery, stops without claiming it was recycled',async t=>{
+ const f=await archiveFixture(t),group=f.review.list({scope:'selected',crossDirectory:true}).groups[0];
+ f.review.trash=async()=>{throw Error('synthetic system recycle failure')};
+ const plan=await f.review.prepareKeep(group.key,f.newId,'selected',true),r=await f.review.confirmKeep(plan.planId);
+ assert.equal(r.complete,false);assert.deepEqual(r.recycled,[]);assert.deepEqual(r.pending,[f.old]);assert.match(r.warning,/保留/);assert.equal(await fs.readFile(f.latest,'utf8'),'标题：归档方案\n第二版');
+ const record=f.history.find(x=>x.manualVersionRetirement);assert.ok(record.retireRecoveries[0].id);assert.equal(await fs.readFile(record.retireRecoveries[0].quarantined,'utf8'),'标题：归档方案\n第一版');assert.equal((await inspectRecoveryTransaction(record.retireRecoveries[0].id)).phase,'cleanup-pending');
+});
+test('keep preview rejects protected roots and same-inode aliases before mutating any version',async t=>{
+ const f=await archiveFixture(t),g=f.review.list({scope:'selected',crossDirectory:true}).groups[0];f.review.trash=async()=>assert.fail('should not trash');
+ f.settings.syncProtectedRoots=[path.dirname(f.old)];
+ await assert.rejects(f.review.prepareKeep(g.key,f.newId,'selected',true),/同步保护/);delete f.settings.syncProtectedRoots;
+ const alias=path.join(path.dirname(f.latest),'归档方案_v3.txt');await fs.link(f.latest,alias);await f.names.rescan();
+ const next=f.review.list({scope:'selected',crossDirectory:true}).groups[0],keep=next.items.find(x=>x.file===f.latest);
+ await assert.rejects(f.review.prepareKeep(next.key,keep.id,'selected',true),/独立普通文件|同一文件对象/);await fs.access(f.old);await fs.access(f.latest);await fs.access(alias);
+});
+test('version keep history failure never invokes system recycle and preserves isolated original',async t=>{
+ const f=await archiveFixture(t),g=f.review.list({scope:'selected',crossDirectory:true}).groups[0];f.review.trash=async()=>assert.fail('no recycle before history');
+ const plan=await f.review.prepareKeep(g.key,f.newId,'selected',true);f.review.saveHistory=async()=>{throw Error('synthetic history failure');};
+ const r=await f.review.confirmKeep(plan.planId);assert.equal(r.complete,false);assert.deepEqual(r.recycled,[]);assert.match(r.warning,/history failure/);const h=f.history.find(x=>x.manualVersionRetirement);assert.equal(await fs.readFile(h.retireRecoveries[0].quarantined,'utf8'),'标题：归档方案\n第一版');assert.equal(await fs.readFile(f.latest,'utf8'),'标题：归档方案\n第二版');assert.notEqual((await inspectRecoveryTransaction(h.retireRecoveries[0].id)).phase,'completed');
+});

@@ -54,6 +54,8 @@ contextBridge.exposeInMainWorld('api', {
   recoveryPrepare: (id, key) => ipcRenderer.invoke('recoveryPrepare', id, key),
   recoveryConfirm: token => ipcRenderer.invoke('recoveryConfirm', token),
   versionReviewList: options => ipcRenderer.invoke('versionReviewList',options),
+  versionReviewKeepPrepare: (group,keep,scope,cross) => ipcRenderer.invoke('versionReviewKeepPrepare',group,keep,scope,cross),
+  versionReviewKeepConfirm: planId => ipcRenderer.invoke('versionReviewKeepConfirm',planId),
   versionReviewArchivePrepare: (comparisonId,side) => ipcRenderer.invoke('versionReviewArchivePrepare',comparisonId,side),
   versionReviewArchiveConfirm: planId => ipcRenderer.invoke('versionReviewArchiveConfirm',planId),
   versionReviewCompare: (a,b) => ipcRenderer.invoke('versionReviewCompare',a,b),

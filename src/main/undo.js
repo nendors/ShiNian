@@ -43,8 +43,16 @@ async function undo(item) {
   if (item.action === 'move') {
     try { await fs.lstat(item.source); throw new Error('原位置已有同名项目，已停止撤销'); }
     catch (e) { if (e.code !== 'ENOENT') throw e; }
-    const reversed=await execute({ source:item.target,target:item.source,action:'move',...(item.inPlaceRename?{inPlaceRename:true,conflictPolicy:'skip'}:{}) }, confirmUnchanged);
-    if(reversed.copyRecovery?.id)undoRecovery={kind:'move',source:reversed.source,target:reversed.target,copyRecovery:reversed.copyRecovery,undoFingerprint:reversed.undoFingerprint};
+    if(item.nativeNameRename&&require('../shared/path-key').samePath(path.dirname(item.target),path.dirname(item.source))){
+      const before=await fs.lstat(item.target);await confirmUnchanged();
+      if(!sameRevision(before,await fs.lstat(item.target)))throw Error('文件核验期间变化，停止撤销');
+      const rows=await require('./rename-history').renameHistoryEntries([{...item,id:item.id||'native-undo'}],[{id:item.id||'native-undo',newName:path.basename(item.source),expectedRevision:require('../shared/file-signature').signature(before)}],null,{retainJournal:true,exclusiveMove:true});
+      if(rows.length!==1||rows[0].target!==item.source||await fingerprint(item.source)!==item.undoFingerprint)throw Error('独占撤销未核验，请检查恢复中心');
+      undoRecovery={kind:'rename',journal:rows.recoveryJournal,id:rows.recoveryTransactionId};
+    }else{
+      const reversed=await execute({ source:item.target,target:item.source,action:'move',...(item.inPlaceRename?{inPlaceRename:true,conflictPolicy:'skip'}:{}) }, confirmUnchanged);
+      if(reversed.copyRecovery?.id)undoRecovery={kind:'move',source:reversed.source,target:reversed.target,copyRecovery:reversed.copyRecovery,undoFingerprint:reversed.undoFingerprint};
+    }
     if(item.tagsBefore&&process.platform==='darwin')try{await writeTags(item.source,item.tagsBefore);}catch(e){undoTagError=e.message;}
   } else if (item.action === 'copy') {
     // A restored/native-flag archive may be retired only against the exact
@@ -66,6 +74,7 @@ async function finalizeUndo(item){
  const recovery=item?.undoRecovery;if(!recovery)return;
  if(recovery.kind==='move')await require('./verified-copy').finalizeVerifiedCopy(recovery);
  else if(recovery.kind==='copy')await require('./retire-copy').finalizeRetiredCopy(recovery);
+ else if(recovery.kind==='rename')await require('./rename-history').finalizeRenameRecovery({recoveryJournal:recovery.journal,recoveryTransactionId:recovery.id});
 }
 async function persistUndoHistory(configStore,items){
  await configStore.save();

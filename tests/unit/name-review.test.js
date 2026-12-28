@@ -155,3 +155,26 @@ test('local learning distinguishes adjacent 64-bit file identities and retains a
  assert.deepEqual(learningIdentity(await lstatExact(sf)),learningIdentity(await lstatExact(link)));
  const stored=await fs.readFile(model.file,'utf8');assert.ok(!stored.includes(a.inoExact)&&!stored.includes(b.inoExact)&&!stored.includes(text));
 });
+
+test('unsupported hardlink UNKNOWN uses native exclusive same-directory rename, persists journal and can undo',async t=>{
+ const f=await fixture(t),root=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-exclusive-name-'));t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+ const file=path.join(root,'untitled.txt');await fs.writeFile(file,'标题：独占改名测试通知');
+ await f.review.scan(root,true);const p=await f.review.prepare(f.review.list({scope:'selected'}).items[0].id);
+ const service=require('../../src/main/filesystem');let calls=0;t.mock.method(service,'link',async()=>{calls++;throw Object.assign(Error("UNKNOWN: unknown error, link 'synthetic'"),{code:'UNKNOWN',syscall:'link'});});
+ const done=await f.review.confirm(p.token,'独占改名测试通知.txt',false);assert.equal(calls,1);assert.equal(done.updated.nativeNameRename,true);assert.equal(await fs.readFile(done.updated.target,'utf8'),'标题：独占改名测试通知');await assert.rejects(fs.access(file));
+ const reversed=await undo(done.updated);assert.equal(reversed.undoRecovery.kind,'rename');await persistUndoHistory({save:async()=>{}},[reversed]);assert.equal(await fs.readFile(file,'utf8'),'标题：独占改名测试通知');await assert.rejects(fs.access(done.updated.target));assert.equal((await inspectRecoveryTransaction(reversed.undoRecovery.id)).phase,'completed');
+});
+test('unsupported link fallback does not execute if a competing target arrives',async t=>{
+ const f=await fixture(t),file=await f.add('x','untitled.txt','original bytes'),target=path.join(f.dir,'existing.txt');const p=await f.review.prepare('x');
+ const service=require('../../src/main/filesystem');t.mock.method(service,'link',async()=>{await fs.writeFile(target,'competing',{flag:'wx'});throw Object.assign(Error("UNKNOWN: unknown error, link 'synthetic'"),{code:'UNKNOWN',syscall:'link'});});
+ await assert.rejects(f.review.confirm(p.token,'existing.txt',false));assert.equal(await fs.readFile(file,'utf8'),'original bytes');assert.equal(await fs.readFile(target,'utf8'),'competing');
+});
+test('unsupported link fallback retains durable rename recovery journal when history storage fails',async t=>{
+ const f=await fixture(t),root=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-exclusive-fault-'));t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+ const file=path.join(root,'untitled.txt');await fs.writeFile(file,'original bytes');await f.review.scan(root,true);const p=await f.review.prepare(f.review.list({scope:'selected'}).items[0].id);
+ const service=require('../../src/main/filesystem');t.mock.method(service,'link',async()=>{throw Object.assign(Error("UNKNOWN: unknown error, link 'fixture'"),{code:'UNKNOWN',syscall:'link'});});
+ f.review.saveHistory=async()=>{throw Error('synthetic history failure');};
+ await assert.rejects(f.review.confirm(p.token,'renamed.txt',false),/history failure/);
+ assert.equal(await fs.readFile(path.join(root,'renamed.txt'),'utf8'),'original bytes');
+ assert.ok((await fs.readdir(root)).some(n=>n.startsWith('.shinian-rename-recovery-')));
+});

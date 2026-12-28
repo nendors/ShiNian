@@ -72,7 +72,7 @@ function registerIpc({
   ipcMain.handle('smartFolderPage',(_,token,offset)=>smartFolders.page(String(token),offset));
 
   const nameReview=new NameReview({history:()=>configStore.config.history,recognizer:contentRecognizer,dataDirectory:app.getPath('userData'),settings:()=>configStore.config,saveHistory:()=>configStore.save(),broadcast});
-  const versionReview=new VersionReview({history:()=>configStore.config.history,recognizer:contentRecognizer,settings:()=>configStore.config,nameReview,saveHistory:()=>configStore.save(),broadcast});
+  const versionReview=new VersionReview({history:()=>configStore.config.history,recognizer:contentRecognizer,settings:()=>configStore.config,nameReview,saveHistory:()=>configStore.save(),broadcast,trash:file=>shell.trashItem(file)});
   // A fixed public release check is initiated only by an explicit button;
   // external URLs cannot be supplied by the renderer.
   let releaseCheck=null;
@@ -84,6 +84,11 @@ function registerIpc({
   ipcMain.handle('publicReleasePage',()=>shell.openExternal(require('./release-check').RELEASES));
   ipcMain.handle('versionReviewList',(_,options)=>versionReview.list(options));
   ipcMain.handle('versionReviewCompare',(_,a,b)=>versionReview.compare(String(a),String(b)));
+  ipcMain.handle('versionReviewKeepPrepare',(_,group,keep,scope,cross)=>versionReview.prepareKeep(String(group),String(keep),scope,cross));
+  ipcMain.handle('versionReviewKeepConfirm',(_,id)=>{
+    if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改文件或历史记录');
+    return fileTasks.run(()=>versionReview.confirmKeep(String(id)),'保留选定版本并回收其他版本');
+  });
   ipcMain.handle('versionReviewArchivePrepare',async(_,comparisonId,side)=>{
     const result=await dialog.showOpenDialog({title:'选择旧版本的本地归档目录（不会自动移动）',properties:['openDirectory']});
     return result.canceled?null:versionReview.prepareArchive(String(comparisonId),side,result.filePaths[0]);

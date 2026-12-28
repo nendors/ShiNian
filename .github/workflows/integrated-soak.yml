@@ -11,6 +11,10 @@ on:
       - 'tests/unit/sync-protection.test.js'
       - 'src/main/sync-archive.js'
       - 'src/main/sync-protection.js'
+      - 'src/main/retire-copy.js'
+      - 'src/main/name-review.js'
+      - 'src/main/rename-history.js'
+      - 'src/main/version-review.js'
       - 'tests/unit/cloud-residency-bounds.test.js'
   workflow_dispatch:
   workflow_call:

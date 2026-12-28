@@ -149,18 +149,33 @@ class NameReview{
   if(await optionalStat(this.fileSystem,target))throw Error('同目录已存在同名项目，不覆盖');
   const parents=await checkedParent(file);
   const check=async()=>{await recheck(parents);if(signature(await this.fileSystem.lstat(file))!==pending.snapshot)throw Error('文件已变更，请重新预览，不会改名');};
-  const result=await execute({source:file,target,action:'move',directory:false,conflictPolicy:'skip'},check);
+  let result,nativeJournal=null;
+  try{result=await execute({source:file,target,action:'move',directory:false,conflictPolicy:'skip'},check);}
+  catch(error){
+   const linkError=['UNKNOWN','ENOTSUP','EOPNOTSUPP','EXDEV','EPERM','EACCES','EINVAL'].includes(error.code)&&(error.syscall==='link'||/\blink ['"]/i.test(error.message||''));
+   if(!linkError||error.retainedTarget)throw error;
+   // A pure failed link is not a successful rename. Confirm that the exact
+   // original revision is untouched and the desired name is still absent
+   // before using the platform's exclusive (no replace) same-directory move.
+   await check();if(await optionalStat(this.fileSystem,target)||stat.nlink!==1||!hasExactIdentity(stat))throw Error('文件系统不能安全建立硬链接，且原件或目标状态不能确认，未改名');
+   const hash=await this.fileSystem.fingerprint(file);await check();
+   const temporary=[{id:pending.id,target:file,source:file,action:'move',undoFingerprint:hash,directory:false}];
+   const rename=require('./rename-history');
+   nativeJournal=await rename.renameHistoryEntries(temporary,[{id:pending.id,newName:clean,expectedRevision:pending.snapshot}],null,{retainJournal:true,exclusiveMove:true});
+   if(nativeJournal.length!==1||nativeJournal[0].target!==target||await this.fileSystem.fingerprint(target)!==hash)throw Error('独占改名未核验，保留恢复登记，请检查恢复中心');
+   result={source:file,target,action:'move',directory:false,undoFingerprint:hash,nativeNameRename:true};
+  }
   if(!result.undoFingerprint||result.skipped||result.target!==target)throw Error('重命名未得到已验证的目标');
   const history=this.history(),key=pathKey(file);let updated;
   const existing=history.findIndex(x=>ACTIVE(x)&&pathKey(x.target)===key);
   if(existing>=0){
    // Keep the original operation and its original undo proof unchanged.
-   updated={...history[existing],target,renamedAt:new Date().toISOString(),nameReviewRecoveryId:result.copyRecovery?.id};history[existing]=updated;
+   updated={...history[existing],target,renamedAt:new Date().toISOString(),nameReviewRecoveryId:result.copyRecovery?.id||nativeJournal?.recoveryTransactionId,...(nativeJournal?{nativeNameRename:true}:{})};history[existing]=updated;
    for(let i=0;i<history.length;i++)if(history[i]?.replacedAt&&pathKey(history[i].replacement||'')===key)history[i]={...history[i],replacement:target};
   }else{
    updated={...result,id:randomUUID(),ruleName:'手动命名整理',manualNameReview:true,time:new Date().toISOString()};taskHistory.stamp([updated],{id:randomUUID(),label:'手动命名整理',startedAt:updated.time});history.unshift(updated);
   }
-  await this.saveHistory();const cleanup=await finalizeVerifiedCopy(result);
+  await this.saveHistory();const cleanup=nativeJournal?await require('./rename-history').finalizeRenameRecovery(nativeJournal):await finalizeVerifiedCopy(result);
   const cleanupWarning=cleanup?.complete===false?'已改名，恢复中心保留原件：'+cleanup.reason:'';
   for(const [id,row]of this.scanned)if(pathKey(row.target)===key)this.scanned.delete(id);
   this.broadcast();
