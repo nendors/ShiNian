@@ -1,0 +1,57 @@
+name: Transfer verified 2.0 source release assets
+on:
+  push:
+    branches: [release-transfer-2.0]
+    paths: ['.github/workflows/transfer-verified-20.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify original successful formal run identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/nendors/ShiNian/actions/runs/52209612219 --jq '{head_sha,head_branch,status,conclusion}' > run.json
+          python3 -c 'import json; r=json.load(open("run.json")); assert r == {"head_sha":"03c527a5382d2df3b121a2830c79d86b81c7e5cd","head_branch":"main","status":"completed","conclusion":"success"}'
+          gh api repos/nendors/ShiNian/actions/artifacts/18021037852 --jq '{digest,size_in_bytes,expired,workflow_run}' > artifact.json
+          python3 -c 'import json; a=json.load(open("artifact.json")); assert a["digest"] == "sha256:f08e81a63986e23bf254eab41637aa43284ae7607a1712c2d4533b8bfd403a53" and a["size_in_bytes"] == 1456825611 and a["expired"] is False and a["workflow_run"]["id"] == 52209612219'
+      - uses: actions/download-artifact@v8
+        with:
+          name: ShiNian-verified-stable-release-assets
+          path: verified-assets
+          run-id: 52209612219
+          github-token: ${{ github.token }}
+      - name: Verify nine exact files and transfer only original sources and metadata
+        run: |
+          set -euo pipefail
+          cd verified-assets
+          find . -type f -printf '%P\n' | sort
+          # Artifact may have a single enclosing directory; require exactly one checksum file.
+          mapfile -t sums < <(find . -type f -name SHA256SUMS.txt)
+          [[ "${#sums[@]}" -eq 1 ]]
+          cd "$(dirname "${sums[0]}")"
+          python3 - <<'PY'
+          import pathlib, re
+          checks = pathlib.Path('SHA256SUMS.txt').read_text().splitlines()
+          expected = {'ShiNian-2.0.0-Setup.exe','ShiNian-2.0.0-mac-arm64.dmg','ShiNian-2.0.0-mac-arm64.zip','ShiNian-2.0.0-mac-x64.dmg','ShiNian-2.0.0-mac-x64.zip','ShiNian-2.0.0-linux-x86_64.AppImage','ShiNian-2.0.0-linux-x64.tar.gz','ShiNian-2.0.0-source.tar.gz','ShiNian-2.0.0-native-sources.tar.gz'}
+          matches = [re.fullmatch(r'([0-9a-f]{64})  ([A-Za-z0-9_.-]+)', l) for l in checks]
+          assert len(matches)==9 and all(matches) and {m.group(2) for m in matches}==expected
+          assert all(pathlib.Path(n).is_file() for n in expected)
+          assert pathlib.Path('notes.md').is_file()
+          PY
+          sha256sum -c SHA256SUMS.txt
+          mkdir -p "$GITHUB_WORKSPACE/transfer"
+          cp -- ShiNian-2.0.0-source.tar.gz ShiNian-2.0.0-native-sources.tar.gz SHA256SUMS.txt notes.md "$GITHUB_WORKSPACE/transfer/"
+          echo "Exact original run 52209612219 / artifact 18021037852 verified; transfer has no release or repository write permission."
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ShiNian-2.0.0-verified-source-transfer
+          path: transfer/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
