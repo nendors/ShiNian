@@ -124,6 +124,17 @@ on:
       - 'src/renderer/styles/workspace-2.css'
       - 'tests/unit/name-review.test.js'
       - 'tests/desktop/ui-workspace-browser.cjs'
+      - 'src/main/release-update.js'
+      - 'src/main/pending-maintenance.js'
+      - 'src/main/retry-policy.js'
+      - 'src/shared/task-history.js'
+      - 'tests/unit/release-update.test.js'
+      - 'tests/unit/pending-maintenance.test.js'
+      - 'tests/unit/retry-policy.test.js'
+      - 'tests/unit/task-history.test.js'
+      - 'tests/unit/review-residuals.test.js'
+      - 'src/renderer/components/ManualReviewCenter.jsx'
+      - 'src/renderer/components/ReleaseCheckPanel.jsx'
   workflow_dispatch:
   workflow_call:
 permissions:

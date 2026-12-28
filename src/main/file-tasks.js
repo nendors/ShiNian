@@ -1,6 +1,6 @@
 const {randomUUID}=require('node:crypto');
 class FileTasks {
-  constructor(onChange = () => {}) { this.onChange = onChange; this.tail = Promise.resolve(); this.waiting = 0; this.active = null; this.tasks=[];this.current=null;this.lastProgressAt=0; }
+  constructor(onChange = () => {}) { this.onChange = onChange; this.tail = Promise.resolve(); this.waiting = 0; this.active = null; this.tasks=[];this.current=null;this.lastProgressAt=0;this.suspended=false; }
   status() { return { busy: this.active !== null || this.waiting > 0, active: this.active, waiting: this.waiting, tasks:this.tasks.map(task=>({...task,progress:task.progress?{...task.progress}:null})) }; }
   update(progress){
     if(!this.current)return false;const phase=this.current.progress?.phase;this.current.progress={...this.current.progress,...progress};
@@ -11,7 +11,10 @@ class FileTasks {
     if(!task||task.state!=='queued'||task.cancelled)return false;
     task.cancelled=true;this.waiting--;this.tasks.splice(this.tasks.indexOf(task),1);this.onChange(this.status());return true;
   }
+  suspendIfIdle(){if(this.suspended||this.status().busy)return false;this.suspended=true;return true;}
+  resume(){this.suspended=false;}
   run(operation, label = '整理文件', details={}) {
+    if(this.suspended)return Promise.reject(Object.assign(Error('应用正在准备更新，暂不接受新文件任务'),{code:'UPDATE_PREPARING'}));
     const task={id:randomUUID(),label,scope:details.scope||'',source:details.source||'',state:'queued',createdAt:Date.now(),startedAt:null,progress:null};this.tasks.push(task);
     this.waiting++; this.onChange(this.status());
     const result = this.tail.then(async () => {

@@ -1,18 +1,5 @@
 name: ShiNian same-runner 1.4 versus 2.0 performance
 on:
-  push:
-    branches: [develop]
-    paths:
-      - 'scripts/benchmark-compare-versions.cjs'
-      - '.github/workflows/performance-compare.yml'
-      - 'src/main/filesystem-worker.js'
-      - 'src/main/exact-stat.js'
-      - 'src/main/duplicate-index.js'
-      - 'src/main/source-monitor.js'
-      - 'src/main/cloud-files.js'
-      - 'tests/unit/sync-protection.test.js'
-      - 'src/main/sync-archive.js'
-      - 'src/main/sync-protection.js'
   workflow_dispatch:
   workflow_call:
 permissions:

@@ -4,7 +4,7 @@ import { RuleEvidence } from './RuleEvidence.jsx';
 import HistoryModel from '../../shared/task-history.js';
 import RenameCandidates from '../../shared/rename-candidates.js';
 
-function HistoryItemCard({ h, presence, autoRetry, onUndo, onRename, onRetryVerification, onDeleteExhaustedRetry, onReview }) {
+function HistoryItemCard({ h, presence, autoRetry, disposition, onUndo, onRename, onRetryVerification, onDeleteExhaustedRetry, onReview }) {
   const backend = useBackend();
   const [renaming, setRenaming] = useState(false);
   const [draftName, setDraftName] = useState('');
@@ -37,8 +37,8 @@ function HistoryItemCard({ h, presence, autoRetry, onUndo, onRename, onRetryVeri
   const canOpen = !missing&&Boolean((h.replacement || h.target) && !h.error && !h.skipped);
   const canUndo = !missing&&Boolean(!h.syncProtection && h.undoFingerprint && !h.undoneAt && !h.replacedAt && !h.error && !h.skipped);
   const canRename = !missing&&Boolean(h.target && !h.error && !h.skipped && !h.undoneAt && !h.replacedAt && !h.trashed);
-  const canDeleteRetry = HistoryModel.canDeleteRetry(h);
-  const needsRecovery=Boolean(h.retainedTarget||h.pendingTrash||h.pendingRecycle?.length||h.workflowRunId||h.continuationFrom||h.copyRecovery?.id&&h.verificationPending||h.retireRecoveries?.length&&h.verificationPending);
+  const canDeleteRetry = disposition!=='recovery'&&HistoryModel.canDeleteRetry(h);
+  const needsRecovery=disposition==='recovery'||HistoryModel.openRecovery(h);
   const failureCode=h.verificationIssues?.[0]?.code||'';
   const advice=needsRecovery?'先进入恢复中心核验原件与副本，不要重复运行。':['EBUSY','EACCES','EPERM'].includes(failureCode)?'关闭正在使用文件的软件，确认目录权限，再重新处理。':failureCode==='FILE_CHANGED'?'等待文件写入或同步完成，再重新处理。':failureCode==='ENOENT'?'核对文件是否已移动或删除；可清理失效待办。':Number(h.retryAttempts||0)>=3?'已多次失败，建议关闭待办或单独核验。':'核对失败原因，文件稳定后再重试。';
   const currentBaseName = h.target ? h.target.split(/[\\/]/).pop() : '';
@@ -97,13 +97,13 @@ function HistoryItemCard({ h, presence, autoRetry, onUndo, onRename, onRetryVeri
               重命名
             </button>
           )}
-          {h.verificationPending && !h.resolvedAt && (
+          {h.verificationPending && !h.resolvedAt && !needsRecovery && (
             <button className="btn-sm" onClick={e => { e.stopPropagation(); onRetryVerification(h.id); }}>重试核验</button>
           )}
           {canDeleteRetry && (
             <button type="button" className="btn-sm btn-danger" disabled={retryClosing} onClick={async e => {e.stopPropagation();if(retryClosing)return;setRetryClosing(true);try{await onDeleteExhaustedRetry(h.id);}finally{setRetryClosing(false);}}}>{retryClosing?'正在关闭…':'关闭重试待办'}</button>
           )}
-          {h.duplicates?.length > 0 && h.skipped && !h.resolvedAt && (
+          {h.duplicates?.length > 0 && h.skipped && !h.resolvedAt && !needsRecovery && (
             <button className="btn-sm" onClick={e => { e.stopPropagation(); onReview(h); }}>{`核实 ${h.duplicates.length} 组重复`}</button>
           )}
         </div>
@@ -171,7 +171,7 @@ function HistoryItemCard({ h, presence, autoRetry, onUndo, onRename, onRetryVeri
   );
 }
 
-function TaskHistoryGroup({ task, query, expandAll, autoRetry, onUndo, onUndoTask, onRename, onBatchRename, onRetryVerification, onDeleteExhaustedRetry, onReview }) {
+function TaskHistoryGroup({ task, query, expandAll, autoRetry, dispositions, onUndo, onUndoTask, onRename, onBatchRename, onRetryVerification, onDeleteExhaustedRetry, onReview }) {
   const backend=useBackend();
   const [presence,setPresence]=useState({}),[hideMissing,setHideMissing]=useState(true);
   const [expanded, setExpanded] = useState(Boolean(query || expandAll));
@@ -237,6 +237,7 @@ function TaskHistoryGroup({ task, query, expandAll, autoRetry, onUndo, onUndoTas
             h={h}
             presence={presence[h.id]}
             autoRetry={autoRetry}
+            disposition={h.source?dispositions.get(HistoryModel.pendingKey(h.source)):null}
             onUndo={onUndo}
             onRename={onRename}
             onRetryVerification={onRetryVerification}
@@ -272,6 +273,9 @@ export function HistoryTab({
 }) {
   const backend=useBackend();
   const [closingRepeated,setClosingRepeated]=useState(false);
+  const [closingAll,setClosingAll]=useState(false);
+  async function closeAll(){if(closingAll||closingRepeated||closingMissing||!window.confirm('关闭全部可安全关闭的待办，并停止其自动重试？原件、历史及未确认恢复事务均保留。'))return;setClosingAll(true);try{const r=await backend.closeAllPending();setMissingNotice('已关闭 '+r.sourceCount+' 个文件的 '+r.closedCount+' 条待办；'+r.blocked+' 个来源仍有恢复事务，保留。');}catch(e){setMissingNotice(e.message);}finally{setClosingAll(false);}}
+
   async function closeRepeated(){if(closingRepeated||!window.confirm('批量停止三次以上失败、且无待恢复事务的待办？仅关闭记录，不删除或移动文件。'))return;setClosingRepeated(true);try{const r=await backend.closeRepeatedPending();setMissingNotice('已关闭 '+r.sourceCount+' 个文件的 '+r.closedCount+' 条待办；'+r.blocked+' 项涉及恢复事务，保留。');}catch(e){setMissingNotice(e.message);}finally{setClosingRepeated(false);}}
   const [closingMissing,setClosingMissing]=useState(false),[missingNotice,setMissingNotice]=useState('');
   async function closeMissing(){
@@ -294,7 +298,8 @@ export function HistoryTab({
   const historyLimit = Math.max(50,Math.min(2000,Number(state.historyLimit)||300));
   useEffect(()=>setHistoryPage(0),[filter,query,activityDay,historyLimit]);
   const repeatedCount=useMemo(()=>{const seen=new Set();return state.history.filter(h=>HistoryModel.isPending(h)&&h.source&&!seen.has(h.source)&&seen.add(h.source)).filter(h=>Number(h.retryAttempts||0)>=3).length;},[state.history]);
-  const pendingCount = useMemo(()=>HistoryModel.pending(state.history).length,[state.history]);
+  const pendingStatus=useMemo(()=>HistoryModel.pendingOverview(state.history,{autoRetry:state.autoRetry,paused:state.paused}),[state.history,state.autoRetry,state.paused]);
+  const pendingCount=pendingStatus.total;
   const retryActive = retryPendingBusy || Boolean(taskState?.tasks?.some(t => t.label === '重新处理待办'));
   const trimmedQuery = query.trim();
   const tasks = useMemo(()=>HistoryModel.group(state.history, filter, trimmedQuery, activityDay),[state.history,filter,trimmedQuery,activityDay]);
@@ -366,13 +371,14 @@ export function HistoryTab({
           <h2>整理结果与待办</h2>
           <p>{`按任务汇总，展开查看文件明细；长期保留全部已保存历史；按任务与文件分页展示。`}</p>
         </div>
-        <button disabled={closingRepeated||retryActive||!repeatedCount} onClick={closeRepeated}>{closingRepeated?'关闭中…':'批量关闭三次失败（'+repeatedCount+'）'}</button>
-        <button disabled={closingMissing||retryActive||!pendingCount} onClick={closeMissing}>{closingMissing?'核验中…':'清理失效待办'}</button>
-        <button id="retryPending" className="primary" disabled={retryActive || !pendingCount} onClick={onRetryPending}>
-          {retryActive ? '正在重新处理待办…' : `一键重新处理待办（${pendingCount}）`}
+        <div className="actions pending-batch-actions"><button disabled={closingAll||closingMissing||closingRepeated||retryActive||!pendingStatus.closable} onClick={closeAll}>{closingAll?'正在关闭…':'一键关闭全部待办'}</button>
+        <button disabled={closingAll||closingMissing||closingRepeated||retryActive||!pendingStatus.closable} onClick={closeMissing}>{closingMissing?'核验中…':'仅清理失效待办'}</button>{state.developerMode&&<button disabled={closingAll||closingMissing||closingRepeated||retryActive||!repeatedCount} onClick={closeRepeated}>{closingRepeated?'关闭中…':'仅关闭三次失败（'+repeatedCount+'）'}</button>}</div>
+        <button id="retryPending" className="primary" disabled={closingAll||closingMissing||closingRepeated||retryActive || !pendingStatus.retryable} onClick={onRetryPending}>
+          {retryActive ? '正在重新处理待办…' : `一键重新处理待办（${pendingStatus.retryable}）`}
         </button>
       </div>
 
+      <p className="muted" role="status">自动等待 {pendingStatus.automatic} · 需人工 {pendingStatus.manual} · 需恢复核验 {pendingStatus.recovery}。有文件修订证据、已明确关闭且未变化的待办不会重复进入自动整理。</p>
       {missingNotice&&<p role="status">{missingNotice}</p>}
       <div className="history-toolbar">
         <div className="filter-pills" role="tablist" aria-label="快捷状态筛选">
@@ -438,6 +444,7 @@ export function HistoryTab({
               query={trimmedQuery}
               expandAll={expandAll}
               autoRetry={state.autoRetry}
+              dispositions={pendingStatus.dispositions}
               onUndo={onUndo}
               onRename={onRename}
               onBatchRename={onBatchRename}

@@ -178,3 +178,21 @@ test('unsupported link fallback retains durable rename recovery journal when his
  assert.equal(await fs.readFile(path.join(root,'renamed.txt'),'utf8'),'original bytes');
  assert.ok((await fs.readdir(root)).some(n=>n.startsWith('.shinian-rename-recovery-')));
 });
+
+test('number suffix cleanup previews existing name without overwrite; safe alternate retains both files',async t=>{
+ const f=await fixture(t),source=await f.add('left','报告(1).txt','标题：不同内容通知'),target=await f.add('right','报告.txt','已有原版');
+ const p=await f.review.prepare('left');assert.ok(p.options.some(o=>o.name==='报告.txt'));
+ const check=await f.review.checkTarget(p.token,'报告.txt');
+ assert.equal(check.status,'collision');assert.equal(check.target,target);assert.equal(check.currentId,'left');assert.ok(check.existingId);assert.ok(check.alternate.includes('保留副本'));
+ await assert.rejects(f.review.confirm(p.token,'报告.txt',false),/同名/);
+ assert.equal(await fs.readFile(source,'utf8'),'标题：不同内容通知');assert.equal(await fs.readFile(target,'utf8'),'已有原版');
+ await f.review.confirm(p.token,check.alternate,false);
+ assert.equal(await fs.readFile(target,'utf8'),'已有原版');assert.equal(await fs.readFile(path.join(f.dir,check.alternate),'utf8'),'标题：不同内容通知');
+});
+test('when the normalized collision is a directory no destructive comparison is offered',async t=>{
+ const f=await fixture(t),source=await f.add('left','报告(1).txt','标题：项目方案'),target=path.join(f.dir,'报告.txt');
+ await fs.mkdir(target);
+ const p=await f.review.prepare('left'),check=await f.review.checkTarget(p.token,'报告.txt');
+ assert.equal(check.status,'collision');assert.equal(check.existingId,undefined);assert.equal(check.currentId,undefined);
+ assert.match(check.reason,/不是独立/);assert.equal(await fs.readFile(source,'utf8'),'标题：项目方案');assert.equal((await fs.stat(target)).isDirectory(),true);
+});

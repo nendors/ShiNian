@@ -54,3 +54,21 @@ test('recovery preflight reports exact blocker without changing files; confirmat
  await native.writeFile(f.staged,'new data');await assert.rejects(f.registry.cleanupEmpty(f.id,[]),/暂存副本仍存在/);assert.equal(await native.readFile(f.staged,'utf8'),'new data');await native.access(f.journal);await native.unlink(f.staged);
  assert.equal((await f.registry.previewEmpty(f.id,[f.dir])).eligible,false);assert.deepEqual((await f.registry.cleanupEmpty(f.id,[])).removed,[f.root]);assert.equal(await native.readFile(f.source,'utf8'),'source');assert.equal(await native.readFile(f.target,'utf8'),'target');assert.equal((await f.registry.previewEmpty(f.id,[])).eligible,false);assert.equal((await f.registry.inspect(f.id)).phase,'cleanup-pending');
 });
+
+test('dismissal of missing artifacts preserves registration, refuses uncertainty and resurfaces when a file returns',async t=>{
+ const f=await fixture(t);
+ await native.unlink(f.target);
+ await assert.rejects(f.registry.dismissAbsent(f.id,[]),/仍存在/);
+ await cleanEmptyArtifacts(f.registryRoot,f.id);
+ await assert.rejects(f.registry.dismissAbsent(f.id,[f.dir]),/同步保护/);
+ const result=await f.registry.dismissAbsent(f.id,[]);
+ assert.equal(result.historyPreserved,true);
+ assert.equal((await f.registry.inspect(f.id)).phase,'cleanup-pending');
+ assert.equal(await native.readFile(f.source,'utf8'),'source');
+ assert.equal((await f.registry.list()).transactions.some(x=>x.id===f.id),false);
+ const record=(await f.registry.list({includeDismissed:true})).transactions.find(x=>x.id===f.id);
+ assert.ok(record?.dismissed);
+ await native.writeFile(f.target,'restored');
+ assert.equal((await f.registry.list()).transactions.some(x=>x.id===f.id),true);
+ assert.equal(await native.readFile(f.target,'utf8'),'restored');
+});

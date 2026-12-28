@@ -118,6 +118,17 @@ on:
       - 'src/renderer/styles/workspace-2.css'
       - 'tests/unit/name-review.test.js'
       - 'tests/desktop/ui-workspace-browser.cjs'
+      - 'src/main/release-update.js'
+      - 'src/main/pending-maintenance.js'
+      - 'src/main/retry-policy.js'
+      - 'src/shared/task-history.js'
+      - 'tests/unit/release-update.test.js'
+      - 'tests/unit/pending-maintenance.test.js'
+      - 'tests/unit/retry-policy.test.js'
+      - 'tests/unit/task-history.test.js'
+      - 'tests/unit/review-residuals.test.js'
+      - 'src/renderer/components/ManualReviewCenter.jsx'
+      - 'src/renderer/components/ReleaseCheckPanel.jsx'
   workflow_dispatch:
 permissions:
   contents: read
@@ -150,10 +161,11 @@ jobs:
         shell: pwsh
         run: |
           $version = node -p "require('./package.json').version"
-          $baseline = if ($version -eq '2.0.1-dev.1') { '2.0.0' } else { '1.4.0' }
+          $baseline = '2.0.0'
           "HAZEL_UPGRADE_BASELINE_VERSION=$baseline" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\hazel-baseline" | Out-Null
-          gh release download "v$baseline" --repo "${{ github.repository }}" --pattern "ShiNian-$baseline-Setup.exe" --dir "$env:RUNNER_TEMP\hazel-baseline"
+          gh release download "v$baseline" --repo "${{ github.repository }}" --pattern "ShiNian-2.0.0-Setup-original.exe" --dir "$env:RUNNER_TEMP\hazel-baseline"
+          if ((Get-FileHash "$env:RUNNER_TEMP\hazel-baseline\ShiNian-2.0.0-Setup-original.exe" -Algorithm SHA256).Hash.ToLowerInvariant() -ne "749719849615d25ff9aa9cf7d1bef54c226dddaed467fb2ef1f3bc12ffe78084") { throw "Official baseline digest mismatch" }
       - name: Real installed upgrade, history and uninstall/reinstall
         env:
           HAZEL_INSTALL_ACCEPTANCE: '1'
@@ -161,7 +173,7 @@ jobs:
         shell: pwsh
         run: |
           $version = node -p "require('./package.json').version"
-          node tests/desktop/installed-upgrade.cjs "$env:RUNNER_TEMP\hazel-baseline\ShiNian-$($env:HAZEL_UPGRADE_BASELINE_VERSION)-Setup.exe" "dist/v$version/ShiNian-$version-Setup.exe"
+          node tests/desktop/installed-upgrade.cjs "$env:RUNNER_TEMP\hazel-baseline\ShiNian-2.0.0-Setup-original.exe" "dist/v$version/ShiNian-$version-Setup.exe"
       - name: Checksum verified Windows candidate
         shell: pwsh
         run: |

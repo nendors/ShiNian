@@ -80,7 +80,7 @@ class RecoveryRegistry {
     const limit = Math.min(100, Math.max(1, Math.floor(Number(options?.limit) || 25)));
     const cursor = options?.cursor ?? null;
     if (cursor !== null && !UUID.test(cursor)) throw new Error('无效恢复列表游标');
-    return runReader(this.folder, { type: 'list', limit, cursor, includeCompleted: options?.includeCompleted === true });
+    return runReader(this.folder, { type: 'list', limit, cursor, includeCompleted: options?.includeCompleted === true, includeDismissed: options?.includeDismissed===true,protectedRoots:options?.protectedRoots||[] });
   }
   inspect(id, options = {}) {
     if (!UUID.test(id)) throw new Error('无效恢复编号');
@@ -91,6 +91,10 @@ class RecoveryRegistry {
   folderFor(id) {
     if (!UUID.test(id)) throw new Error('无效恢复编号');
     return runReader(this.folder, { type: 'folder', id });
+  }
+  dismissAbsent(id,protectedRoots){
+    if(!UUID.test(id))throw Error('无效恢复编号');
+    return runReader(this.folder,{type:'dismiss-absent',id,protectedRoots},{inactivityMs:30000,totalMs:60000});
   }
   previewEmpty(id,protectedRoots){
     if(!UUID.test(id))throw Error('无效恢复编号');
@@ -154,6 +158,7 @@ function confirmRecoveryCopy(token) {
   if (!configured) throw new Error('恢复登记尚未初始化');
   return configured.confirmCopy(token);
 }
+function dismissAbsentRecovery(id,protectedRoots){if(!configured)throw Error('恢复登记尚未初始化');return configured.dismissAbsent(id,protectedRoots);}
 function previewEmptyRecovery(id,protectedRoots){if(!configured)throw Error('恢复登记尚未初始化');return configured.previewEmpty(id,protectedRoots);}
 function cleanupEmptyRecovery(id,protectedRoots){if(!configured)throw Error('恢复登记尚未初始化');return configured.cleanupEmpty(id,protectedRoots);}
-module.exports = { previewEmptyRecovery, cleanupEmptyRecovery, RecoveryRegistry, configureRecoveryRegistry, registerRecovery, markRecovery, listRecoveryTransactions, inspectRecoveryTransaction, resolveRecoveryFolder, prepareRecoveryCopy, confirmRecoveryCopy };
+module.exports = { dismissAbsentRecovery,previewEmptyRecovery, cleanupEmptyRecovery, RecoveryRegistry, configureRecoveryRegistry, registerRecovery, markRecovery, listRecoveryTransactions, inspectRecoveryTransaction, resolveRecoveryFolder, prepareRecoveryCopy, confirmRecoveryCopy };

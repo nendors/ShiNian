@@ -95,3 +95,64 @@ test('a failed later continuation is retained for manual review, never automatic
  const retry=require('../../src/main/retry-policy'),item={id:'later',source:'continuation-pending.txt',verificationPending:true,continuationFrom:'first-history'};
  retry.schedule([], [item],false,Date.now());assert.equal(item.retryExhausted,true);assert.equal(item.retryAfter,null);assert.deepEqual(retry.due([item],Date.now()+60000),[]);
 });
+
+test('one-click closes every safe pending source and preserves historical and recovery records',()=>{
+ const rows=[
+  {id:'a-new',source:'a',verificationPending:true,retryAfter:1},
+  {id:'b-new',source:'b',verificationPending:true,retryAfter:1},
+  {id:'c-old',source:'c',verificationPending:true,retryExhausted:true,retryAttempts:5},
+  {id:'a-old',source:'a',verificationPending:true,retryAttempts:1},
+  {id:'b-old',source:'b',verificationPending:true,continuationFrom:'first'},
+  {id:'d-dupe',source:'d',duplicates:[{hash:'test'}],skipped:'待核实'},
+  {id:'done',source:'done',target:'archive',undoFingerprint:{sha256:'unchanged'}},
+  {id:'retained',source:'e',verificationPending:true,retainedTarget:'archive-e'}
+ ];
+ const before=structuredClone(rows);
+ const result=policy.closeAllPending(rows,'closed-time');
+ assert.equal(result.sourceCount,3);
+ assert.equal(result.closedCount,4);
+ assert.equal(result.blocked,2);
+ assert.deepEqual(result.history.filter(r=>r.resolvedAt==='closed-time').map(r=>r.id),['a-new','c-old','a-old','d-dupe']);
+ assert.deepEqual(result.history.map(r=>r.id),rows.map(r=>r.id));
+ assert.deepEqual(result.history.filter(r=>['b-new','b-old','done','retained'].includes(r.id)),rows.filter(r=>['b-new','b-old','done','retained'].includes(r.id)));
+ assert.deepEqual(policy.due(result.history,10),[]);
+ assert.deepEqual(policy.manualPending(result.history),[]);
+ assert.deepEqual(rows,before);
+ assert.equal(policy.closeAllPending(result.history).closedCount,0);
+});
+
+test('a pending recovery on any same-source row prevents auto or manual retry and all closure paths',()=>{
+ const {pathKey}=require('../../src/shared/path-key');
+ const latest={id:'latest',source:'a',verificationPending:true,retryAfter:1,retryAttempts:1};
+ const old={id:'older',source:'a',verificationPending:true,retryExhausted:true,continuationFrom:'partial'};
+ const history=[latest,old];
+ assert.deepEqual(policy.due(history,10),[]);
+ assert.deepEqual(policy.manualPending(history),[]);
+ assert.equal(policy.closeMissing(history,new Set([pathKey('a')])).blocked,1);
+ assert.equal(policy.closeMissing(history,new Set([pathKey('a')])).closedCount,0);
+ assert.equal(policy.deleteExhausted(history,'older').closedCount,0);
+ assert.equal(policy.closeRepeated([{...latest,retryAttempts:4},old]).closedCount,0);
+});
+
+test('pipeline missing or ignored source cannot close pending same-source recovery rows',async()=>{
+ const rows=[{id:'latest',source:'a',verificationPending:true,retryAfter:1},{id:'partial',source:'a',verificationPending:true,pendingRecycle:['retained']},{id:'safe',source:'b',verificationPending:true}];
+ const configStore={config:{history:rows},save:async()=>{}};
+ await recordResults({configStore,results:[{source:'a',missingSource:true},{source:'b',missingSource:true}],rulesFor:()=>true,currentTask:{id:'t'},broadcast:()=>{}});
+ assert.equal(rows[0].resolvedAt,undefined);assert.equal(rows[1].resolvedAt,undefined);assert.ok(rows[2].resolvedAt);
+ await recordResults({configStore,results:[{source:'a',ignoredByRule:true}],rulesFor:()=>true,currentTask:{id:'t'},broadcast:()=>{}});
+ assert.equal(rows[0].resolvedAt,undefined);assert.equal(rows[1].resolvedAt,undefined);
+});
+
+test('a recovery-only row blocks a normal pending row with the same source even without verificationPending',()=>{
+ const rows=[{id:'p',source:'a',verificationPending:true,retryAfter:1,retryAttempts:0},{id:'recovery',source:'a',pendingTrash:true}];
+ assert.equal(policy.closeAllPending(rows).blocked,1);assert.equal(policy.closeAllPending(rows).closedCount,0);
+ assert.deepEqual(policy.due(rows,5),[]);assert.deepEqual(policy.manualPending(rows),[]);
+});
+
+test('manual closure takes precedence over an earlier permanent failure but not a later explicit run',()=>{
+ const pending={source:'a',verificationPending:true,pendingParentProof:{sourceRevision:'v2:1:2:3:4:5'}};
+ const before={source:'a',error:'prior failure',time:'2026-12-28T09:00:00Z'};
+ const closed=policy.closeAllPending([before,pending],'2026-12-28T09:01:00Z').history;
+ assert.equal(policy.manualStops(closed).size,1);
+ assert.equal(policy.manualStops([{source:'a',time:'2026-12-28T09:02:00Z',target:'new'},...closed]).size,0);
+});

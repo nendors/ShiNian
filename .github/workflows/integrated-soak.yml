@@ -1,21 +1,5 @@
 name: ShiNian integrated 10000-file two-hour soak
 on:
-  push:
-    branches: [develop]
-    paths:
-      - 'scripts/soak-integrated.cjs'
-      - '.github/workflows/integrated-soak.yml'
-      - 'src/main/exact-stat.js'
-      - 'src/main/workflow-wait.js'
-      - 'src/main/cloud-files.js'
-      - 'tests/unit/sync-protection.test.js'
-      - 'src/main/sync-archive.js'
-      - 'src/main/sync-protection.js'
-      - 'src/main/retire-copy.js'
-      - 'src/main/name-review.js'
-      - 'src/main/rename-history.js'
-      - 'src/main/version-review.js'
-      - 'tests/unit/cloud-residency-bounds.test.js'
   workflow_dispatch:
   workflow_call:
 permissions:

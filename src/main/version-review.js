@@ -97,7 +97,7 @@ class VersionReview{
   const live=await this.liveEntries(options.scope);
   return {...groupsFromHistory(live.entries,options),scanInfo:this.nameReview?.scanInfo||null,missingCount:live.missingCount,unknownCount:live.unknownCount};
  }
- item(id){const h=this.history().find(x=>x.id===id);if(active(h))return h;const candidate=this.nameReview?.scanned.get(id);if(candidate)return candidate;throw Error('记录不存在或不再适用');}
+ item(id){const h=this.history().find(x=>x.id===id);if(active(h))return h;const candidate=this.nameReview?.scanned.get(id)||this.nameReview?.collisionItem?.(id);if(candidate)return candidate;throw Error('记录不存在或不再适用');}
  remember(map,value){const now=Date.now();for(const [id,row]of map)if(row.expires<=now)map.delete(id);while(map.size>=32)map.delete(map.keys().next().value);const id=randomUUID();map.set(id,{...value,expires:now+15*60000});return id;}
  guardPath(file){if(!file||isRecoveryArtifact(file)||this.privateRoots().some(root=>contains(root,file))||intersectsProtected(file,this.roots()))throw Error('不移动同步保护、应用私有或恢复目录中的文件');}
  async assertEvidence(item){
@@ -139,6 +139,29 @@ class VersionReview{
   if((p.scope==='selected'||p.scope==='both')&&this.nameReview?.scanInfo?.truncated)throw Error('目录扫描结果不完整，不回收任何文件');
   const ids=new Set([p.keep.id,...p.others.map(x=>x.id)]);
   if(!group||group.truncated||group.items.length!==ids.size||group.items.some(x=>!ids.has(x.id)))throw Error('版本组在确认前变化，未回收任何文件');
+  return this.retireSelection(p);
+ }
+ // Direct one-pair decision, bound to the actual comparison rather than a
+ // guessed family or newly discovered third file. Consume the comparison
+ // token once; any change requires a fresh comparison by the user.
+ async keepCompared(comparisonId,side){
+  if(this.settings().versionReviewEnabled===false||typeof this.trash!=='function')throw Error('版本整理或系统回收站不可用');
+  const comparison=this.comparisons.get(comparisonId);
+  if(!comparison||comparison.expires<Date.now()||!['left','right'].includes(side))throw Error('比较已过期，请重新比较');
+  this.comparisons.delete(comparisonId);
+  if(comparison.sameObject)throw Error('两个名称指向同一文件对象，不回收');
+  const proof=async original=>{
+   await this.assertEvidence(original);
+   const current=await this.keepEvidence(original.id);
+   if(current.file!==original.file||current.revision!==original.revision||current.hash!==original.hash)throw Error('文件已变化，请重新比较');
+   await this.assertEvidence(original);
+   return {...current,parents:original.parents};
+  };
+  const keep=await proof(comparison[side]),other=await proof(comparison[side==='left'?'right':'left']);
+  if(sameIdentity(keep.stat,other.stat))throw Error('两个名称指向同一文件对象，不回收');
+  return this.retireSelection({keep,others:[other]});
+ }
+ async retireSelection(p){
   await this.assertEvidence(p.keep);for(const row of p.others)await this.assertEvidence(row);
   const recycled=[],pending=[],remaining=[];let stopped='';
   for(let i=0;i<p.others.length;i++){

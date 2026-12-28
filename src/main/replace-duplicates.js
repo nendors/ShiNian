@@ -6,6 +6,7 @@ const {createHash}=require('node:crypto');
 const {proofOf}=require('./recovery-format');
 const {retireCopy}=require('./retire-copy');
 const {pathKey,samePath}=require('../shared/path-key');
+const {pendingGroups,needsRecovery}=require('./retry-policy');
 const filesystem = require('./filesystem');
 const {isRecoveryArtifact,changedError}=require('./safe-install');
 function wrappedFingerprint(hash){if(!/^[a-f0-9]{64}$/i.test(hash))throw Error('重复摘要无效');return createHash('sha256').update(JSON.stringify(['','file'])).update(Buffer.from(hash,'hex')).digest('hex');}
@@ -97,16 +98,18 @@ async function recycleDuplicates(item,groups,{verifiedFiles,index,trash,removed=
   return{recycled,retired,warnings};
 }
 function resolvePending(history,results,now=new Date().toISOString()){
+  const blocked=new Set([...pendingGroups(history)].filter(([,rows])=>rows.some(needsRecovery)).map(([key])=>key));
   const completed=new Set(results.filter(item=>item.source&&!item.error&&!item.verificationPending&&(((item.target||item.trashed)&&!item.skipped)||item.skipped==='已位于目标目录')).map(item=>pathKey(item.source)));
-  for(const item of history)if(!item.resolvedAt&&item.source&&completed.has(pathKey(item.source))&&(item.verificationPending||item.duplicates?.length&&item.skipped)){item.resolvedAt=now;item.resolution='已重新核实并处理';}
+  for(const item of history)if(!item.resolvedAt&&item.source&&completed.has(pathKey(item.source))&&!blocked.has(pathKey(item.source))&&(item.verificationPending||item.duplicates?.length&&item.skipped)){item.resolvedAt=now;item.resolution='已重新核实并处理';}
 }
 function reconcilePending(history){
+  const blocked=new Set([...pendingGroups(history)].filter(([,rows])=>rows.some(needsRecovery)).map(([key])=>key));
   const completed=new Set();
   for(const item of history){
     if(!item.source)continue;
     const key=pathKey(item.source);
     if((item.target||item.trashed)&&!item.error&&!item.skipped)completed.add(key);
-    else if(completed.has(key)&&!item.resolvedAt&&(item.verificationPending||item.duplicates?.length&&item.skipped)){item.resolvedAt=new Date().toISOString();item.resolution='后续记录已核实并处理';}
+    else if(completed.has(key)&&!blocked.has(key)&&!item.resolvedAt&&(item.verificationPending||item.duplicates?.length&&item.skipped)){item.resolvedAt=new Date().toISOString();item.resolution='后续记录已核实并处理';}
   }
 }
 module.exports={recycleDuplicates,refreshArchive,resolvePending,reconcilePending};

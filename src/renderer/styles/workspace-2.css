@@ -181,3 +181,5 @@ html dialog#recoveryDetailDialog[open]{display:flex;flex-direction:column;width:
 .recovery-detail-body .recovery-detail{margin:0;min-width:0}
 .recovery-detail-body .actions,.recovery-detail-body .preview-pager{flex-wrap:wrap}
 .recovery-detail-body .path{white-space:normal;overflow-wrap:anywhere}
+
+.pending-batch-actions{display:flex;flex-wrap:wrap;gap:6px;margin:0;align-items:center}

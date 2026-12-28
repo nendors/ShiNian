@@ -33,3 +33,21 @@ test('archive date renders correct label and conditional native capability witho
  assert.equal(archiveDateDescription({date,dateSource:'created',dateNormalization:{creationUnsupported:0}},fmt),'归档日期：2026/12/14 · 使用创建日期');
  assert.equal(archiveDateDescription({date,dateSource:'filename',dateNormalization:{creationUnsupported:2}},fmt),'归档日期：2026/12/14 · 名称年份优先 · 系统不支持写创建日期，已按文件名年份归档');
 });
+
+test('pending overview separates waiting automatic jobs from genuinely manual and recovery-only jobs',()=>{
+ const h=require('../../src/shared/task-history');
+ const rows=[
+  {source:'C:/Inbox/A.txt',verificationPending:true,retryAfter:5},
+  {source:'C:/Inbox/B.txt',verificationPending:true,retryAfter:5},
+  {source:'c:\\inbox\\b.txt',pendingTrash:true},
+  {source:'C:/Inbox/C.txt',verificationPending:true,retryExhausted:true,retryAttempts:5},
+  {source:'C:/Inbox/D.txt',pendingRecycle:['retained']},
+  {source:'C:/Inbox/E.txt',target:'archive',copyRecovery:{id:'complete'}}
+ ];
+ const status=h.pendingOverview(rows);
+ assert.deepEqual([status.total,status.automatic,status.manual,status.recovery,status.closable,status.retryable],[4,1,1,2,2,1]);
+ assert.equal(h.pendingOverview(rows,{autoRetry:false}).automatic,0);
+ assert.equal(h.pendingOverview(rows,{paused:true}).automatic,1);
+ assert.equal(h.matches(rows[3],'todo'),true);assert.equal(h.matches(rows[4],'todo'),true);
+ assert.equal(h.matches(rows[5],'todo'),false);
+});

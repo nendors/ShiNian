@@ -53,7 +53,7 @@ export function RecoveryTab({ hidden }) {
   const detailTrigger=useRef(null);
   const [copyPlan,setCopyPlan] = useState(null);
   const [copyResult,setCopyResult] = useState(null);
-  const [includeCompleted, setIncludeCompleted] = useState(false);
+  const [includeCompleted, setIncludeCompleted] = useState(false),[includeDismissed,setIncludeDismissed]=useState(false);
   const [query, setQuery] = useState('');
   const [cursorStack, setCursorStack] = useState([null]);
   const [busy, setBusy] = useState(false);
@@ -70,9 +70,9 @@ export function RecoveryTab({ hidden }) {
     catch (e) { if (id === requestId.current) setError(e.message || String(e)); }
     finally { if (id === requestId.current) setBusy(false); }
   }
-  function load(show = includeCompleted, stack = [null]) {
+  function load(show = includeCompleted, stack = [null],showDismissed=includeDismissed) {
     setDetailOpen(false);setSelected(null);setCopyPlan(null);setCopyResult(null);setCursorStack(stack);
-    return request(() => backend.recoveryList({ limit: 25, includeCompleted: show, cursor: stack.at(-1) || undefined }), setResult);
+    return request(() => backend.recoveryList({ limit: 25, includeCompleted: show, includeDismissed:showDismissed, cursor: stack.at(-1) || undefined }), setResult);
   }
   useEffect(() => {
     if (!hidden) load();
@@ -102,6 +102,10 @@ export function RecoveryTab({ hidden }) {
       cleaned=true;setCleanupNotice('已清理 '+r.removed.length+' 个空暂存目录。'+(r.unresolved?'原事务结果仍未确认，恢复登记继续保留。':''));
     });
     if(cleaned)await load(includeCompleted,cursorStack);
+  }
+  async function dismissAbsent(id){
+    if(!window.confirm('核验文件及全部恢复暂存均不存在后，移除该失效恢复记录？不删除任何文件，原始事务登记和历史保留。'))return;
+    let removed=false;await request(()=>backend.recoveryDismissAbsent(id),r=>{removed=r.dismissed;setCleanupNotice('已移除失效记录，原始历史保留。');});if(removed)await load(includeCompleted,cursorStack);
   }
   const openFolder = id => request(() => backend.recoveryOpen(id), () => {});
   async function loadWorkflows(done=workflowDone,offset=0){
@@ -159,6 +163,7 @@ export function RecoveryTab({ hidden }) {
     <article className="panel">
       <div className="row recovery-toolbar">
         <label className="check"><input type="checkbox" checked={includeCompleted} onChange={e => { setIncludeCompleted(e.target.checked); load(e.target.checked); }} disabled={busy} /> 显示已完成与回滚记录</label>
+        <label className="check"><input type="checkbox" checked={includeDismissed} disabled={busy} onChange={e=>{setIncludeDismissed(e.target.checked);load(includeCompleted,[null],e.target.checked);}}/>显示已移除的记录</label>
         <button type="button" className="primary" disabled={busy} onClick={() => load()}>重新核验</button>
       </div>
       <input aria-label="搜索本页恢复事务" placeholder="本页搜索事务编号、路径或状态" value={query} onChange={e => setQuery(e.target.value)} />
@@ -168,12 +173,12 @@ export function RecoveryTab({ hidden }) {
       {result && !entries.length && !result.invalid?.length && <p className="empty">当前查询没有恢复事务。旧版本未登记的事务不在本页显示。</p>}
       {result?.invalid?.map(item => <p role="alert" key={item.id} className="recovery-warning">无效登记 {item.id}：{item.reason}。保持文件原状。</p>)}
       {entries.map(t => <article className="rule-card" key={t.id}>
-        <div className="row"><strong>{t.operation === 'overwrite' ? '覆盖归档' : t.operation === 'recovery-copy' ? '恢复副本另存' : t.operation === 'sync-archive' ? '同步安全归档' : t.operation === 'rule-trash' ? '规则回收安全隔离' : t.operation === 'retire-copy' ? (t.recycle ? '旧副本待安全回收' : '撤销副本安全隔离') : t.operation === 'verified-copy' ? (t.directory ? '目录安全复制' : '普通安全复制') : t.operation === 'verified-move' ? (t.directory ? '目录安全移动' : '普通安全移动') : '批量重命名'}</strong><span>{labelStatus(t.status)}</span></div>
+        <div className="row"><strong>{t.operation === 'overwrite' ? '覆盖归档' : t.operation === 'recovery-copy' ? '恢复副本另存' : t.operation === 'sync-archive' ? '同步安全归档' : t.operation === 'rule-trash' ? '规则回收安全隔离' : t.operation === 'retire-copy' ? (t.recycle ? '旧副本待安全回收' : '撤销副本安全隔离') : t.operation === 'verified-copy' ? (t.directory ? '目录安全复制' : '普通安全复制') : t.operation === 'verified-move' ? (t.directory ? '目录安全移动' : '普通安全移动') : '批量重命名'}</strong><span>{t.dismissed?'已移除 · 历史保留':labelStatus(t.status)}</span></div>
         <p>{new Date(t.createdAt).toLocaleString()} · {t.id}</p>
         <p>{t.advice}</p>
         <div className="actions">
           <button disabled={busy} onClick={event=>{detailTrigger.current=event.currentTarget;inspect(t.id);}}>查看核验详情</button>
-          {t.openAvailable && <button disabled={busy} onClick={() => openFolder(t.id)}>打开已登记文件夹</button>}{cleanupHint(t)?.eligible&&<button disabled={busy} onClick={()=>cleanupEmpty(t.id)}>核验清理空残留</button>}
+          {t.openAvailable && <button disabled={busy} onClick={() => openFolder(t.id)}>打开已登记文件夹</button>}{cleanupHint(t)?.eligible&&<button disabled={busy} onClick={()=>cleanupEmpty(t.id)}>核验清理空残留</button>}{t.dismissAvailable&&!t.dismissed&&<button disabled={busy} onClick={()=>dismissAbsent(t.id)}>移除失效记录</button>}
         </div>
         {cleanupHint(t)&&!cleanupHint(t).eligible&&<p role="status">{cleanupHint(t).reason}</p>}
       </article>)}

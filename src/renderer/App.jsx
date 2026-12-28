@@ -49,6 +49,7 @@ const EMPTY_STATE = {
 export function App() {
   const backend = useBackend();
   const [state, setState] = useState(EMPTY_STATE);
+  const [appVersion,setAppVersion]=useState(null);
   const [loaded, setLoaded] = useState(false);
   const [tab, setTab] = useState('overview');
   const [message, setMessage] = useState('准备就绪');
@@ -97,6 +98,8 @@ export function App() {
     const duplicate = activeItems.find(x => x.duplicates?.length && x.skipped);
     if (duplicate) setDuplicateItem(duplicate);
   }, []);
+
+  useEffect(()=>{let alive=true;backend.publicReleaseInfo().then(info=>{if(alive&&typeof info?.current==='string')setAppVersion(info.current);}).catch(()=>{});return()=>{alive=false;};},[backend]);
 
   // Apply an acknowledged preference before the next paint. Only system
   // mode listens for OS changes; explicit themes cannot be overwritten by an
@@ -246,7 +249,8 @@ export function App() {
   const manualActive=MANUAL_TABS.includes(tab);
   const manualNavigate=id=>{if(id==='manual-pending'){setActivityDay('');setHistoryView(v=>({filter:'todo',request:v.request+1}));}setTab(id);};
   const [pageTitle, pageDescription] = PAGES[tab] || PAGES.overview;
-  const pendingCount=useMemo(()=>HistoryModel.pending(state.history).length,[state.history]);
+  const pendingStatus=useMemo(()=>HistoryModel.pendingOverview(state.history,{autoRetry:state.autoRetry,paused:state.paused}),[state.history,state.autoRetry,state.paused]);
+  const pendingCount=pendingStatus.total,manualCount=pendingStatus.manual+pendingStatus.recovery;
   const selectActivityDay=useCallback(day=>{setActivityDay(day);if(day)setTab('history');},[]);
   const taskStatusText = taskState?.busy
     ? `${taskState.active || '准备处理'}${taskState.waiting ? ` · 等待 ${taskState.waiting} 项任务` : ''}`
@@ -293,6 +297,8 @@ export function App() {
             extension: '',
             age: 0,
             action: 'move',
+            conflictPolicy: 'rename',
+            cleanNumberSuffix: true,
             grouping: 'year',
             destination: '',
           })}
@@ -459,13 +465,13 @@ export function App() {
             ...(state.developerMode ? [['developer', '开发者']] : []),
           ].map(([id, label]) => (
             <button key={id} className={`nav${tab === id||id==='manual'&&manualActive ? ' active' : ''}`} data-tab={id} aria-current={tab===id||id==='manual'&&manualActive?'page':undefined} aria-label={label} title={label} onClick={() => {if(id==='history'){setActivityDay('');setHistoryView(v=>({filter:'all',request:v.request+1}));}setTab(id);}}>
-              <NavIcon id={id}/><span className="nav-text">{label}</span>{id==='manual'&&pendingCount>0&&<span className="nav-count">{pendingCount>99?'99+':pendingCount}</span>}
+              <NavIcon id={id}/><span className="nav-text">{label}</span>{id==='manual'&&manualCount>0&&<span className="nav-count" title="需要人工关注（不含自动重试）">{manualCount>99?'99+':manualCount}</span>}
             </button>
           ))}
         </nav>
         <div className="side-bottom" onClick={handleSideBottomClick} title="连续点击 5 次进入开发者模式">
           <span className="dot"></span> 本地处理 · 隐私优先
-          <p>2.0 开发版 · 本机数据</p>
+          <p id="sidebarAppVersion">{appVersion ? appVersion+(appVersion.includes('-')?' 开发版':' 正式版') : '版本读取中'} · 本机数据</p>
         </div>
       </aside>
 
@@ -480,7 +486,7 @@ export function App() {
         </header>
 
         {manualActive&&<ManualReviewNav tab={tab} onNavigate={manualNavigate}/>}
-        <ManualReviewCenter hidden={tab!=='manual'} state={state} pendingCount={pendingCount} onNavigate={manualNavigate}/>
+        <ManualReviewCenter hidden={tab!=='manual'} state={state} pendingStatus={pendingStatus} onNavigate={manualNavigate}/>
         <section id="overview" className={`tab${tab==='overview'?'':' hidden'}`}>{overviewContent}</section>
 
         <section id="rules" className={`tab${tab==='rules'?'':' hidden'}`}>{rulesContent}</section>

@@ -28,3 +28,12 @@ test('limited API falls back only to an exact stable official latest redirect',a
  assert.equal(r.latest,'2.0.1');assert.equal(r.source,'official-redirect');assert.deepEqual(calls,[API,RELEASES+'/latest']);
  await assert.rejects(checkRelease('2.0.0',{fetcher:async url=>url===API?new Response('',{status:403}):new Response(null,{status:302,headers:{location:'https://example.invalid/tag/v99.0.0'}})}),/受限/);
 });
+test('manual refresh checks the canonical official redirect when API returns a stale earlier release',async()=>{
+ const calls=[];
+ const actual=await checkRelease('2.0.1',{fresh:true,fetcher:async(url,opts)=>{
+  calls.push(url);assert.ok(new URL(url).searchParams.has('_shinian_refresh'));assert.equal(opts.cache,'no-store');
+  if(opts.method==='GET')return reply(metadata('2.0.0'));
+  return new Response(null,{status:302,headers:{location:RELEASES+'/tag/v2.0.2'}});
+ }});
+ assert.equal(calls.length,2);assert.equal(actual.latest,'2.0.2');assert.equal(actual.status,'update-available');
+});

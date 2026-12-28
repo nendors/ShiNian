@@ -60,7 +60,7 @@ async function pruneEmptyParentDirs(sourceFile, ruleSources = []) {
   return removed;
 }
 
-async function collectFolderPaths(folder, exclusionRule, { excluded, pendingSources, activeRules = [], maxDepth = 0, depth = 0, out = [], ruleFailures = new Map(),datePolicy }) {
+async function collectFolderPaths(folder, exclusionRule, { excluded, pendingSources, manualStops, activeRules = [], maxDepth = 0, depth = 0, out = [], ruleFailures = new Map(),datePolicy }) {
   const entries = await filesystem.readdir(folder);
   const ignored = depth === 0 ? await watchExclusions.matchedNames(entries, exclusionRule) : new Set();
   const candidates = [];
@@ -77,6 +77,7 @@ async function collectFolderPaths(folder, exclusionRule, { excluded, pendingSour
       const stat = stats[i];
       if (!stat || stat.isSymbolicLink() || (!stat.isDirectory() && !stat.isFile())) continue;
       const type = stat.isDirectory() ? 'directory' : 'file';
+      if(retryPolicy.unchangedManualStop(manualStops,source,stat))continue;
       if (shouldIgnoreWatchEntry(source, path.basename(source), { excluded, pendingSources, stat: { type }, depth })) continue;
       if (maxDepth <= 0 || depth >= maxDepth) {
         out.push(source);
@@ -91,7 +92,7 @@ async function collectFolderPaths(folder, exclusionRule, { excluded, pendingSour
           // branch and pass the exact evidence to this run's history.
           ruleFailures.set(source,evaluated.error);out.push(source);
         }else if(evaluated.winner&&(evaluated.winner.action==='ignore'||!evaluated.winner.recursive))out.push(source);
-        else await collectFolderPaths(source, exclusionRule, { excluded, pendingSources, activeRules, maxDepth, depth: depth + 1, out, ruleFailures,datePolicy });
+        else await collectFolderPaths(source, exclusionRule, { excluded, pendingSources, manualStops, activeRules, maxDepth, depth: depth + 1, out, ruleFailures,datePolicy });
       } else {
         out.push(source);
       }
@@ -100,12 +101,13 @@ async function collectFolderPaths(folder, exclusionRule, { excluded, pendingSour
   return out;
 }
 
-async function monitoredPaths(config, excluded, { ruleId = null } = {}) {
+async function monitoredPaths(config, excluded, { ruleId = null, automatic=false } = {}) {
   const paths = [];
   const ruleFailures=new Map();
   // Internal in-memory sidecar: existing callers still receive an Array of paths.
   Object.defineProperty(paths,'ruleFailures',{value:ruleFailures});
-  const pendingSources = new Set(taskHistory.pending(config.history, pathKey).map(item => pathKey(item.source)));
+  const pendingSources = new Set(retryPolicy.pendingGroups(config.history).keys());
+  const manualStops=automatic?retryPolicy.manualStops(config.history):null;
   const activeRules = config.rules.filter(r => r.enabled && (!ruleId || r.id === ruleId));
   const folderDepths = new Map();
 
@@ -127,6 +129,7 @@ async function monitoredPaths(config, excluded, { ruleId = null } = {}) {
     await collectFolderPaths(folder, normalizedExclusions.get(pathKey(folder)), {
       excluded:source=>isPaused(source,config.pausedWatchRoots||[])||excluded?.(source),
       pendingSources,
+      manualStops,
       activeRules,
       maxDepth: depth,
       out: paths,
@@ -180,9 +183,21 @@ async function recordResults({ configStore, results, rulesFor, automaticRetry, c
   const config = configStore.config;
   const missingKeys = new Set(results.filter(r => r.missingSource && r.source).map(r => pathKey(r.source)));
   let purged = false;
+  const recoveryPending=new Set([...retryPolicy.pendingGroups(config.history)].filter(([,rows])=>rows.some(retryPolicy.needsRecovery)).map(([key])=>key));
   if (missingKeys.size) {
+    // An ENOENT after a recorded pending revision can also mean a detached
+    // volume or replaced parent. Retain that group unless the original
+    // directory chain is still identifiable.
+    for(const [key,rows] of retryPolicy.pendingGroups(config.history)){
+      if(!missingKeys.has(key)||recoveryPending.has(key)||!rows[0].pendingParentProof)continue;
+      const row=rows[0],maintenance=require('./pending-maintenance');
+      if(maintenance.protectedSource(row.source,config)||await filesystem.checkPendingAbsent(row.source,row.pendingParentProof).catch(()=>'unknown')!=='missing'||await filesystem.checkPendingAbsent(row.source,row.pendingParentProof).catch(()=>'unknown')!=='missing'){
+        missingKeys.delete(key);
+        for(const result of results)if(result.missingSource&&result.source&&pathKey(result.source)===key){delete result.missingSource;result.verificationPending=true;result.pendingParentProof=row.pendingParentProof;result.retryProofUncertain=true;result.skipped='源项目所在目录身份无法核验，保留记录，稍后重试';result.time=new Date().toISOString();}
+      }
+    }
     for (const h of config.history) {
-      if (!h.source || !missingKeys.has(pathKey(h.source)) || !(taskHistory.isPending(h) || h.error) || h.resolvedAt) continue;
+      if (!h.source || !missingKeys.has(pathKey(h.source)) || recoveryPending.has(pathKey(h.source)) || retryPolicy.needsRecovery(h) || !(taskHistory.isPending(h) || h.error) || h.resolvedAt) continue;
       h.resolvedAt = new Date().toISOString();
       h.resolution = '源项目已不存在，停止自动重试；历史记录保留';
       h.retryAfter = null;
@@ -192,7 +207,7 @@ async function recordResults({ configStore, results, rulesFor, automaticRetry, c
   }
 
   const ignoredKeys=new Set(results.filter(r=>(r.ignoredByRule||r.renameAttemptBlocked)&&r.source).map(r=>pathKey(r.source)));
-  if(ignoredKeys.size)for(const item of config.history)if(item.source&&ignoredKeys.has(pathKey(item.source))&&taskHistory.isPending(item)){item.resolvedAt=new Date().toISOString();item.resolution='当前明确无副作用规则保留源项目；停止旧待办重试';item.retryAfter=null;item.retryExhausted=true;purged=true;}
+  if(ignoredKeys.size)for(const item of config.history)if(item.source&&ignoredKeys.has(pathKey(item.source))&&!recoveryPending.has(pathKey(item.source))&&taskHistory.isPending(item)){item.resolvedAt=new Date().toISOString();item.resolution='当前明确无副作用规则保留源项目；停止旧待办重试';item.retryAfter=null;item.retryExhausted=true;purged=true;}
   const recorded = results.filter(r => !r.missingSource && !r.pauseBlocked && !r.ignoredByRule && !r.copyAttemptBlocked && !r.renameAttemptBlocked && !r.counterCompleted && r.workflowStatus!=='already-done' && !(r.workflowStatus==='blocked'&&config.history.some(h=>h.workflowRunId===r.workflowRunId)) && !(rulesFor(r.source) === 'archive' && r.skipped === '已位于目标目录'));
   if (!recorded.length) {
     if (purged) {
@@ -202,11 +217,18 @@ async function recordResults({ configStore, results, rulesFor, automaticRetry, c
     return;
   }
 
+  let pendingProofBudget=64;
   for (const result of recorded) {
     result.id ||= randomUUID();
     if (result.verificationPending || (result.duplicates?.length && result.skipped)) {
       const mode = rulesFor(result.source);
       result.rules = mode === 'fallback' ? 'fallback' : mode === 'archive' ? 'archive' : Boolean(mode);
+      // Record parent identity while this source is still observable. Legacy
+      // rows without evidence are never auto-dismissed later.
+      if(!result.retryProofUncertain&&!retryPolicy.needsRecovery(result)&&result.source&&!require('./pending-maintenance').protectedSource(result.source,config)){
+        if(pendingProofBudget>0){pendingProofBudget--;result.pendingParentProof=await filesystem.capturePendingParent(result.source).catch(()=>null);}
+        if(!result.pendingParentProof){const prior=config.history.find(h=>h.source&&samePath(h.source,result.source)&&taskHistory.isPending(h)&&h.pendingParentProof);if(prior)result.pendingParentProof=prior.pendingParentProof;}
+      }
     }
   }
   retryPolicy.schedule(config.history, recorded, automaticRetry, Date.now(), config.retryMaxAttempts);

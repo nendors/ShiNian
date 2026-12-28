@@ -1,5 +1,6 @@
-const {isPending,canDeleteRetry}=require('../shared/task-history');
+const {isPending,canDeleteRetry,needsRecovery,openRecovery}=require('../shared/task-history');
 const {pathKey,samePath}=require('../shared/path-key');
+const {signature}=require('../shared/file-signature');
 const MAX_ATTEMPTS=5;
 function retryable(error){if(error.code==='SOURCE_CLEANUP_FAILED')return false;return ['FILE_CHANGED','FILE_TIMEOUT','SERVICE_EXIT','SERVICE_CLOSED','EBUSY','EACCES','EPERM','EAGAIN','ETIMEDOUT','ENOENT'].includes(error.code)||/sharing violation|used by another process|access.*denied|正在使用|另一个进程|拒绝访问/i.test(error.message||'');}
 function schedule(history,results,automatic=false,now=Date.now(),maxAttempts=MAX_ATTEMPTS){
@@ -18,12 +19,12 @@ function schedule(history,results,automatic=false,now=Date.now(),maxAttempts=MAX
   }
 }
 function due(history,now=Date.now(),limit=10,eligible=()=>true){
-  const seen=new Set(),items=[];
+  const seen=new Set(),items=[],blocked=new Set(history.filter(h=>h.source&&openRecovery(h)).map(h=>pathKey(h.source)));
   for(const item of history)if(isPending(item)&&item.source){
     const key=pathKey(item.source);
     if(seen.has(key))continue;
     seen.add(key);
-    if(eligible(item)&&!item.retryExhausted&&Number.isFinite(item.retryAfter)&&item.retryAfter<=now){items.push({source:item.source,rules:item.rules??!item.verificationPending});if(items.length>=limit)break;}
+    if(!blocked.has(key)&&eligible(item)&&!item.retryExhausted&&Number.isFinite(item.retryAfter)&&item.retryAfter<=now){items.push({source:item.source,rules:item.rules??!item.verificationPending,...(item.pendingParentProof?{pendingParentProof:item.pendingParentProof}:{})});if(items.length>=limit)break;}
   }
   return items;
 }
@@ -38,32 +39,51 @@ function deleteExhausted(history,id,now=new Date().toISOString()){
   if(!selected)return {history,status:'not-found',closedCount:0};
   if(history.some((item,position)=>position!==index&&item.id===id))return {history,status:'state-changed',closedCount:0};
   if(!isPending(selected))return {history,status:'already-handled',closedCount:0};
-  if(!canDeleteRetry(selected))return {history,status:'state-changed',closedCount:0};
+  if(!canDeleteRetry(selected)||history.some(item=>item.source&&samePath(item.source,selected.source)&&openRecovery(item)))return {history,status:'state-changed',closedCount:0};
   // Older pending records would become eligible for retry again after closure.
   // Keep newer records, successful history and unrelated sources unchanged.
   let closedCount=0;
   const updated=history.map((item,position)=>{
     if(position<index||!isPending(item)||!item.source||!samePath(item.source,selected.source))return item;
     closedCount++;
-    return {...item,resolvedAt:now,resolution:'用户关闭待办；保留历史记录',retryExhausted:true,retryAfter:null};
+    return {...item,resolvedAt:now,resolution:'用户关闭待办；保留历史记录',retryExhausted:true,retryAfter:null,...manualStop(selected)};
   });
   return {history:updated,status:'closed',closedCount};
 }
 // Batch actions operate on latest pending records. A partial transaction is
 // never retried/closed merely because its retry count is high.
-function needsRecovery(item){return Boolean(item.retainedTarget||item.pendingTrash||item.pendingRecycle?.length||item.workflowRunId||item.continuationFrom||item.copyRecovery?.id||item.retireRecoveries?.length);}
+function pendingGroups(history){const groups=new Map();for(const h of history)if((isPending(h)||openRecovery(h))&&h.source){const k=pathKey(h.source);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(h);}return groups;}
 function manualPending(history){
-  const groups=new Map();for(const h of history)if(isPending(h)&&h.source){const k=pathKey(h.source);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(h);}
-  return [...groups.values()].filter(rows=>rows[0].verificationPending&&!rows.some(needsRecovery)&&Number(rows[0].retryAttempts||0)<3).map(rows=>rows[0]);
+  return [...pendingGroups(history).values()].filter(rows=>rows[0].verificationPending&&!rows.some(openRecovery)&&Number(rows[0].retryAttempts||0)<3).map(rows=>rows[0]);
 }
-function closeRepeated(history,now=new Date().toISOString()){
-  const groups=new Map();for(const h of history)if(isPending(h)&&h.source){const k=pathKey(h.source);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(h);}
-  const eligible=new Set();let blocked=0;
-  for(const [k,rows] of groups)if(Number(rows[0].retryAttempts||0)>=3){if(rows.some(needsRecovery)){blocked++;continue;}eligible.add(k);}
-  let closedCount=0;const updated=history.map(h=>{
-    if(!isPending(h)||!h.source||!eligible.has(pathKey(h.source)))return h;
-    closedCount++;return {...h,resolvedAt:now,resolution:'用户批量终止三次以上失败待办；保留原文件与历史',retryExhausted:true,retryAfter:null};
-  });
-  return {history:updated,closedCount,sourceCount:eligible.size,blocked};
+function manualStop(row){const revision=row?.pendingParentProof?.sourceRevision;return typeof revision==='string'&&revision.startsWith('v2:')?{manualStopRevision:revision}:{};}
+function manualStops(history){
+ const candidates=new Map(),stops=new Map();
+ for(const row of history)if(row.source&&row.resolvedAt&&typeof row.manualStopRevision==='string'&&row.manualStopRevision.startsWith('v2:')){
+  const key=pathKey(row.source),prior=candidates.get(key);if(!prior||String(row.resolvedAt)>String(prior.resolvedAt))candidates.set(key,row);
+ }
+ if(!candidates.size)return stops;
+ for(const row of history){
+  if(!row.source||row.taskOnly)continue;const key=pathKey(row.source),stop=candidates.get(key);if(!stop)continue;candidates.delete(key);
+  // A permanent retry error can be recorded before the user closes its
+  // older pending row. Closure time, not insertion order alone, decides.
+  const newerAt=Date.parse(row.time),closedAt=Date.parse(stop.resolvedAt);
+  if(row===stop||Number.isFinite(newerAt)&&Number.isFinite(closedAt)&&newerAt<=closedAt)stops.set(key,stop.manualStopRevision);
+  if(!candidates.size)break;
+ }
+ return stops;
 }
-module.exports={needsRecovery,manualPending,closeRepeated,retryable,schedule,due,initialize,deleteExhausted,MAX_ATTEMPTS};
+function unchangedManualStop(stops,source,stat){const previous=stops?.get(pathKey(source));return Boolean(previous&&stat&&previous===signature(stat));}
+function closeEligible(history,accept,reason,now=new Date().toISOString(),stop=false){
+ const eligible=new Map();let blocked=0;
+ for(const [k,rows] of pendingGroups(history))if(accept(rows,k)){if(rows.some(openRecovery)){blocked++;continue;}eligible.set(k,rows[0]);}
+ let closedCount=0;const updated=history.map(h=>{
+   if(!isPending(h)||!h.source||!eligible.has(pathKey(h.source)))return h;
+   closedCount++;return {...h,resolvedAt:now,resolution:reason,retryExhausted:true,retryAfter:null,...(stop?manualStop(eligible.get(pathKey(h.source))):{})};
+ });
+ return {history:updated,closedCount,sourceCount:eligible.size,blocked};
+}
+function closeRepeated(history,now){return closeEligible(history,rows=>Number(rows[0].retryAttempts||0)>=3,'用户批量终止三次以上失败待办；保留原文件与历史',now,true);}
+function closeAllPending(history,now){return closeEligible(history,()=>true,'用户一键关闭待办；保留原文件与历史',now,true);}
+function closeMissing(history,missingKeys,now){return closeEligible(history,(_,key)=>missingKeys.has(key),'已核验源文件当前不存在，关闭失效待办；保留历史',now);}
+module.exports={manualStops,unchangedManualStop,needsRecovery,openRecovery,pendingGroups,manualPending,closeRepeated,closeAllPending,closeMissing,retryable,schedule,due,initialize,deleteExhausted,MAX_ATTEMPTS};

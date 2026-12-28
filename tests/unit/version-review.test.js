@@ -137,3 +137,16 @@ test('version keep history failure never invokes system recycle and preserves is
  const plan=await f.review.prepareKeep(g.key,f.newId,'selected',true);f.review.saveHistory=async()=>{throw Error('synthetic history failure');};
  const r=await f.review.confirmKeep(plan.planId);assert.equal(r.complete,false);assert.deepEqual(r.recycled,[]);assert.match(r.warning,/history failure/);const h=f.history.find(x=>x.manualVersionRetirement);assert.equal(await fs.readFile(h.retireRecoveries[0].quarantined,'utf8'),'标题：归档方案\n第一版');assert.equal(await fs.readFile(f.latest,'utf8'),'标题：归档方案\n第二版');assert.notEqual((await inspectRecoveryTransaction(h.retireRecoveries[0].id)).phase,'completed');
 });
+test('direct pair keep recycles only explicitly compared other version, not a third candidate',async t=>{
+ const f=await archiveFixture(t),third=path.join(path.dirname(f.old),'归档方案_v3.txt');await fs.writeFile(third,'third independent version');await f.names.rescan();
+ const group=f.review.list({scope:'selected',crossDirectory:true}).groups[0],oldId=group.items.find(i=>i.file===f.old).id,newId=group.items.find(i=>i.file===f.latest).id,bin=path.join(f.dir,'pair-bin');await fs.mkdir(bin);
+ const moved=[];f.review.trash=async p=>{assert.ok(f.saves()>0);const target=path.join(bin,path.basename(p));await fs.rename(p,target);moved.push(target);};
+ const comparison=await f.review.compare(oldId,newId),result=await f.review.keepCompared(comparison.comparisonId,'right');
+ assert.equal(result.complete,true,JSON.stringify(result));assert.deepEqual(result.recycled,[f.old]);await assert.rejects(fs.access(f.old));assert.equal(await fs.readFile(f.latest,'utf8'),'标题：归档方案\n第二版');assert.equal(await fs.readFile(third,'utf8'),'third independent version');assert.equal(moved.length,1);
+ await assert.rejects(f.review.keepCompared(comparison.comparisonId,'left'),/过期/);
+});
+test('direct pair keep refuses changed comparison evidence even if path still exists',async t=>{
+ const f=await archiveFixture(t);f.review.trash=async()=>assert.fail('must not recycle changed comparison');
+ const c=await f.review.compare(f.oldId,f.newId);await fs.writeFile(f.latest,'different new content');
+ await assert.rejects(f.review.keepCompared(c.comparisonId,'left'),/变化|变更|重新比较/);await fs.access(f.old);assert.equal(await fs.readFile(f.latest,'utf8'),'different new content');
+});

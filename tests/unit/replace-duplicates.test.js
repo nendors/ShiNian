@@ -72,3 +72,11 @@ test('恢复原名时真实链接创建前被另一进程抢占，保留不同�
   assert.equal(await fs.readFile(staged,'utf8'),'same');assert.equal(f.item.target,staged);
   assert.equal(result.warnings.length,1);
 });
+
+test('successful later history does not hide an unresolved recovery transaction on the same source',()=>{
+ const pending=[{source:'a',verificationPending:true},{source:'a',verificationPending:true,continuationFrom:'partial'}];
+ resolvePending(pending,[{source:'a',target:'archive/a'}]);
+ assert.ok(pending.every(h=>!h.resolvedAt));
+ reconcilePending([{source:'a',target:'archive/a'},...pending]);
+ assert.ok(pending.every(h=>!h.resolvedAt));
+});

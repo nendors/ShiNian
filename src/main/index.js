@@ -44,7 +44,7 @@ const archiveCandidates = new Set();
 let main, configStore, dateNormalizer, duplicateIndex, contentRecognizer;
 let busy = false;
 let tray, quitting = false, exitWait, pdfVault, webdavProfiles;
-let checkingWatches = false, createMainWindow;
+let checkingWatches = false, createMainWindow, updateInstalling=false;
 
 const fileTasks = new FileTasks(status => {
   busy = status.busy;
@@ -170,18 +170,27 @@ function runPipeline(paths, preview = false, rules = true, automaticRetry = fals
   });
 }
 
-function processPaths(paths, preview = false, rules = true) {
+function processPaths(paths, preview = false, rules = true, automatic=false) {
   if (!preview && configStore.recoveryBlocked) return Promise.reject(new Error('历史配置等待恢复，已暂停整理'));
   if (quitting) return Promise.reject(new Error('应用正在退出，未接收新任务'));
   const label = preview ? '预览规则' : rules === 'archive' ? '归档目录纠偏' : '整理文件';
   return fileTasks.run(
-    () => runPipeline(paths, preview, rules),
+    async () => {
+      if(!automatic)return runPipeline(paths,preview,rules);
+      const blocked=retryPolicy.manualStops(configStore.config.history),pending=new Set(retryPolicy.pendingGroups(configStore.config.history).keys()),ready=[];
+      for(const source of paths){
+        const key=pathKey(source);if(pending.has(key))continue;
+        if(blocked.has(key)){let stat;try{stat=await filesystem.lstat(source);}catch{continue;}if(retryPolicy.unchangedManualStop(blocked,source,stat))continue;}
+        ready.push(source);
+      }
+      return ready.length?runPipeline(ready,preview,rules):[];
+    },
     label,
     { scope: `${paths.length} 项文件或文件夹`, source: paths.length === 1 ? paths[0] : '' },
   );
 }
 
-function scanPaths(preview, ruleId = null) {
+function scanPaths(preview, ruleId = null, automatic=false) {
   if (quitting) return Promise.reject(new Error('应用正在退出，未接收新任务'));
   if (!preview && configStore.recoveryBlocked) return Promise.reject(new Error('历史配置等待恢复，已暂停整理'));
   const rule = ruleId ? configStore.config.rules.find(r => r.id === ruleId) : null;
@@ -189,7 +198,7 @@ function scanPaths(preview, ruleId = null) {
   return fileTasks.run(
     async () => {
       reportProgress('正在读取监控目录…', { phase: 'listing', source: '', processed: null, total: null });
-      const paths = await monitoredPaths(configStore.config, source => configStore.excluded(source), { ruleId });
+      const paths = await monitoredPaths(configStore.config, source => configStore.excluded(source), { ruleId,automatic });
       return runPipeline(paths, preview, ruleId || true);
     },
     label,
@@ -277,14 +286,19 @@ if (!app.requestSingleInstanceLock()) {
       reportProgress,
       broadcast,
       showMain,
-      isQuitting: () => quitting,
+      isQuitting: () => quitting || updateInstalling,
+      beginUpdate: () => {
+        if(quitting||updateInstalling||checkingWatches||!fileTasks.suspendIfIdle())return false;
+        updateInstalling=true;return true;
+      },
+      endUpdate: () => {updateInstalling=false;fileTasks.resume();},
       runtimeLog,
     });
 
     if(!launchedAtStartup)createMainWindow();
 
     setInterval(async () => {
-      if (quitting || busy || checkingWatches || configStore.config.paused || configStore.config.autoRetry === false) return;
+      if (quitting || updateInstalling || busy || checkingWatches || configStore.config.paused || configStore.config.autoRetry === false) return;
       const pending = retryPolicy.due(configStore.config.history,Date.now(),10,item=>!isPaused(item.source,configStore.config.pausedWatchRoots||[]));
       if (!pending.length) return;
       fileTasks.run(async () => {
@@ -292,10 +306,22 @@ if (!app.requestSingleInstanceLock()) {
         const currentPending = retryPolicy.due(configStore.config.history,Date.now(),10,item=>!isPaused(item.source,configStore.config.pausedWatchRoots||[]));
         if (!currentPending.length) return [];
         const rules = new Map(currentPending.map(item => [item.source, item.rules]));
+        const ready=[],deferred=[];
+        for(const item of currentPending){
+          if(item.pendingParentProof){
+            const guard=require('./pending-maintenance');
+            const status=guard.protectedSource(item.source,configStore.config)?'unknown':await filesystem.checkPendingAbsent(item.source,item.pendingParentProof).catch(()=>'unknown');
+            if(status==='unknown'){deferred.push({source:item.source,verificationPending:true,pendingParentProof:item.pendingParentProof,retryProofUncertain:true,skipped:'原目录、磁盘或文件状态变化，等待核验，未执行整理',time:new Date().toISOString()});continue;}
+            if(status==='missing'){deferred.push({source:item.source,missingSource:true});continue;}
+          }
+          ready.push(item);
+        }
+        if(deferred.length)await recordResults({configStore,results:deferred,rulesFor:source=>rules.get(source),automaticRetry:true,currentTask:fileTasks.current,broadcast});
+        if(!ready.length)return [];
         try {
-          return await runPipeline(currentPending.map(item => item.source), false, rules, true);
+          return await runPipeline(ready.map(item => item.source), false, rules, true);
         } catch (error) {
-          const results = currentPending.map(item => (
+          const results = ready.map(item => (
             retryPolicy.retryable(error)
               ? deferResult(item, error, stable)
               : { source: item.source, error: error.message, time: new Date().toISOString() }
@@ -313,6 +339,16 @@ if (!app.requestSingleInstanceLock()) {
       }, '自动重试待办', { scope: `${pending.length} 项，等待文件稳定后重新整理` }).catch(error => runtimeLog.write('error', 'files.retry', error));
     }, 5000);
 
+    // Recheck lost sources in small idle batches, without reading content
+    // or running a file action. The user sees fewer obsolete pending rows.
+    const maintenance=new (require('./pending-maintenance').PendingMaintenance)();
+    const housekeepingAllowed=()=>!quitting&&!updateInstalling&&!checkingWatches&&!configStore.config.paused&&!configStore.recoveryBlocked;
+    const housekeepingTimer=setInterval(()=>{
+      if(busy||!housekeepingAllowed()||!configStore.config.history.some(h=>taskHistory.isPending(h)&&h.pendingParentProof))return;
+      fileTasks.run(()=>maintenance.clean({configStore,check:filesystem.checkPendingAbsent,paused:source=>isPaused(source,configStore.config.pausedWatchRoots||[]),allowed:housekeepingAllowed,broadcast}),'自动核验失效待办').catch(e=>runtimeLog.write('warn','pending.housekeeping',e));
+    },60000);
+    housekeepingTimer.unref?.();
+
     const scheduleWatchLoop = () => {
       const pollMs = Math.max(1, Math.min(60, Number(configStore.config.watchPollSeconds) || 3)) * 1000;
       const timer = setTimeout(async () => {
@@ -324,13 +360,13 @@ if (!app.requestSingleInstanceLock()) {
 
     const runWatchTick = async () => {
       const cfg = configStore.config;
-      if (cfg.paused || busy || quitting || checkingWatches) return;
+      if (cfg.paused || busy || quitting || updateInstalling || checkingWatches) return;
       checkingWatches = true;
       try {
         if (cfg.schedule.mode !== 'realtime') {
           if (due(cfg.schedule, cfg.lastScheduleRun)) {
             cfg.lastScheduleRun = Date.now();
-            try { await scanPaths(false); cfg.lastScheduleError = ''; } catch (e) { cfg.lastScheduleError = e.message; }
+            try { await scanPaths(false,null,true); cfg.lastScheduleError = ''; } catch (e) { cfg.lastScheduleError = e.message; }
             await configStore.save();
             broadcast();
           }
@@ -338,7 +374,8 @@ if (!app.requestSingleInstanceLock()) {
         }
 
         const ready = [];
-        const pendingSources = new Set(taskHistory.pending(cfg.history, pathKey).map(item => pathKey(item.source)));
+        const pendingSources = new Set(retryPolicy.pendingGroups(cfg.history).keys());
+        const manualStops=retryPolicy.manualStops(cfg.history);
         const recursiveOptions = {};
         const excludedDirs = [...configStore.destinationSubtrees].sort();
         for (const rule of cfg.rules) {
@@ -371,6 +408,7 @@ if (!app.requestSingleInstanceLock()) {
         for (const { file: source, name, stat } of update.updates) {
           if (macCloudProtected(source)||intersectsProtected(source,cfg.syncProtectedRoots||[])||shouldIgnoreWatchEntry(source, name, { excluded, pendingSources, stat, depth: depthOf(source) })) continue;
           observed.push({file:source,stat});
+          if(retryPolicy.unchangedManualStop(manualStops,source,stat)){stableCandidates.delete(source);continue;}
           if(isPaused(source,cfg.pausedWatchRoots||[]))continue;
           const stamp = stableSignature(stat);
           const previous = stable.get(source);
@@ -403,7 +441,7 @@ if (!app.requestSingleInstanceLock()) {
             stableCandidates.delete(source);
           }
         }
-        if (ready.length) await processPaths(ready).catch(error => runtimeLog.write('error', 'files.process', error));
+        if (ready.length) await processPaths(ready,false,true,true).catch(error => runtimeLog.write('error', 'files.process', error));
 
         // 归档目录自动监测与位置纠偏
         const watchKeySet = new Set(cfg.watches.map(pathKey));
@@ -421,6 +459,7 @@ if (!app.requestSingleInstanceLock()) {
           for (const { file: source, name, stat } of archiveUpdate.updates) {
             if (stat.type !== 'file'||isPaused(source,cfg.pausedWatchRoots||[])) continue;
             if (shouldIgnoreWatchEntry(source, name, { pendingSources, stat, depth: 1 })) continue;
+            if(retryPolicy.unchangedManualStop(manualStops,source,stat)){archiveCandidates.delete(source);continue;}
             const stamp = stableSignature(stat);
             const previous = archiveStable.get(source);
             if (previous?.signature !== stamp) {
@@ -448,7 +487,7 @@ if (!app.requestSingleInstanceLock()) {
           if (archiveReady.length) {
             const misplaced = await filterMisplacedArchiveFiles(archiveReady, cfg, file => contentRecognizer.text(file));
             if (misplaced.length) {
-              await processPaths(misplaced, false, 'archive').catch(error => runtimeLog.write('error', 'archive.correct', error));
+              await processPaths(misplaced, false, 'archive',true).catch(error => runtimeLog.write('error', 'archive.correct', error));
             }
           }
         } else {

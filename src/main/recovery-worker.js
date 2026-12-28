@@ -1,5 +1,7 @@
 const {fs,handleStatExact}=require('./exact-stat');
-const {sameRevision}=require('./safe-install');
+const {sameRevision,sameIdentity}=require('./safe-install');
+const {createHash}=require('node:crypto');
+const {intersectsProtected}=require('./sync-protection');
 const { constants } = require('node:fs');
 const path = require('node:path');
 const { parentPort, workerData } = require('node:worker_threads');
@@ -261,7 +263,50 @@ async function inspectRecord(root, record, { offset = 0, entryLimit = 100 } = {}
   return result;
 }
 
-async function listRecords(root, { limit = 25, includeCompleted = false, cursor = null } = {}) {
+// Dismissing obsolete records is not recovery completion or file deletion.
+// The durable central registration and its events remain unchanged. If a
+// previously missing file returns or its state is not known, show it again.
+function dismissalPaths(record){
+ if(record.operation==='batch-rename')return{removed:record.entries.flatMap(e=>[e.original,e.staging,e.destination]),other:[],privatePaths:[record.journal]};
+ return {removed:[record.operation==='rule-trash'?record.source:record.target].filter(Boolean),other:[record.source].filter(Boolean),privatePaths:[record.root,record.sourceRoot,record.journal,record.staged,record.quarantined,record.previous,record.rollbackNew].filter(Boolean)};
+}
+async function dismissalEligibility(record,protectedRoots=[]){
+ const {removed,other,privatePaths}=dismissalPaths(record);
+ if(!removed.length||!privatePaths.length)return{eligible:false,reason:'登记缺少完整位置，保留'};
+ const all=[...new Set([...removed,...other,...privatePaths])];
+ if(all.some(p=>intersectsProtected(p,protectedRoots)))return{eligible:false,reason:'同步保护位置，保留登记'};
+ for(const root of new Set(all.map(p=>path.parse(p).root))){
+  const drive=await statNoLinks(root);if(drive.state!=='present'||!drive.stat.isDirectory())return{eligible:false,reason:'磁盘或分区暂不可访问，保留登记'};
+ }
+ const required=new Set([...removed,...privatePaths]);
+ for(const file of all){const state=await statNoLinks(file);
+  if(!['present','missing'].includes(state.state))return{eligible:false,reason:'文件状态未知，保留登记：'+file};
+  if(required.has(file)&&state.state!=='missing')return{eligible:false,reason:'仍存在需要核对的文件或暂存文件夹：'+file};
+ }
+ return{eligible:true};
+}
+const dismissName=id=>id+'.dismissed.json';
+const recordDigest=record=>createHash('sha256').update(JSON.stringify(record)).digest('hex');
+async function dismissedMarker(root,record){
+ const value=await readSmall(path.join(root,dismissName(record.id)),4096);
+ if(value.state!=='present')return false;
+ try{const marker=JSON.parse(value.text);return marker.version===1&&marker.id===record.id&&marker.recordDigest===recordDigest(record)&&timestamp(marker.dismissedAt);}catch{return false;}
+}
+async function dismissAbsent(root,id,protectedRoots=[]){
+ const record=await readRecord(root,id),events=await readEvents(root,id);
+ if(!events.valid)throw Error('事务事件记录异常，保留登记');
+ const eligibility=await dismissalEligibility(record,protectedRoots);
+ if(!eligibility.eligible)throw Error(eligibility.reason);
+ const registered=await statNoLinks(root);if(registered.state!=='present'||!registered.stat.isDirectory())throw Error('恢复登记目录不可用');
+ const again=await dismissalEligibility(record,protectedRoots),current=await statNoLinks(root);
+ if(!again.eligible||current.state!=='present'||!sameIdentity(registered.stat,current.stat))throw Error(again.reason||'恢复登记目录已变化');
+ if(await dismissedMarker(root,record))return {dismissed:true,id,historyPreserved:true};
+ const marker=path.join(root,dismissName(id));
+ const handle=await fs.open(marker,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|(constants.O_NOFOLLOW||0),0o600);
+ try{await handle.writeFile(JSON.stringify({version:1,id,recordDigest:recordDigest(record),dismissedAt:new Date().toISOString()}));await handle.sync();}finally{await handle.close();}
+ return {dismissed:true,id,historyPreserved:true};
+}
+async function listRecords(root, { limit = 25, includeCompleted = false, includeDismissed=false, protectedRoots=[], cursor = null } = {}) {
   if (cursor !== null && !UUID.test(cursor)) throw new Error('无效恢复列表游标');
   const directory = await statNoLinks(root);
   const empty = { transactions: [], invalid: [], scanned: 0, truncated: false, totalRegistrations: 0,
@@ -272,7 +317,8 @@ async function listRecords(root, { limit = 25, includeCompleted = false, cursor 
   // timestamps and document contents. Do not concurrently stat thousands of
   // files just to sort them. A refresh begins at the first page; new records
   // added before the cursor are picked up by that refresh.
-  const ids = (await fs.readdir(root)).filter(name => name.endsWith('.json') && UUID.test(name.slice(0, -5)))
+  const names=await fs.readdir(root),markers=new Set(names.filter(n=>n.endsWith('.dismissed.json')));
+  const ids = names.filter(name => name.endsWith('.json') && UUID.test(name.slice(0, -5)))
     .map(name => name.slice(0, -5)).sort().reverse();
   let index = cursor === null ? 0 : ids.findIndex(id => id < cursor);
   if (index < 0) index = ids.length;
@@ -287,11 +333,19 @@ async function listRecords(root, { limit = 25, includeCompleted = false, cursor 
     try {
       const record = await readRecord(root, id);
       const events = await readEvents(root, id);
-      if (!includeCompleted && COMPLETE_PHASES.has(events.phase)) {
+      const dismissed=events.valid&&markers.has(dismissName(id))&&await dismissedMarker(root,record)&&(await dismissalEligibility(record,protectedRoots)).eligible;
+      if(dismissed&&!includeDismissed)continue;
+      if (!dismissed&&!includeCompleted && COMPLETE_PHASES.has(events.phase)) {
         const artifact = await statNoLinks(record.operation !== 'batch-rename' ? record.root : record.journal);
-        if (artifact.state === 'missing' && (record.operation!=='verified-move'||(await statNoLinks(record.sourceRoot)).state==='missing')) continue;
+        if (artifact.state === 'missing' && (!record.sourceRoot||(await statNoLinks(record.sourceRoot)).state==='missing')) continue;
       }
       const transaction = await inspectRecord(root, record, { entryLimit: 10 });
+      if(dismissed)transaction.dismissed=true;
+      else if(events.valid){
+        // Read-only hints only. Full disk and all path checks repeat at click.
+        const locations=transaction.locations||{},target=record.operation==='rule-trash'?locations.source:locations.target;
+        transaction.dismissAvailable=record.operation==='batch-rename'?false:target?.status==='missing'&&transaction.journal?.status==='missing'&&['recoveryRoot','sourceRecoveryRoot','staged','quarantined','previous','rollbackNew'].every(k=>!locations[k]||locations[k].status==='missing')&&(!locations.source||['present','missing'].includes(locations.source.status));
+      }
       transactions.push(transaction);
     } catch (error) { invalid.push({ id, reason: error.message, status: 'invalid-registration' }); }
   }
@@ -311,6 +365,7 @@ async function executeRequest(root, request) {
     if (checked.state !== 'present' || !checked.stat.isDirectory()) throw new Error('已登记恢复文件夹不再存在或不安全');
     return folder;
   }
+  if (request?.type === 'dismiss-absent') return dismissAbsent(root,request.id,request.protectedRoots);
   if (request?.type === 'cleanup-preview') return require('./recovery-empty-cleanup').previewEmptyArtifacts(root,request.id,request.protectedRoots);
   if (request?.type === 'cleanup-empty') return require('./recovery-empty-cleanup').cleanEmptyArtifacts(root,request.id,request.protectedRoots);
   if (request?.type === 'copy-prepare') return require('./recovery-copy-actions').prepareCopy(root, request, reportProgress);
@@ -318,7 +373,7 @@ async function executeRequest(root, request) {
   throw new Error('不支持恢复操作');
 }
 function reportProgress(phase) { parentPort?.postMessage({ progress: phase }); }
-module.exports = { executeRequest, statNoLinks, readRecord, readEvents, inspectRecord, inspectJournal, listRecords };
+module.exports = { dismissAbsent,dismissalEligibility,executeRequest, statNoLinks, readRecord, readEvents, inspectRecord, inspectJournal, listRecords };
 if (require.main === module && parentPort && workerData) {
   executeRequest(workerData.root, workerData.request)
     .then(result => parentPort.postMessage({ result }))

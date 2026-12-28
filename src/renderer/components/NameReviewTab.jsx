@@ -3,10 +3,10 @@ import {useBackend} from '../backend.jsx';
 import {PdfPasswordPanel} from './PdfPasswordPanel.jsx';
 
 export function NameReviewTab({hidden,state,onSavePreferences,onMessage}){
- const backend=useBackend(),[query,setQuery]=useState(''),[mode,setMode]=useState('suggested'),[scope,setScope]=useState('history'),[recursive,setRecursive]=useState(true),[offset,setOffset]=useState(0),[list,setList]=useState(null),[selected,setSelected]=useState(null),[preview,setPreview]=useState(null),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[learn,setLearn]=useState(true),[recorded,setRecorded]=useState(null),[statusBusy,setStatusBusy]=useState(false);
+ const backend=useBackend(),[query,setQuery]=useState(''),[mode,setMode]=useState('suggested'),[scope,setScope]=useState('history'),[recursive,setRecursive]=useState(true),[offset,setOffset]=useState(0),[list,setList]=useState(null),[selected,setSelected]=useState(null),[preview,setPreview]=useState(null),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[learn,setLearn]=useState(true),[recorded,setRecorded]=useState(null),[statusBusy,setStatusBusy]=useState(false),[collision,setCollision]=useState(null);
  const listSeq=useRef(0),context=useRef(0),opBusy=useRef(false),statusSeq=useRef(0);
  const enabled=state.nameReviewEnabled!==false;
- function invalidate(){context.current++;statusSeq.current++;setSelected(null);setPreview(null);setDraft('');setRecorded(null);setStatusBusy(false);setError('');}
+ function invalidate(){context.current++;statusSeq.current++;setSelected(null);setPreview(null);setCollision(null);setDraft('');setRecorded(null);setStatusBusy(false);setError('');}
  const load=async(off=offset,q=query,m=mode,s=scope)=>{
    const seq=++listSeq.current,epoch=context.current;statusSeq.current++;setRecorded(null);setStatusBusy(false);
    try{const r=await backend.nameReviewList({query:q,mode:m,scope:s,offset:off,limit:30});if(seq===listSeq.current&&epoch===context.current){setList(r);setOffset(r.offset??off);}}
@@ -38,14 +38,33 @@ export function NameReviewTab({hidden,state,onSavePreferences,onMessage}){
  };
  const select=async item=>{
    if(hidden||opBusy.current||!enabled||item.directory)return;
-   context.current++;statusSeq.current++;setStatusBusy(false);setRecorded(null);setSelected(item);setPreview(null);setDraft(item.name);setError('');
+   context.current++;statusSeq.current++;setStatusBusy(false);setRecorded(null);setSelected(item);setPreview(null);setCollision(null);setDraft(item.name);setError('');
    await operation(()=>backend.nameReviewPrepare(item.id),p=>{setPreview(p);if(p.options?.length)setDraft(p.options[0].name);});
  };
+ async function applyRename(r,current){
+   onMessage?.(r.updated?'已改名'+(r.learned?'，本地命名习惯已学习':'')+(r.learningWarning?'；'+r.learningWarning:'')+(r.cleanupWarning?'；'+r.cleanupWarning:''):'名称未改变');
+   if(current()){invalidate();setList(null);await load();}
+ }
  const confirm=async()=>{
    if(hidden||opBusy.current||!enabled||!selected||!preview?.token||draft.trim()===preview.originalName||!draft.trim())return;
-   const token=preview.token,name=draft,learnThis=!!state.nameLearning&&learn;setPreview(null);
-   await operation(()=>backend.nameReviewConfirm(token,name,learnThis),async(r,current)=>{
-     onMessage?.(r.updated?'已改名'+(r.learned?'，本地命名习惯已学习':'')+(r.learningWarning?'；'+r.learningWarning:'')+(r.cleanupWarning?'；'+r.cleanupWarning:''):'名称未改变');
+   const token=preview.token,name=draft,learnThis=!!state.nameLearning&&learn;setCollision(null);
+   await operation(async()=>{
+     if(typeof backend.nameReviewCheckTarget==='function'){
+       const c=await backend.nameReviewCheckTarget(token,name);
+       if(c.status==='collision')return {collision:c};
+     }
+     return {rename:await backend.nameReviewConfirm(token,name,learnThis)};
+   },async(r,current)=>{
+     if(r.collision){if(current())setCollision(r.collision);return;}
+     await applyRename(r.rename,current);
+   },{confirmed:true});
+ };
+ const resolveCollision=async choice=>{
+   if(hidden||opBusy.current||!enabled||!collision?.planId)return;
+   const plan=collision.planId,learnThis=!!state.nameLearning&&learn;setCollision(null);
+   await operation(()=>backend.nameReviewResolveConflict(plan,choice,learnThis),async(r,current)=>{
+     if(r.renamed){await applyRename(r.rename,current);return;}
+     onMessage?.(r.keptExisting?'已保留同名文件并回收当前版本':r.warning||'未确认完成，保留恢复记录');
      if(current()){invalidate();setList(null);await load();}
    },{confirmed:true});
  };
@@ -82,9 +101,16 @@ export function NameReviewTab({hidden,state,onSavePreferences,onMessage}){
        <h3>命名建议</h3><p>{preview.reason}</p>
        {preview.learned&&<p className="system-chip">参考 {preview.learned.examples} 个相似确认样本，偏好占 {preview.learned.share}%</p>}
        {preview.modelWarning&&<p role="status">{preview.modelWarning}</p>}
-       {preview.options?.map(o=><button key={o.style} className={`name-option ${draft===o.name?'selected':''}`} disabled={busy} onClick={()=>setDraft(o.name)}>{o.name}</button>)}
-       <label>新文件名（保留扩展名）<input aria-label="新文件名" value={draft} onChange={e=>setDraft(e.target.value)} disabled={busy}/></label>
+       {preview.options?.map(o=><button key={o.style} className={`name-option ${draft===o.name?'selected':''}`} disabled={busy} onClick={()=>{setDraft(o.name);setCollision(null);}}>{o.name}</button>)}
+       <label>新文件名（保留扩展名）<input aria-label="新文件名" value={draft} onChange={e=>{setDraft(e.target.value);setCollision(null);}} disabled={busy}/></label>
        {state.nameLearning===true&&<label className="check"><input type="checkbox" checked={learn} onChange={e=>setLearn(e.target.checked)}/> 从本次确认的命名模板学习（不会上传或保存提取正文）</label>}
+       {collision&&<section className="panel recovery-warning" aria-label="同名冲突">
+        <h3>同目录已有同名文件</h3><p>当前：{collision.original}；同名：{collision.desired}。</p>
+        <p>{collision.comparison?(collision.comparison.sameObject?'两个名称指向同一文件，不回收':collision.comparison.identical?'文件完整内容摘要一致，可选择留一份。':'两份内容不同，请核对后决定。'):(collision.reason||'无法核验内容，不覆盖。')}</p>
+        {collision.comparison?.differences?.available&&<details><summary>查看差异节选</summary><div className="version-compare-grid">{['removed','added'].map(side=><pre key={side} className="name-review-excerpt">{collision.comparison.differences[side+'Entries'].map(x=>x.text).join('\n')}</pre>)}</div></details>}
+        <div className="actions">{collision.alternate&&<button disabled={busy} onClick={()=>{setDraft(collision.alternate);setCollision(null);}}>保留两份 · 使用 {collision.alternate}</button>}{collision.planId&&<><button disabled={busy} onClick={()=>resolveCollision('existing')}>保留同名件，回收当前件</button><button disabled={busy} onClick={()=>resolveCollision('current')}>保留当前件，回收同名件后改名</button></>}</div>
+        <p>回收使用系统回收站；文件变化或核验失败即停止，不直接覆盖。</p>
+       </section>}
        <div className="actions"><button disabled={busy} onClick={()=>invalidate()}>暂不处理</button><button className="primary" disabled={busy||!enabled||!draft.trim()||draft.trim()===preview.originalName} onClick={confirm}>确认安全改名</button></div>
       </>}
     </article>
