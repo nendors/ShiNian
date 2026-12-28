@@ -216,7 +216,9 @@ async function renameHistoryEntries(history, entries, _legacyFingerprint, { reta
 async function finalizeRenameRecovery(updatedItems) {
   if (!updatedItems?.recoveryJournal) return;
   const id = updatedItems.recoveryTransactionId;
-  if(!await markRecovery(id, 'history-saved'))return {complete:false,reason:'历史阶段未确认，保留恢复清单'};
+  // Legacy batch callers may run without a registry and still explicitly
+  // confirm history persistence. The new exclusive path requires a real id.
+  if(id&&!await markRecovery(id, 'history-saved'))return {complete:false,reason:'历史阶段未确认，保留恢复清单'};
   try { await fs.unlink(updatedItems.recoveryJournal); await markRecovery(id, 'completed'); return {complete:true}; }
   catch (cleanup) { await markRecovery(id, 'cleanup-pending', { note: cleanup.message }); return {complete:false,reason:cleanup.message}; }
 }
