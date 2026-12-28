@@ -1,0 +1,135 @@
+name: Publish verified Develop prerelease 2.0.0-dev.1
+on:
+  push:
+    branches: [develop]
+    paths:
+      - '.github/workflows/publish-develop-candidate.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: shinian-develop-prerelease-dev1
+  cancel-in-progress: false
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CANDIDATE: 294dd9fc1ee1a9a4bdee9d367bc2bb366e30db05
+      TAG: v2.0.0-dev.1
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 294dd9fc1ee1a9a4bdee9d367bc2bb366e30db05
+          persist-credentials: false
+      - name: Verify and extract exact tested packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$CANDIDATE" ]]
+          [[ "$(node -p "require('./package.json').version")" == "2.0.0-dev.1" ]]
+          [[ "$(node -p "require('./package.json').license")" == "GPL-3.0-only" ]]
+          mkdir -p release-output candidate-zips
+          cat > candidate-zips/manifest.tsv <<'EOF'
+          17981011874 52120018360 92b38904e692cc3303eca5828e48fc0953cff1bac5e218f8f3b2160fef4e3e5c Windows
+          17980887034 52120018368 0ce367105d82dffbe131693e36c27ac0da457fe2eccd6d8be96453ddbb8152e1 mac-x64
+          17980656907 52120018368 ae90b8961d16f8e7aed404efc15548a6fe1f775c26f15efa463e6b81c1f0804e mac-arm64
+          17979809102 52120018368 b271f29a57026c2e3cf0f58497da2f8de26010942e9a95b1e134d2b72d470f6b linux-x64
+          EOF
+          while read -r id run digest platform; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" > "candidate-zips/$platform.json"
+            jq -e --arg sha "$CANDIDATE" --arg digest "sha256:$digest" --argjson run "$run" '.expired == false and .digest == $digest and .workflow_run.id == $run and .workflow_run.head_sha == $sha and .workflow_run.head_branch == "develop"' "candidate-zips/$platform.json"
+            curl --fail --silent --show-error --location --retry 2 --proto '=https' --max-time 900 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" -o "candidate-zips/$platform.zip"
+            echo "$digest  candidate-zips/$platform.zip" | sha256sum -c -
+          done < candidate-zips/manifest.tsv
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, hashlib, shutil, zipfile
+          root=Path("release-output")
+          version="2.0.0-dev.1"
+          expected={
+              "Windows":[f"ShiNian-{version}-Setup.exe"],
+              "mac-x64":[f"ShiNian-{version}-mac-x64.dmg",f"ShiNian-{version}-mac-x64.zip"],
+              "mac-arm64":[f"ShiNian-{version}-mac-arm64.dmg",f"ShiNian-{version}-mac-arm64.zip"],
+              "linux-x64":[f"ShiNian-{version}-linux-x86_64.AppImage",f"ShiNian-{version}-linux-x64.tar.gz"]
+          }
+          for platform,names in expected.items():
+              with zipfile.ZipFile(f"candidate-zips/{platform}.zip") as archive:
+                  contents=archive.infolist()
+                  def member(name):
+                      matches=[entry for entry in contents if not entry.is_dir() and Path(entry.filename).name==name]
+                      if len(matches)!=1 or matches[0].file_size<=0: raise RuntimeError(f"Expected exactly one nonempty member {name}")
+                      return matches[0]
+                  check=member(f"SHA256SUMS-{platform}.txt")
+                  if check.file_size>8192: raise RuntimeError("Oversized artifact checksum manifest")
+                  sums={}
+                  for line in archive.read(check).decode("ascii").splitlines():
+                      m=re.fullmatch(r"([a-fA-F0-9]{64})\s+\*?([^/\\]+)",line.strip())
+                      if not m or m[2] in sums: raise RuntimeError("Unexpected checksum line")
+                      sums[m[2]]=m[1].lower()
+                  if set(sums)!=set(names): raise RuntimeError(f"Unexpected inventory: {platform}")
+                  for name in names:
+                      with archive.open(member(name)) as src,(root/name).open("xb") as dst:
+                          shutil.copyfileobj(src,dst,1024*1024)
+                      with (root/name).open("rb") as file:
+                          actual=hashlib.file_digest(file,"sha256").hexdigest()
+                      if actual!=sums[name]: raise RuntimeError(f"Package checksum mismatch: {name}")
+                      print("Verified candidate asset",name,actual)
+          PY
+      - name: Provide matching project and applicable native source archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="2.0.0-dev.1"
+          git archive --format=tar.gz --prefix="ShiNian-$version/" --output="release-output/ShiNian-$version-source.tar.gz" "$CANDIDATE"
+          tar -tzf "release-output/ShiNian-$version-source.tar.gz" > source-contents.txt
+          for required in LICENSE.md licenses/ShiNian-1.x-ISC.txt package.json package-lock.json CONTRIBUTING.md electron-builder.config.cjs src/main/index.js scripts/prepare-native-sources.cjs scripts/prepare-ffmpeg-sources.py licenses/canvas-1.1.1-source-manifest.json licenses/electron-45.3.3-ffmpeg/manifest.json; do
+            grep -Fxq "ShiNian-$version/$required" source-contents.txt
+          done
+          node scripts/prepare-native-sources.cjs native-source-staging --online
+          python3 scripts/prepare-ffmpeg-sources.py native-source-staging/ffmpeg --online
+          test -s native-source-staging/ffmpeg/VERIFIED-TREE.json
+          tar -czf "release-output/ShiNian-$version-native-sources.tar.gz" -C native-source-staging .
+          (cd release-output && sha256sum ShiNian-* > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+      - name: Create prerelease only and verify asset digests before publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          # No overwriting, no latest-release change, no main branch changes.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Existing release; refusing to overwrite" >&2; exit 1
+          fi
+          cat > candidate-notes.md <<'EOF'
+          ## 拾年 ShiNian 2.0 Develop 测试候选
+
+          这是 develop 分支的预发行版，不是完整正式 2.0。稳定版 1.4.0 不变。
+          候选对应提交 294dd9fc1ee1a9a4bdee9d367bc2bb366e30db05。
+          Windows x64、macOS Intel / Apple Silicon、Linux x64；同一提交的真实测试及安装包均已核验，含 Windows 旧版升级、61 项故障场景和真实两小时万文件测试（无异常）。Windows 首次一项时间边界用例失败、同候选复验通过，后续仅测试夹具修正另行验证。
+          
+          仍待完成真实同步客户端、系统媒体、授权快捷指令、完整功能矩阵及正式同次发行验收。Windows/Linux 未签名；macOS 未公证。请先备份旧版数据，并在独立测试目录试用，避免直接启用真实归档目录的自动整理。
+          
+          七个原始安装/便携包从已测试的四架构 Actions artifacts 提取且 SHA-256 逐一核对。请参照 SHA256SUMS.txt。自有代码 GPL-3.0-only；同处提供精确项目源码和已核对的原生上游源码归档，保留第三方许可及旧版 ISC 声明。此候选不代表全部正式许可和功能审核完成。
+          
+          [Windows升级验证](https://github.com/nendors/ShiNian/actions/runs/52120018360) · [Mac/Linux原生验证](https://github.com/nendors/ShiNian/actions/runs/52120018368) · [两小时长测](https://github.com/nendors/ShiNian/actions/runs/52120018359)
+          EOF
+          gh release create "$TAG" release-output/* --repo "$GITHUB_REPOSITORY" --target "$CANDIDATE" --title "拾年 ShiNian 2.0.0-dev.1（测试候选）" --notes-file candidate-notes.md --draft --prerelease --latest=false
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.tag_name == "v2.0.0-dev.1")' > candidate-release.json
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,hashlib
+          r=json.loads(Path("candidate-release.json").read_text())
+          assert r["draft"] and r["prerelease"] and r["target_commitish"]=="294dd9fc1ee1a9a4bdee9d367bc2bb366e30db05"
+          expected={p.name:p for p in Path("release-output").iterdir() if p.is_file()}
+          assert len(expected)==10
+          assert {a["name"] for a in r["assets"]}==set(expected)
+          for a in r["assets"]:
+              with expected[a["name"]].open("rb") as f: digest=hashlib.file_digest(f,"sha256").hexdigest()
+              assert a["size"]==expected[a["name"]].stat().st_size and a["digest"]=="sha256:"+digest and a["state"]=="uploaded"
+              print("Verified uploaded asset",a["name"],a["digest"])
+          PY
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets,isDraft,isPrerelease
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha')" == "$CANDIDATE" ]]
