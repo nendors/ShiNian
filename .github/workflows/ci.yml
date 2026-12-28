@@ -213,5 +213,10 @@ jobs:
             node -e 'const r=require("./existing.json"),names=new Set(r.assets.map(a=>a.name));if(r.isDraft||r.isPrerelease||!process.argv.slice(1).every(f=>names.has(f)))process.exit(1);console.log(r.url)' "ShiNian-$version-Setup.exe" "ShiNian-$version-mac-arm64.dmg" "ShiNian-$version-mac-arm64.zip" "ShiNian-$version-mac-x64.dmg" "ShiNian-$version-mac-x64.zip" "ShiNian-$version-linux-x86_64.AppImage" "ShiNian-$version-linux-x64.tar.gz" "ShiNian-$version-source.tar.gz" "ShiNian-$version-native-sources.tar.gz" SHA256SUMS.txt
             exit 0
           fi
-          gh release create "$tag" release-output/*.exe release-output/*.dmg release-output/*.zip release-output/*.AppImage release-output/*.tar.gz release-output/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "拾年 ShiNian $version" --notes-file release-output/notes.md --latest
+          files=("ShiNian-$version-Setup.exe" "ShiNian-$version-mac-arm64.dmg" "ShiNian-$version-mac-arm64.zip" "ShiNian-$version-mac-x64.dmg" "ShiNian-$version-mac-x64.zip" "ShiNian-$version-linux-x86_64.AppImage" "ShiNian-$version-linux-x64.tar.gz")
+          source_archive="ShiNian-$version-source.tar.gz"
+          native_source_archive="ShiNian-$version-native-sources.tar.gz"
+          (cd release-output && sha256sum -c SHA256SUMS.txt)
+          assets=(); for file in "${files[@]}"; do assets+=("release-output/$file"); done
+          gh release create "$tag" "${assets[@]}" "release-output/$source_archive" "release-output/$native_source_archive" release-output/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "拾年 ShiNian $version" --notes-file release-output/notes.md --latest
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets,isDraft,isPrerelease
