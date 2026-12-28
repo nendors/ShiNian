@@ -7,7 +7,7 @@ const {sameIdentity,sameRevision,hasExactIdentity}=require('./safe-install');
 const {readRecord,readEvents,statNoLinks,inspectJournal}=require('./recovery-worker');
 const {intersectsProtected}=require('./sync-protection');
 const supported=new Set(['verified-copy','verified-move','retire-copy','rule-trash']);
-async function cleanEmptyArtifacts(registryRoot,id,protectedRoots=[]){
+async function planEmptyArtifacts(registryRoot,id,protectedRoots=[]){
  const record=await readRecord(registryRoot,id),events=await readEvents(registryRoot,id);
  if(!supported.has(record.operation))throw Error('本工具仅清理已登记的复制、移动及回收空暂存目录');
  if(!events.valid||!(['completed','rolled-back'].includes(events.phase)||events.phase==='cleanup-pending'&&events.events.some(e=>e.phase==='history-saved')))throw Error('事务尚未达到安全清理阶段，保留全部数据');
@@ -17,8 +17,11 @@ async function cleanEmptyArtifacts(registryRoot,id,protectedRoots=[]){
  // Do not touch any directories if a private payload still exists or is
  // unavailable. ENOENT is only useful for an accessible drive.
  for(const file of privatePaths){
-  const state=await statNoLinks(file);if(state.state!=='missing')throw Error('存在原件、暂存副本或状态未知，请保留并通过恢复中心核验');
-  const volume=await statNoLinks(path.parse(file).root);if(volume.state!=='present')throw Error('磁盘不可用，保留登记与文件');
+  const role=file===record.quarantined?'隔离保留的原件':'暂存副本';
+  const state=await statNoLinks(file);
+  if(state.state==='present')throw Error(role+'仍存在：'+file+'。需要核对内容，不能按空残留清理。');
+  if(state.state!=='missing')throw Error(role+'状态暂不可核实：'+file+'（'+(state.reason||state.state)+'）。请确认磁盘、权限或同步状态后重新核验。');
+  const volume=await statNoLinks(path.parse(file).root);if(volume.state!=='present')throw Error('磁盘不可用：'+path.parse(file).root+'。保留登记与文件');
  }
  const plans=[];
  for(const root of roots){
@@ -39,16 +42,27 @@ async function cleanEmptyArtifacts(registryRoot,id,protectedRoots=[]){
   }
   plans.push({root,stat:observed.stat,journal,children});
  }
+ return {plans,events,privatePaths};
+}
+async function previewEmptyArtifacts(registryRoot,id,protectedRoots=[]){
+ try{
+  const {plans,events}=await planEmptyArtifacts(registryRoot,id,protectedRoots);
+  return {eligible:plans.length>0,folders:plans.map(p=>p.root),phase:events.phase,unresolved:!['completed','rolled-back'].includes(events.phase),reason:plans.length?'':'已没有需要清理的暂存目录；恢复登记保留。'};
+ }catch(error){return {eligible:false,folders:[],reason:error.message||String(error)};}
+}
+async function cleanEmptyArtifacts(registryRoot,id,protectedRoots=[]){
+ const {plans,events,privatePaths}=await planEmptyArtifacts(registryRoot,id,protectedRoots);
  const removed=[];
+ async function checkPayloads(){for(const file of privatePaths){const state=await statNoLinks(file);if(state.state!=='missing'||(await statNoLinks(path.parse(file).root)).state!=='present')throw Error('暂存副本或隔离原件状态已变化：'+file+'。停止清理。');}}
  for(const plan of plans){
   async function checkRoot(){const st=await statNoLinks(plan.root);if(st.state!=='present'||!sameIdentity(st.stat,plan.stat))throw Error('暂存目录身份改变，停止清理');}
-  await checkRoot();
+  await checkPayloads();await checkRoot();
   for(const child of plan.children){
    const st=await statNoLinks(child.file);if(st.state!=='present'||!sameIdentity(child.stat,st.stat))throw Error('空子目录发生变化');
    await fs.rmdir(child.file);
   }
   if(plan.journal){
-   await checkRoot();const j=await statNoLinks(plan.journal.file);
+   await checkPayloads();await checkRoot();const j=await statNoLinks(plan.journal.file);
    if(j.state!=='present'||!sameRevision(j.stat,plan.journal.stat)||j.stat.nlink!==1)throw Error('清单身份改变，停止清理');
    // Preserve the validated journal mapping in the existing durable central
    // registry. An unresolved recycle status is deliberately not promoted.
@@ -59,4 +73,4 @@ async function cleanEmptyArtifacts(registryRoot,id,protectedRoots=[]){
  }
  return {removed,phase:events.phase,unresolved:!['completed','rolled-back'].includes(events.phase)};
 }
-module.exports={cleanEmptyArtifacts};
+module.exports={cleanEmptyArtifacts,previewEmptyArtifacts};

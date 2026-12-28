@@ -251,7 +251,7 @@ class ConfigStore {
   }
 
   historyArchiveCall(method,args=[]) {
-    if(!this.historyArchiveService)this.historyArchiveService=new (require('./process-service').ProcessService)('history-archive',{file:this.historyArchive.file});
+    if(!this.historyArchiveService)this.historyArchiveService=new (require('./process-service').ProcessService)('history-archive',{file:this.historyArchive.file},()=>{},{idleMs:60000});
     if(['status','page','exportData'].includes(method))args=[...args,this.lastArchiveId];
     return this.historyArchiveService.call(method,args,{timeout:120000});
   }

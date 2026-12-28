@@ -5,6 +5,11 @@ on:
     paths-ignore:
       - '**/*.md'
   workflow_dispatch:
+    inputs:
+      full_validation:
+        description: Run two-hour soak and baseline performance comparison (major/core release)
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -64,16 +69,17 @@ jobs:
         with:
           name: ShiNian-Windows-installer
           path: installer-artifacts
-      - name: Download verified official 1.4 baseline
+      - name: Download verified official 2.0 baseline
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\hazel-baseline" | Out-Null
-          gh release download v1.4.0 --repo "${{ github.repository }}" --pattern ShiNian-1.4.0-Setup.exe --dir "$env:RUNNER_TEMP\hazel-baseline"
+          gh release download v2.0.0 --repo "${{ github.repository }}" --pattern ShiNian-2.0.0-Setup-original.exe --dir "$env:RUNNER_TEMP\hazel-baseline"
       - name: Verify exact release installer and preserved local records
         env:
           HAZEL_INSTALL_ACCEPTANCE: '1'
+          HAZEL_UPGRADE_BASELINE_VERSION: '2.0.0'
           HAZEL_NOTICE_EVIDENCE: installer-artifacts/artifacts/THIRD_PARTY_LICENSES.txt
           HAZEL_RUNTIME_EVIDENCE: installer-artifacts/artifacts/ELECTRON_RUNTIME_NOTICES.json
           HAZEL_UPGRADE_REPORT: installed-upgrade-report.json
@@ -82,7 +88,7 @@ jobs:
           $version = node -p "require('./package.json').version"
           $matches = @(Get-ChildItem -Path installer-artifacts -Recurse -File -Filter "ShiNian-$version-Setup.exe")
           if ($matches.Count -ne 1) { throw 'Expected exactly one tested installer' }
-          node tests/desktop/installed-upgrade.cjs "$env:RUNNER_TEMP\hazel-baseline\ShiNian-1.4.0-Setup.exe" $matches[0].FullName
+          node tests/desktop/installed-upgrade.cjs "$env:RUNNER_TEMP\hazel-baseline\ShiNian-2.0.0-Setup-original.exe" $matches[0].FullName
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -96,19 +102,24 @@ jobs:
     uses: ./.github/workflows/platform-candidate.yml
 
   final-soak:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.full_validation == true
     uses: ./.github/workflows/integrated-soak.yml
 
   final-performance:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.full_validation == true
     uses: ./.github/workflows/performance-compare.yml
 
   release:
-    # Only the tested official main build may publish; develop remains read-only.
-    if: github.ref == 'refs/heads/main'
+    # The patch gate requires all four platform jobs and the actual Windows upgrade.
+    # Optional long/performance gates are mandatory when deliberately requested.
+    if: >-
+      always() && !cancelled() && github.ref == 'refs/heads/main' && needs.windows.result == 'success' &&
+      needs.installed-upgrade.result == 'success' && needs.platforms.result == 'success' &&
+      ((inputs.full_validation == true && needs.final-soak.result == 'success' && needs.final-performance.result == 'success') ||
+      (inputs.full_validation != true && needs.final-soak.result == 'skipped' && needs.final-performance.result == 'skipped'))
     needs: [windows, installed-upgrade, platforms, final-soak, final-performance]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     permissions:
       contents: write
     steps:
@@ -125,20 +136,33 @@ jobs:
           merge-multiple: true
           path: release-artifacts
       - uses: actions/download-artifact@v8
+        if: inputs.full_validation == true
         with:
           name: integrated-soak-evidence
           path: release-evidence
       - uses: actions/download-artifact@v8
+        if: inputs.full_validation == true
         with:
           name: same-machine-performance
           path: release-evidence
       - name: Confirm full same-commit release evidence before any tag
+        if: inputs.full_validation == true
         run: node scripts/validate-release-evidence.cjs release-evidence
+      - uses: actions/download-artifact@v8
+        with:
+          name: installed-upgrade-evidence
+          path: release-evidence/upgrade
+      - name: Verify exact installed Windows upgrade evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e 'const fs=require("fs"),c=require("crypto"),p=require("./package.json"),r=require("./release-evidence/upgrade/installed-upgrade-report.json");if(!r.success||r.version!==p.version||r.sha!==process.env.GITHUB_SHA)throw Error("Upgrade evidence mismatch");const find=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()?find(d+"/"+e.name):[d+"/"+e.name]);const a=find("release-artifacts").filter(f=>f.endsWith("/ShiNian-"+p.version+"-Setup.exe"));if(a.length!==1||c.createHash("sha256").update(fs.readFileSync(a[0])).digest("hex")!==r.newInstallerSha256)throw Error("Installer hash mismatch");'
       - name: Assemble verified stable installer, checksum and notes
         id: assemble
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          FULL_VALIDATION: ${{ inputs.full_validation == true }}
         run: |
           set -euo pipefail
           version=$(node -p "require('./package.json').version")
@@ -176,7 +200,12 @@ jobs:
           (cd release-output && sha256sum "${files[@]}" "$source_archive" "$native_source_archive" > SHA256SUMS.txt)
           awk -v version="$version" '/^## / { if (found) exit; found=($2==version) } found { print }' CHANGELOG.md > release-output/notes.md
           test -s release-output/notes.md
-          printf '\nWindows x64 NSIS、macOS Intel / Apple Silicon DMG/ZIP、Linux x64 AppImage/TAR。Windows未签名，macOS本机临时签名未公证，Linux未签名。\n\n已通过本次 Windows、macOS与Linux CI、真实桌面、实际安装或便携包与历史维护验证；同一提交的万文件两小时长测及同机性能对照通过。\n\nCommit: %s\nActions: %s/%s/actions/runs/%s\n\n请使用 SHA256SUMS.txt 核对文件完整性。\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> release-output/notes.md
+          printf '\nWindows x64 NSIS、macOS Intel / Apple Silicon DMG/ZIP、Linux x64 AppImage/TAR。Windows未签名，macOS本机临时签名未公证，Linux未签名。\n\n已通过本次 Windows、macOS与Linux CI、真实桌面、实际安装或便携包与历史维护验证。\n\nCommit: %s\nActions: %s/%s/actions/runs/%s\n\n请使用 SHA256SUMS.txt 核对文件完整性。\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> release-output/notes.md
+          if [[ "$FULL_VALIDATION" == true ]]; then
+            printf '\n同一提交的万文件两小时长测及同机性能对照通过。\n' >> release-output/notes.md
+          else
+            printf '\n修复版发布：按要求未运行本次两小时长测及跨版本性能对照；旧版长测结果不代表本次。\n' >> release-output/notes.md
+          fi
           printf '\nGPL-3.0-only：本版本对应的项目源代码与构建脚本在同一发布的 %s 中，无需额外费用；第三方许可及旧版ISC版权声明随包保留。已核对的 canvas MPL-2.0 上游源码及 Chromium FFmpeg 固定源码树、Electron 原始补丁和构建设定见 %s。\n' "$source_archive" "$native_source_archive" >> release-output/notes.md
           (cd release-output && sha256sum -c SHA256SUMS.txt)
           echo "Verified release assets assembled for $tag at $GITHUB_SHA"

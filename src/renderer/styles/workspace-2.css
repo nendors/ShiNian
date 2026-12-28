@@ -172,3 +172,12 @@ nav[aria-label].manual-review-nav{padding:7px;margin-bottom:10px;gap:5px}
 
 .name-password-panel{margin:0 0 8px;padding:5px 10px}.name-password-panel:not([open]) summary{margin:0;font-size:12px}
 #settings .panel>.row{gap:10px;flex-wrap:wrap;margin-bottom:8px}
+
+html dialog#recoveryDetailDialog[open]{display:flex;flex-direction:column;width:min(880px,94vw);max-height:min(88vh,900px);padding:0;overflow:hidden}
+.recovery-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:0 0 auto;padding:15px 20px;border-bottom:1px solid var(--ui-border);background:var(--ui-surface)}
+.recovery-dialog-heading h2{margin:0;min-width:0;overflow-wrap:anywhere}
+.recovery-dialog-heading button{flex:none}
+.recovery-detail-body{padding:12px 20px 20px;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;overflow-wrap:anywhere}
+.recovery-detail-body .recovery-detail{margin:0;min-width:0}
+.recovery-detail-body .actions,.recovery-detail-body .preview-pager{flex-wrap:wrap}
+.recovery-detail-body .path{white-space:normal;overflow-wrap:anywhere}

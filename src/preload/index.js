@@ -73,6 +73,7 @@ contextBridge.exposeInMainWorld('api', {
   closeRepeatedPending:()=>ipcRenderer.invoke('closeRepeatedPending'),
   closeMissingPending:()=>ipcRenderer.invoke('closeMissingPending'),
   historyPresence:ids=>ipcRenderer.invoke('historyPresence',ids),
+  recoveryCleanupPreview:id=>ipcRenderer.invoke('recoveryCleanupPreview',id),
   recoveryCleanupEmpty:id=>ipcRenderer.invoke('recoveryCleanupEmpty',id),
   recoveryList: options => ipcRenderer.invoke('recoveryList', options),
   recoveryInspect: (id, options) => ipcRenderer.invoke('recoveryInspect', id, options),

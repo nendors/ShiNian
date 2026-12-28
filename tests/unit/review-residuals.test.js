@@ -47,3 +47,10 @@ test('refuse temporary file payload, unknown file and protected root without rem
  await assert.rejects(cleanEmptyArtifacts(f.registryRoot,f.id),/非事务清单/);await native.access(f.journal);await native.unlink(foreign);
  await assert.rejects(cleanEmptyArtifacts(f.registryRoot,f.id,[f.dir]),/同步保护/);await native.access(f.journal);
 });
+test('recovery preflight reports exact blocker without changing files; confirmation rechecks',async t=>{
+ const f=await fixture(t);await native.writeFile(f.staged,'unique bytes');
+ const blocked=await f.registry.previewEmpty(f.id,[]);assert.equal(blocked.eligible,false);assert.match(blocked.reason,/暂存副本仍存在/);assert.ok(blocked.reason.includes(f.staged));assert.equal(await native.readFile(f.staged,'utf8'),'unique bytes');await native.access(f.journal);
+ await native.unlink(f.staged);const preview=await f.registry.previewEmpty(f.id,[]);assert.equal(preview.eligible,true);assert.deepEqual(preview.folders,[f.root]);await native.access(f.journal);
+ await native.writeFile(f.staged,'new data');await assert.rejects(f.registry.cleanupEmpty(f.id,[]),/暂存副本仍存在/);assert.equal(await native.readFile(f.staged,'utf8'),'new data');await native.access(f.journal);await native.unlink(f.staged);
+ assert.equal((await f.registry.previewEmpty(f.id,[f.dir])).eligible,false);assert.deepEqual((await f.registry.cleanupEmpty(f.id,[])).removed,[f.root]);assert.equal(await native.readFile(f.source,'utf8'),'source');assert.equal(await native.readFile(f.target,'utf8'),'target');assert.equal((await f.registry.previewEmpty(f.id,[])).eligible,false);assert.equal((await f.registry.inspect(f.id)).phase,'cleanup-pending');
+});

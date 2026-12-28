@@ -202,19 +202,20 @@ class VersionReview{
   const one=this.item(a),two=this.item(b);if(pathKey(one.target)===pathKey(two.target))throw Error('请选择两个不同文件');
   const f1=one.target,f2=two.target;
   const roots=this.roots();const paths=[f1,f2];if(paths.some(f=>this.privateRoots().some(root=>contains(root,f))))throw Error('应用或系统私有目录不允许比较');if(paths.some(f=>{const p=pathPolicy(f,roots);return p&&p.kind!=='protected';})||(await findOnlineOnly(paths,{strictRoots:roots})).size)throw Error('同步文件状态未知或内容尚未本地可用，未读取；请先复制到非同步的普通本机目录，或核验无重解析属性的本机副本');
-  const parents1=await checkedParent(f1),parents2=await checkedParent(f2);
-  const s1=await this.fileSystem.lstat(f1),s2=await this.fileSystem.lstat(f2);
+  const checkStage=async(label,fn)=>{try{return await fn();}catch(error){error.message=label+'未通过：'+error.message+'。原文件保留，请刷新目录或确认本地文件可读后重新比较。';throw error;}};
+  const parents1=await checkStage('左侧父目录身份核验',()=>checkedParent(f1)),parents2=await checkStage('右侧父目录身份核验',()=>checkedParent(f2));
+  const s1=await checkStage('左侧文件状态核验',()=>this.fileSystem.lstat(f1)),s2=await checkStage('右侧文件状态核验',()=>this.fileSystem.lstat(f2));
   if(one.scan&&one.scanRevision!==signature(s1)||two.scan&&two.scanRevision!==signature(s2))throw Error('扫描后文件变化，请刷新目录');
   if(!s1.isFile()||!s2.isFile()||s1.isSymbolicLink()||s2.isSymbolicLink())throw Error('只能比较普通文件');
   const sameObject=sameIdentity(s1,s2);
-  const hash1=await this.fileSystem.fingerprint(f1),hash2=await this.fileSystem.fingerprint(f2);
+  const hash1=await checkStage('左侧完整内容核验',()=>this.fileSystem.fingerprint(f1)),hash2=await checkStage('右侧完整内容核验',()=>this.fileSystem.fingerprint(f2));
   if(!/^[a-f0-9]{64}$/i.test(hash1)||!/^[a-f0-9]{64}$/i.test(hash2))throw Error('无法核验内容摘要，不判断重复');
   const identical=hash1===hash2;let differences=null,issues=[];
   if(!identical&&this.settings().nameReviewEnabled!==false){
    const preview=async file=>{try{return await this.recognizer.text(file,{preview:true,previewTextOnly:true});}catch(e){issues.push(e.message);return{}}};
    const left=await preview(f1),right=await preview(f2);if(left.contentError)issues.push(left.contentError);if(right.contentError)issues.push(right.contentError);if(!left.contentError&&!right.contentError&&typeof left.text==='string'&&typeof right.text==='string')differences=textDifferences(left.text,right.text,{leftTruncated:left.textTruncated===true,rightTruncated:right.textTruncated===true});
   }
-  await assertDirectoryChain(parents1,this.fileSystem);await assertDirectoryChain(parents2,this.fileSystem);
+  await checkStage('左侧目录再次核验',()=>assertDirectoryChain(parents1,this.fileSystem));await checkStage('右侧目录再次核验',()=>assertDirectoryChain(parents2,this.fileSystem));
   if(this.item(a).target!==f1||this.item(b).target!==f2||signature(await this.fileSystem.lstat(f1))!==signature(s1)||signature(await this.fileSystem.lstat(f2))!==signature(s2))throw Error('比较期间有文件发生变化，请重新比较');
   const metadata=(h,stat)=>({file:h.target,name:path.basename(h.target),size:stat.size,modifiedAt:new Date(stat.mtimeMs).toISOString(),labels:familyHint(path.basename(h.target)).labels});
   const comparisonId=this.remember(this.comparisons,{left:{id:a,file:f1,revision:signature(s1),hash:hash1,parents:parents1},right:{id:b,file:f2,revision:signature(s2),hash:hash2,parents:parents2},sameObject,identical});

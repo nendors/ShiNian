@@ -311,6 +311,7 @@ async function executeRequest(root, request) {
     if (checked.state !== 'present' || !checked.stat.isDirectory()) throw new Error('已登记恢复文件夹不再存在或不安全');
     return folder;
   }
+  if (request?.type === 'cleanup-preview') return require('./recovery-empty-cleanup').previewEmptyArtifacts(root,request.id,request.protectedRoots);
   if (request?.type === 'cleanup-empty') return require('./recovery-empty-cleanup').cleanEmptyArtifacts(root,request.id,request.protectedRoots);
   if (request?.type === 'copy-prepare') return require('./recovery-copy-actions').prepareCopy(root, request, reportProgress);
   if (request?.type === 'copy-confirm') return require('./recovery-copy-actions').confirmCopy(root, request.plan, reportProgress);

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 
-export function ModalDialog({ id, open, onClose, preventEscape = false, children }) {
+export function ModalDialog({ id, open, onClose, preventEscape = false, ariaLabelledBy, children }) {
   const ref = useRef(null);
 
   useEffect(() => {
@@ -14,6 +14,7 @@ export function ModalDialog({ id, open, onClose, preventEscape = false, children
     <dialog
       ref={ref}
       id={id}
+      aria-labelledby={ariaLabelledBy}
       onMouseDown={e => {
         const dialog = ref.current;
         if (!dialog || preventEscape || !onClose || e.target !== dialog) return;

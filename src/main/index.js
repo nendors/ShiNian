@@ -44,7 +44,7 @@ const archiveCandidates = new Set();
 let main, configStore, dateNormalizer, duplicateIndex, contentRecognizer;
 let busy = false;
 let tray, quitting = false, exitWait, pdfVault, webdavProfiles;
-let checkingWatches = false;
+let checkingWatches = false, createMainWindow;
 
 const fileTasks = new FileTasks(status => {
   busy = status.busy;
@@ -53,6 +53,7 @@ const fileTasks = new FileTasks(status => {
 });
 
 function showMain() {
+  if ((!main||main.isDestroyed())&&!quitting)createMainWindow?.();
   if (main && !main.isDestroyed()) {
     if (main.isMinimized()) main.restore();
     main.show();
@@ -242,22 +243,19 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(null);
     const launchedAtStartup = process.argv.includes('--startup')||startupInfo.wasOpenedAtLogin===true;
     config.startupPlatform=process.platform;config.startupStatus=startupInfo.status||null;
-    main = windowFor('index.html', {
-      width: 1140,
-      height: 780,
-      minWidth: 900,
-      minHeight: 620,
-      show: !launchedAtStartup,
-      backgroundColor: nativeTheme.shouldUseDarkColors ? '#161e1c' : '#f5f6f8',
-      title: '拾年 · 文件自动整理',
-    });
+    createMainWindow=()=>{
+      if(quitting||main&&!main.isDestroyed())return;
+      main=windowFor('index.html',{
+        width:1140,height:780,minWidth:900,minHeight:620,show:true,
+        backgroundColor:nativeTheme.shouldUseDarkColors?'#161e1c':'#f5f6f8',title:'拾年 · 文件自动整理',
+      });
+      main.on('close',event=>{if(!quitting){event.preventDefault();main.hide();}});
+    };
 
     tray = new Tray(require('./tray-icon')(nativeImage));
     tray.on('click', showMain);
     tray.on('double-click', showMain);
     updateTray();
-
-    main.on('close', event => { if (!quitting) { event.preventDefault(); main.hide(); } });
 
     registerIpc({
       app,
@@ -282,6 +280,8 @@ if (!app.requestSingleInstanceLock()) {
       isQuitting: () => quitting,
       runtimeLog,
     });
+
+    if(!launchedAtStartup)createMainWindow();
 
     setInterval(async () => {
       if (quitting || busy || checkingWatches || configStore.config.paused || configStore.config.autoRetry === false) return;

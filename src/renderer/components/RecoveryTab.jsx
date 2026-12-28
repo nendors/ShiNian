@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useBackend } from '../backend.jsx';
 import {HistoryArchivePanel} from './HistoryArchivePanel.jsx';
+import {ModalDialog} from './ModalDialog.jsx';
 
 const STATUS = {
   'completed-recorded': '已记录完成',
@@ -17,6 +18,20 @@ const STATUS = {
 const LOCATION = { recoveryRoot: '恢复暂存目录', sourceRecoveryRoot:'来源隔离目录', quarantined:'隔离保留的原件', source: '来源', target: '目标', staged: '新副本暂存', previous: '旧目标备份', original: '原路径', staging: '暂存路径', destination: '计划新路径',rollbackNew:'回滚时隔离的新档' };
 const PHASE = { registered: '已登记', completed: '完成', 'rolled-back': '已回滚', unknown: '未知', 'stage-verified': '新副本已核验', 'old-preserved': '旧文件已保留', 'target-installed': '目标已安装', 'source-removed': '来源已清理', 'history-persisted': '历史已持久保存','history-saved':'历史已持久保存','old-target-staged':'旧目标已隔离','source-cleanup-started':'来源隔离开始','source-cleanup-finished':'来源已隔离','recovery-required':'需人工恢复','cleanup-pending':'待安全清理' };
 function labelStatus(value) { return STATUS[value] || value || '未知状态'; }
+const cleanupOperations=new Set(['verified-copy','verified-move','retire-copy','rule-trash']);
+function cleanupHint(transaction){
+  if(!cleanupOperations.has(transaction.operation)||!transaction.openAvailable)return null;
+  const roles=transaction.operation==='verified-move'?['staged','quarantined']:transaction.operation==='verified-copy'?['staged']:['quarantined'];
+  const blockers=roles.filter(role=>transaction.locations?.[role]?.status!=='missing');
+  if(blockers.length)return {eligible:false,reason:blockers.map(role=>{
+    const observed=transaction.locations?.[role];
+    return (LOCATION[role]||role)+(observed?.status==='present'?'仍存在，请核验文件内容':'状态暂不可核实')+(observed?.reason?'（'+observed.reason+'）':'');
+  }).join('；')+'。不按空残留清理。'};
+  if(!transaction.eventsValid||!(['completed','rolled-back'].includes(transaction.phase)||transaction.phase==='cleanup-pending'&&transaction.events?.some(e=>e.phase==='history-saved')))return {eligible:false,reason:'事务尚未达到可清理阶段；保留登记及所有文件。'};
+  return {eligible:true};
+}
+function cleanupError(e){return String(e?.message||e).replace(/^Error invoking remote method '[^']+': (?:Error: )?/,'');}
+
 
 function Location({ name, value }) {
   if (!value) return null;
@@ -34,6 +49,8 @@ export function RecoveryTab({ hidden }) {
   const backend = useBackend();
   const [result, setResult] = useState(null);
   const [selected, setSelected] = useState(null);
+  const [detailOpen,setDetailOpen]=useState(false);
+  const detailTrigger=useRef(null);
   const [copyPlan,setCopyPlan] = useState(null);
   const [copyResult,setCopyResult] = useState(null);
   const [includeCompleted, setIncludeCompleted] = useState(false);
@@ -54,20 +71,36 @@ export function RecoveryTab({ hidden }) {
     finally { if (id === requestId.current) setBusy(false); }
   }
   function load(show = includeCompleted, stack = [null]) {
-    setSelected(null);setCopyPlan(null);setCopyResult(null);setCursorStack(stack);
+    setDetailOpen(false);setSelected(null);setCopyPlan(null);setCopyResult(null);setCursorStack(stack);
     return request(() => backend.recoveryList({ limit: 25, includeCompleted: show, cursor: stack.at(-1) || undefined }), setResult);
   }
   useEffect(() => {
     if (!hidden) load();
-    else { requestId.current++; setBusy(false); }
+    else { requestId.current++; setBusy(false);setDetailOpen(false);setSelected(null);setCopyPlan(null);setCopyResult(null); }
   }, [hidden, backend]);
   const entries = (result?.transactions || []).filter(x => JSON.stringify([x.id, x.operation, x.status, x.journal, x.locations]).toLowerCase().includes(query.trim().toLowerCase()));
-  const inspect = (id, offset = 0) => {setCopyPlan(null);setCopyResult(null);return request(() => backend.recoveryInspect(id, { offset, limit: 20 }), setSelected);};
+  const inspect = (id, offset = 0) => {
+    setDetailOpen(true);setSelected(prev=>prev?.id===id?prev:null);setCopyPlan(null);setCopyResult(null);
+    return request(() => backend.recoveryInspect(id, { offset, limit: 20 }), setSelected);
+  };
+  function closeDetail(){
+    if(busy)return;
+    setDetailOpen(false);setSelected(null);setCopyPlan(null);setCopyResult(null);setError('');
+    requestAnimationFrame(()=>detailTrigger.current?.focus({preventScroll:true}));
+  }
   function prepareCopy(id,key) {setCopyPlan(null);setCopyResult(null);return request(() => backend.recoveryPrepare(id,key),setCopyPlan);}
   function confirmCopy() {if(!copyPlan || busy)return;const token=copyPlan.token;setCopyPlan(null);return request(() => backend.recoveryConfirm(token),setCopyResult);}
   async function cleanupEmpty(id){
-    if(!window.confirm('仅核验该项已登记的空暂存文件夹和对应事务清单。不回收或删除任何原件、暂存副本、未知内容或恢复历史。确认？'))return;
-    setCleanupNotice('');let cleaned=false;await request(()=>backend.recoveryCleanupEmpty(id),r=>{cleaned=true;setCleanupNotice('已清理 '+r.removed.length+' 个空暂存目录。'+(r.unresolved?'原事务结果仍未确认，恢复登记继续保留。':''));});
+    setCleanupNotice('');let preview=null;
+    await request(async()=>{try{return await backend.recoveryCleanupPreview(id);}catch(e){return {eligible:false,reason:cleanupError(e)};}},r=>{preview=r;});
+    if(!preview)return;
+    if(!preview.eligible){setCleanupNotice('未清理：'+preview.reason);return;}
+    if(!window.confirm('已只读核验 '+preview.folders.length+' 个登记暂存目录及清单：\n'+preview.folders.join('\n')+'\n仅清理空目录和已核验清单，原件、目标文件及恢复历史保留。确认？'))return;
+    let cleaned=false;
+    await request(async()=>{try{return await backend.recoveryCleanupEmpty(id);}catch(e){return {blocked:true,reason:cleanupError(e)};}},r=>{
+      if(r.blocked){setCleanupNotice('未完成清理，保留现存文件：'+r.reason);return;}
+      cleaned=true;setCleanupNotice('已清理 '+r.removed.length+' 个空暂存目录。'+(r.unresolved?'原事务结果仍未确认，恢复登记继续保留。':''));
+    });
     if(cleaned)await load(includeCompleted,cursorStack);
   }
   const openFolder = id => request(() => backend.recoveryOpen(id), () => {});
@@ -129,8 +162,8 @@ export function RecoveryTab({ hidden }) {
         <button type="button" className="primary" disabled={busy} onClick={() => load()}>重新核验</button>
       </div>
       <input aria-label="搜索本页恢复事务" placeholder="本页搜索事务编号、路径或状态" value={query} onChange={e => setQuery(e.target.value)} />
-      {busy && <p role="status">正在处理恢复中心请求，请稍候。</p>}{cleanupNotice&&<p role="status">{cleanupNotice}</p>}
-      {error && <p role="alert" className="recovery-warning">{error}</p>}
+      {busy&&!detailOpen && <p role="status">正在处理恢复中心请求，请稍候。</p>}{cleanupNotice&&<p role="status">{cleanupNotice}</p>}
+      {error&&!detailOpen && <p role="alert" className="recovery-warning">{error}</p>}
       {result && <p role="status">登记总数 {result.totalRegistrations ?? result.scanned ?? 0} · 当前显示 {entries.length} 项{result.truncated ? ' · 本页未覆盖全部登记，请继续核验' : ''}。</p>}
       {result && !entries.length && !result.invalid?.length && <p className="empty">当前查询没有恢复事务。旧版本未登记的事务不在本页显示。</p>}
       {result?.invalid?.map(item => <p role="alert" key={item.id} className="recovery-warning">无效登记 {item.id}：{item.reason}。保持文件原状。</p>)}
@@ -139,13 +172,18 @@ export function RecoveryTab({ hidden }) {
         <p>{new Date(t.createdAt).toLocaleString()} · {t.id}</p>
         <p>{t.advice}</p>
         <div className="actions">
-          <button disabled={busy} onClick={() => inspect(t.id)}>查看核验详情</button>
-          {t.openAvailable && <button disabled={busy} onClick={() => openFolder(t.id)}>打开已登记文件夹</button>}{t.openAvailable&&['verified-copy','verified-move','retire-copy','rule-trash'].includes(t.operation)&&['completed','rolled-back','cleanup-pending'].includes(t.phase)&&<button disabled={busy} onClick={()=>cleanupEmpty(t.id)}>核验清理空残留</button>}
+          <button disabled={busy} onClick={event=>{detailTrigger.current=event.currentTarget;inspect(t.id);}}>查看核验详情</button>
+          {t.openAvailable && <button disabled={busy} onClick={() => openFolder(t.id)}>打开已登记文件夹</button>}{cleanupHint(t)?.eligible&&<button disabled={busy} onClick={()=>cleanupEmpty(t.id)}>核验清理空残留</button>}
         </div>
+        {cleanupHint(t)&&!cleanupHint(t).eligible&&<p role="status">{cleanupHint(t).reason}</p>}
       </article>)}
       {result && <div className="preview-pager"><button disabled={busy || cursorStack.length <= 1} onClick={() => load(includeCompleted,cursorStack.slice(0,-1))}>上一页</button><span>第 {cursorStack.length} 页</span><button disabled={busy || !result.nextCursor} onClick={() => load(includeCompleted,[...cursorStack,result.nextCursor])}>下一页</button></div>}
-      {selected && <article className="panel recovery-detail">
-        <div className="row"><h3>核验详情 · {labelStatus(selected.status)}</h3><button disabled={busy} onClick={() => {setSelected(null);setCopyPlan(null);setCopyResult(null);}}>收起</button></div>
+      <ModalDialog id="recoveryDetailDialog" open={detailOpen&&!hidden} onClose={closeDetail} preventEscape={busy} ariaLabelledBy="recoveryDetailTitle">
+        <div className="recovery-dialog-heading"><h2 id="recoveryDetailTitle">核验详情{selected?' · '+labelStatus(selected.status):''}</h2><button type="button" disabled={busy} onClick={closeDetail}>关闭</button></div>
+        <div className="recovery-detail-body">
+        {busy&&<p role="status">正在核验，请稍候。</p>}
+        {error&&<p role="alert" className="recovery-warning">{cleanupError(error)}</p>}
+        {selected&&<article className="recovery-detail">
         <p>本次仅核验登记、路径和身份元数据；<strong>未验证内容完整性，不自动恢复或删除。</strong></p>
         <p>{selected.advice}</p>
         <p>最近记录阶段：{PHASE[selected.phase] || selected.phase} · {selected.eventsValid ? '事件记录格式有效' : '事件记录异常'}</p>
@@ -162,6 +200,8 @@ export function RecoveryTab({ hidden }) {
         {selected.events?.length > 0 && <details><summary>事务事件（{selected.events.length}条）</summary>{selected.events.map((e,i)=><p key={i}>{new Date(e.at).toLocaleString()} · {PHASE[e.phase] || e.phase}{e.note ? ' · '+e.note : ''}</p>)}</details>}
         {selected.openAvailable && <button disabled={busy} onClick={() => openFolder(selected.id)}>打开已登记文件夹</button>}
       </article>}
+        </div>
+      </ModalDialog>
     </article>
   </section>;
 }

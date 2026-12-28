@@ -673,6 +673,10 @@ function registerIpc({
   });
   ipcMain.handle('recoveryList', (_, options = {}) => listRecoveryTransactions(options));
   ipcMain.handle('recoveryInspect', (_, id, options) => inspectRecoveryTransaction(String(id), options));
+  ipcMain.handle('recoveryCleanupPreview',(_,id)=>{
+    if(isQuitting()||configStore.recoveryBlocked)return {eligible:false,folders:[],reason:'当前禁止清理恢复目录，保留全部数据。'};
+    return require('./recovery-registry').previewEmptyRecovery(String(id),nameReview.roots());
+  });
   ipcMain.handle('recoveryCleanupEmpty',(_,id)=>{
     if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止清理恢复目录');
     return fileTasks.run(()=>require('./recovery-registry').cleanupEmptyRecovery(String(id),nameReview.roots()),'核验并清理已登记空暂存目录');
