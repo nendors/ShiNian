@@ -110,6 +110,14 @@ on:
       - 'tests/unit/linux-registered-mime.test.js'
       - 'scripts/soak-integrated.cjs'
       - 'tests/unit/release-evidence.test.js'
+      - 'src/main/name-review.js'
+      - 'src/main/rename-history.js'
+      - 'src/main/service-worker.cjs'
+      - 'src/renderer/components/RulesTab.jsx'
+      - 'src/renderer/components/IncrementalSyncPanel.jsx'
+      - 'src/renderer/styles/workspace-2.css'
+      - 'tests/unit/name-review.test.js'
+      - 'tests/desktop/ui-workspace-browser.cjs'
   workflow_dispatch:
 permissions:
   contents: read
