@@ -9,6 +9,19 @@ async function sha(file){const hash=createHash('sha256');for await(const bytes o
 function cmd(file,args,cwd=root){const result=spawnSync(file,args,{cwd,encoding:'utf8',timeout:180000,maxBuffer:16*1024*1024});if(result.error)throw result.error;if(result.status!==0)throw Error(path.basename(file)+' failed: '+String(result.stderr||result.stdout).slice(-1000));return result.stdout;}
 function mark(name,details={}){report.steps.push({name,...details});console.log('PASS',name,JSON.stringify(details));}
 async function wait(fn,label,seconds=60){let latest;for(let i=0;i<seconds*5;i++){try{const value=await fn();if(value)return value;}catch(e){latest=e;}await delay(200);}throw Error(label+' failed: '+(latest?.message||'timeout'));}
+async function openMaintenance(c){
+ await c.eval("document.querySelector('[data-tab=settings]').click()");
+ await wait(()=>c.eval("document.querySelector('[data-tab=settings]').getAttribute('aria-current')==='page'"),'ordinary settings navigation');
+ assert.equal(await c.eval("Array.from(document.querySelectorAll('#settings h3')).some(x=>x.textContent==='未完成下载检查')"),false,'advanced maintenance must not appear in ordinary settings');
+ await c.eval("Array.from(document.querySelectorAll('#settings button')).find(b=>b.textContent==='打开高级设置（开发者模式）').click()");
+ await wait(()=>c.eval("document.querySelector('[data-tab=developer]')?.getAttribute('aria-current')==='page' && !!document.querySelector('#developer')"),'developer tools navigation');
+ await c.eval("Array.from(document.querySelectorAll('#developer summary')).find(s=>s.textContent.startsWith('高级文件维护')).click()");
+ await wait(()=>c.eval("Array.from(document.querySelectorAll('#developer h3')).some(x=>x.textContent==='未完成下载检查'&&x.getClientRects().length>0)"),'expanded developer maintenance');
+}
+async function closeMaintenance(c){
+ await c.eval("Array.from(document.querySelectorAll('#developer button')).find(b=>b.textContent==='退出开发者模式').click()");
+ await wait(()=>c.eval("!document.querySelector('#developer') && document.querySelector('[data-tab=settings]').getAttribute('aria-current')==='page'"),'exit developer tools');
+}
 class CDP{
  constructor(ws){this.ws=ws;this.next=0;this.pending=new Map();ws.addEventListener('message',e=>{const data=JSON.parse(e.data),p=this.pending.get(data.id);if(!p)return;this.pending.delete(data.id);clearTimeout(p.timer);data.error?p.reject(Error(data.error.message)):p.resolve(data.result);});}
  async eval(expression){const id=++this.next,result=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{this.pending.delete(id);reject(Error('CDP timeout'));},90000);this.pending.set(id,{timer,resolve,reject});this.ws.send(JSON.stringify({id,method:'Runtime.evaluate',params:{expression,awaitPromise:true,returnByValue:true}}));});if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text);return result.result?.value;}
@@ -71,10 +84,12 @@ async function launch(){
  assert.equal(saved.startupPlatform,platform);assert.equal(saved.startupAvailable,true);
  // Verify actual installed preload and rendered settings entry, plus
  // denial without an authorized candidate; never open a real user picker.
- assert.equal(await c.eval(`Boolean(typeof api.temporaryReviewScan==='function'&&typeof api.temporaryArchivePrepare==='function'&&typeof api.temporaryArchiveConfirm==='function'&&Array.from(document.querySelectorAll('#settings h3')).some(x=>x.textContent==='未完成下载检查'))`),true);
+ await openMaintenance(c);
+ assert.equal(await c.eval(`Boolean(typeof api.temporaryReviewScan==='function'&&typeof api.temporaryArchivePrepare==='function'&&typeof api.temporaryArchiveConfirm==='function'&&Array.from(document.querySelectorAll('#developer h3')).some(x=>x.textContent==='未完成下载检查'&&x.getClientRects().length>0))`),true);
  assert.equal(await c.eval('api.temporaryArchivePrepare("invalid","invalid",false).then(()=>false,()=>true)'),true);
  assert.equal(await c.eval('api.temporaryArchiveConfirm("invalid",true).then(()=>false,()=>true)'),true);
  assert.deepEqual((await c.eval('api.state()')).history.map(h=>h.id),saved.history.map(h=>h.id));
+ await closeMaintenance(c);
  mark('actual package unfinished download review and authorization denial without history mutation');
  assert.equal(await c.eval(`typeof api.sftpRecoveryRetry==='function'&&typeof api.sftpRecoveryRetryInspect==='function'`),true);
  assert.equal(await c.eval('api.sftpRecoveryRetry("invalid",1,false).then(()=>false,()=>true)'),true);
@@ -104,10 +119,9 @@ async function launch(){
  let macBaseline=null;
  if(platform==='linux'){
   assert.equal(await c.eval('typeof api.reviewRecycleVolume'), 'function');assert.equal(await c.eval("api.reviewRecycleVolume({days:0,limitGB:1}).then(()=>false,()=>true)"),true);
-  await c.eval("document.querySelector('[data-tab=settings]').click();Array.from(document.querySelectorAll('#settings button')).find(b=>b.textContent==='打开高级设置（开发者模式）').click()");
-  await wait(()=>c.eval("!!document.querySelector('#developer')"),'developer tools entry');
-  assert.equal(await c.eval("Array.from(document.querySelectorAll('#developer button')).some(b=>b.textContent==='Linux：选择本机卷回收站')"),true);
-  await c.eval("Array.from(document.querySelectorAll('#developer button')).find(b=>b.textContent==='退出开发者模式').click()");
+  await openMaintenance(c);
+  assert.equal(await c.eval("Array.from(document.querySelectorAll('#developer button')).some(b=>b.textContent==='Linux：选择本机卷回收站'&&b.getClientRects().length>0)"),true);
+  await closeMaintenance(c);
   mark('actual installed Linux local volume picker entry and invalid options refusal');
   // Isolated genuine desktop trash directory: test the installed package's
   // preload/IPC route, not the runner's personal trash or a mocked response.
