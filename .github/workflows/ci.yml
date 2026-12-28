@@ -134,7 +134,8 @@ jobs:
           path: release-evidence
       - name: Confirm full same-commit release evidence before any tag
         run: node scripts/validate-release-evidence.cjs release-evidence
-      - name: Publish verified stable installer, checksum and notes
+      - name: Assemble verified stable installer, checksum and notes
+        id: assemble
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -152,6 +153,7 @@ jobs:
           if grep -Fxq "$tag" <<< "$existing"; then
             gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url > existing.json
             node -e 'const r=require("./existing.json");const names=new Set(r.assets.map(a=>a.name));if(r.isDraft||!process.argv.slice(1).every(f=>names.has(f))||!names.has("SHA256SUMS.txt"))process.exit(1);console.log("Existing immutable release:",r.url)' "${files[@]}" "$source_archive" "$native_source_archive"
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           mkdir -p release-output
@@ -175,7 +177,41 @@ jobs:
           awk -v version="$version" '/^## / { if (found) exit; found=($2==version) } found { print }' CHANGELOG.md > release-output/notes.md
           test -s release-output/notes.md
           printf '\nWindows x64 NSIS、macOS Intel / Apple Silicon DMG/ZIP、Linux x64 AppImage/TAR。Windows未签名，macOS本机临时签名未公证，Linux未签名。\n\n已通过本次 Windows、macOS与Linux CI、真实桌面、实际安装或便携包与历史维护验证；同一提交的万文件两小时长测及同机性能对照通过。\n\nCommit: %s\nActions: %s/%s/actions/runs/%s\n\n请使用 SHA256SUMS.txt 核对文件完整性。\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> release-output/notes.md
-          assets=(); for file in "${files[@]}"; do assets+=("release-output/$file"); done
           printf '\nGPL-3.0-only：本版本对应的项目源代码与构建脚本在同一发布的 %s 中，无需额外费用；第三方许可及旧版ISC版权声明随包保留。已核对的 canvas MPL-2.0 上游源码及 Chromium FFmpeg 固定源码树、Electron 原始补丁和构建设定见 %s。\n' "$source_archive" "$native_source_archive" >> release-output/notes.md
-          gh release create "$tag" "${assets[@]}" "release-output/$source_archive" "release-output/$native_source_archive" release-output/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "拾年 ShiNian $version" --notes-file release-output/notes.md --latest
+          (cd release-output && sha256sum -c SHA256SUMS.txt)
+          echo "Verified release assets assembled for $tag at $GITHUB_SHA"
+      - uses: actions/upload-artifact@v7
+        if: success() && steps.assemble.outputs.already_published != 'true'
+        with:
+          name: ShiNian-verified-stable-release-assets
+          path: |
+            release-output/*.exe
+            release-output/*.dmg
+            release-output/*.zip
+            release-output/*.AppImage
+            release-output/*.tar.gz
+            release-output/SHA256SUMS.txt
+            release-output/notes.md
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Publish later stable versions automatically
+        if: success() && steps.assemble.outputs.already_published != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          tag="v$version"
+          if [[ "$version" == 2.0.0 ]]; then
+            echo "2.0.0: verified assets ready for authorized GitHub release UI; integration release write was denied on previous attempt."
+            exit 0
+          fi
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" == "$GITHUB_SHA" ]]
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,assets > existing.json 2>/dev/null; then
+            node -e 'const r=require("./existing.json"),names=new Set(r.assets.map(a=>a.name));if(r.isDraft||r.isPrerelease||!process.argv.slice(1).every(f=>names.has(f)))process.exit(1);console.log(r.url)' "ShiNian-$version-Setup.exe" "ShiNian-$version-mac-arm64.dmg" "ShiNian-$version-mac-arm64.zip" "ShiNian-$version-mac-x64.dmg" "ShiNian-$version-mac-x64.zip" "ShiNian-$version-linux-x86_64.AppImage" "ShiNian-$version-linux-x64.tar.gz" "ShiNian-$version-source.tar.gz" "ShiNian-$version-native-sources.tar.gz" SHA256SUMS.txt
+            exit 0
+          fi
+          gh release create "$tag" release-output/*.exe release-output/*.dmg release-output/*.zip release-output/*.AppImage release-output/*.tar.gz release-output/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "拾年 ShiNian $version" --notes-file release-output/notes.md --latest
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets,isDraft,isPrerelease
