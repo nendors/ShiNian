@@ -49,4 +49,21 @@ function deleteExhausted(history,id,now=new Date().toISOString()){
   });
   return {history:updated,status:'closed',closedCount};
 }
-module.exports={retryable,schedule,due,initialize,deleteExhausted,MAX_ATTEMPTS};
+// Batch actions operate on latest pending records. A partial transaction is
+// never retried/closed merely because its retry count is high.
+function needsRecovery(item){return Boolean(item.retainedTarget||item.pendingTrash||item.pendingRecycle?.length||item.workflowRunId||item.continuationFrom||item.copyRecovery?.id||item.retireRecoveries?.length);}
+function manualPending(history){
+  const groups=new Map();for(const h of history)if(isPending(h)&&h.source){const k=pathKey(h.source);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(h);}
+  return [...groups.values()].filter(rows=>rows[0].verificationPending&&!rows.some(needsRecovery)&&Number(rows[0].retryAttempts||0)<3).map(rows=>rows[0]);
+}
+function closeRepeated(history,now=new Date().toISOString()){
+  const groups=new Map();for(const h of history)if(isPending(h)&&h.source){const k=pathKey(h.source);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(h);}
+  const eligible=new Set();let blocked=0;
+  for(const [k,rows] of groups)if(Number(rows[0].retryAttempts||0)>=3){if(rows.some(needsRecovery)){blocked++;continue;}eligible.add(k);}
+  let closedCount=0;const updated=history.map(h=>{
+    if(!isPending(h)||!h.source||!eligible.has(pathKey(h.source)))return h;
+    closedCount++;return {...h,resolvedAt:now,resolution:'用户批量终止三次以上失败待办；保留原文件与历史',retryExhausted:true,retryAfter:null};
+  });
+  return {history:updated,closedCount,sourceCount:eligible.size,blocked};
+}
+module.exports={needsRecovery,manualPending,closeRepeated,retryable,schedule,due,initialize,deleteExhausted,MAX_ATTEMPTS};

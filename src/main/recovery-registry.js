@@ -92,6 +92,10 @@ class RecoveryRegistry {
     if (!UUID.test(id)) throw new Error('无效恢复编号');
     return runReader(this.folder, { type: 'folder', id });
   }
+  cleanupEmpty(id,protectedRoots){
+    if(!UUID.test(id))throw Error('无效恢复编号');
+    return runReader(this.folder,{type:'cleanup-empty',id,protectedRoots},{inactivityMs:30000,totalMs:60000});
+  }
   async prepareCopy(id, candidateKey, directory) {
     if (!UUID.test(id) || typeof candidateKey !== 'string' || candidateKey.length > 40 || !absolute(directory)) {
       throw new Error('无效的已登记恢复候选或用户选定目录');
@@ -146,4 +150,5 @@ function confirmRecoveryCopy(token) {
   if (!configured) throw new Error('恢复登记尚未初始化');
   return configured.confirmCopy(token);
 }
-module.exports = { RecoveryRegistry, configureRecoveryRegistry, registerRecovery, markRecovery, listRecoveryTransactions, inspectRecoveryTransaction, resolveRecoveryFolder, prepareRecoveryCopy, confirmRecoveryCopy };
+function cleanupEmptyRecovery(id,protectedRoots){if(!configured)throw Error('恢复登记尚未初始化');return configured.cleanupEmpty(id,protectedRoots);}
+module.exports = { cleanupEmptyRecovery, RecoveryRegistry, configureRecoveryRegistry, registerRecovery, markRecovery, listRecoveryTransactions, inspectRecoveryTransaction, resolveRecoveryFolder, prepareRecoveryCopy, confirmRecoveryCopy };

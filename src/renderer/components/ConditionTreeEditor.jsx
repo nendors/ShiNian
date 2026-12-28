@@ -6,6 +6,7 @@ const LABELS = {
 };
 const OPS={all:'AND · 满足全部',any:'OR · 满足任一',none:'NONE · 无一满足'};
 const advancedKeys=new Set(['nameEquals','nameStarts','nameEnds','extensionNot','ageMax','dateRange','weekday','currentWindow','depth','readonly','nativeLock','childCount','contentNotContains','contentEmpty','localTag','localTagMissing','localColor','localCommentContains','firstSeenWithinDays','firstSeenAge','lastSuccessWithinDays','lastSuccessNever','baseNameEquals','baseNameContains','baseNameStarts','baseNameEnds','baseNameNotContains','extensionNone','fileKind','macDeclaredType','windowsDeclaredMime','linuxDeclaredMime','imageDimension','audioProperty','videoProperty','baseNameRegex','downloadHost','downloadPath','macDownloadHost','macDownloadPath','mailHeaderFrom','macFinderTag','macFinderColor','macFinderCommentContains','macLastUsedWithinDays','macLastUsedOlderDays','windowsRecentRecordWithinDays','customPredicate']);
+const commonKeys=new Set(['kind','contains','notContains','extension','extensionNot','nameEquals','nameStarts','nameEnds','contentContains','age','ageMax','minSizeMB','maxSizeMB','always']);
 const advancedDefault=key=>['windowsDeclaredMime','linuxDeclaredMime'].includes(key)?{mime:'image/*'}:key==='macDeclaredType'?{identifier:'public.image',match:'conforms'}:['downloadHost','downloadPath','macDownloadHost','macDownloadPath'].includes(key)?{field:'hosturl',host:'',includeSubdomains:false,...(['downloadPath','macDownloadPath'].includes(key)?{scheme:'https',pathname:'/',match:'segmentPrefix'}:{})}:key==='nativeLock'?{provider:'windowsShare',blocked:true}:key==='videoProperty'?{axis:'durationMs',op:'gte',value:60000}:key==='audioProperty'?{axis:'durationMs',op:'gte',value:60000}:key==='imageDimension'?{axis:'width',op:'gte',value:1920}:key==='fileKind'?'pdf':key==='extensionNone'?true:['firstSeenWithinDays','firstSeenAge','lastSuccessWithinDays','macLastUsedWithinDays','macLastUsedOlderDays','windowsRecentRecordWithinDays'].includes(key)?7:key==='lastSuccessNever'?true:key==='macFinderColor'?'red':key==='localColor'?'none':key==='ageMax'?{days:1,basis:'modified'}:key==='dateRange'?{basis:'modified',from:'',to:''}:key==='weekday'?{basis:'modified',days:[1,2,3,4,5]}:key==='currentWindow'?{days:[1,2,3,4,5],start:'09:00',end:'18:00'}:key==='depth'?{op:'eq',value:0}:key==='childCount'?{op:'eq',value:0,kind:'all',includeHidden:true,scope:'direct'}:key==='readonly'||key==='contentEmpty'?true:'';
 const defaultValue = key => advancedKeys.has(key)?advancedDefault(key):key==='kind'?'file':key==='age'?{days:1,basis:'modified'}:key==='minSizeMB'||key==='maxSizeMB'?1:key==='always'?true:'';
 const newLeaf=()=>({type:'condition',key:'contains',value:''});
@@ -53,7 +54,7 @@ function AdvancedValue({node,setValue,disabled}){
  default:return <label>值<input required disabled={disabled} value={v??''} onChange={e=>setValue(e.target.value)}/>{key==='contentNotContains'&&<small>只对完整纯文本进行否定判定，不将OCR漏识别当作不存在。</small>}</label>;
  }
 }
-export function ConditionTreeEditor({ tree, onChange, disabled = false }) {
+export function ConditionTreeEditor({ tree, onChange, disabled = false, advanced = false }) {
   const total=count(tree), canGrow=total<64;
   function render(node,path=[],depth=1){
     const name=nodeKey(path),set=value=>onChange(update(tree,path,value));
@@ -67,14 +68,14 @@ export function ConditionTreeEditor({ tree, onChange, disabled = false }) {
         {node.children.map((child,i)=>render(child,[...path,i],depth+1))}
         <div className="actions">
           <button type="button" disabled={disabled||!canGrow||depth>=6} onClick={()=>set({...node,children:[...node.children,newLeaf()]})}>＋ 条件</button>
-          <button type="button" disabled={disabled||total>62||depth>=5} onClick={()=>set({...node,children:[...node.children,{type:'group',op:'all',children:[newLeaf()]}]})}>＋ 子条件组</button>
+          <button type="button" hidden={!advanced&&!node.children.some(c=>c.type==='group')} disabled={disabled||total>62||depth>=5} onClick={()=>set({...node,children:[...node.children,{type:'group',op:'all',children:[newLeaf()]}]})}>＋ 子条件组</button>
         </div>
       </fieldset>;
     }
     const setValue=value=>set({...node,value});
     return <div key={name} className="condition-leaf">
       <label>条件 {name}<select aria-label={`条件 ${name} 类型`} value={node.key} disabled={disabled} onChange={e=>set({type:'condition',key:e.target.value,value:defaultValue(e.target.value)})}>
-        {Object.entries(LABELS).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+        {Object.entries(LABELS).filter(([k])=>advanced||commonKeys.has(k)||k===node.key).map(([k,v])=><option key={k} value={k}>{v}{!advanced&&!commonKeys.has(k)?'（现有高级条件）':''}</option>)}
       </select></label>
       {node.key==='kind' ? <label>类型<select value={node.value} disabled={disabled} onChange={e=>setValue(e.target.value)}><option value="file">文件</option><option value="folder">文件夹</option></select></label>
       :node.key==='age' ? <div className="form-grid"><label>天数<input type="number" min="1" required value={node.value?.days??''} disabled={disabled} onChange={e=>setValue({...node.value,days:e.target.value===''?'':Number(e.target.value)})}/></label><label>时间依据<select value={node.value?.basis||'modified'} disabled={disabled} onChange={e=>setValue({...node.value,basis:e.target.value})}><option value="modified">修改时间</option><option value="created">真正创建时间</option><option value="legacy-created">原版创建时间兼容（修改时间）</option></select></label></div>

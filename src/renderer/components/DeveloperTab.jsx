@@ -1,4 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import {AppSweepPanel} from './AppSweepPanel.jsx';
+import {TemporaryReviewPanel} from './TemporaryReviewPanel.jsx';
+import {RecycleReviewPanel} from './RecycleReviewPanel.jsx';
 import {SyncProtectionPanel} from './SyncProtectionPanel.jsx';
 import { useBackend } from '../backend.jsx';
 
@@ -49,6 +52,49 @@ export function DeveloperTab({
       </article>
 
       <SyncProtectionPanel state={state} onSavePreferences={onSavePreferences}/>
+      <details className="panel"><summary>高级文件维护（临时文件、回收站、应用残留）</summary>
+      <TemporaryReviewPanel/><RecycleReviewPanel/><AppSweepPanel/>
+      </details>
+      <article className="panel">
+        <h3>日期归档</h3>
+        <label className="preference-row">
+          <div>
+            按文件名中的年份归档
+            <p>仅当文件名包含「YYYY年」（如「2024年_发票.pdf」）时优先按该年份归档；不含「年」字样或关闭时按文件日期归档。{state.startupPlatform==='linux'?' Linux 原生文件系统通常不允许写创建日期，仅根据名称归档，不伪造文件系统创建时间。':''}</p>
+          </div>
+          <input
+            id="date_enabled"
+            type="checkbox"
+            checked={!!state.datePolicy?.enabled}
+            onChange={e => updateDate({ enabled: e.target.checked })}
+          />
+        </label>
+        <label className="preference-row">
+          <div>
+            照片优先使用拍摄日期
+            <p>读取 JPG / TIFF 的 EXIF 拍摄时间；文件名含年份时仍以名称年份为准，不会改写文件时间。</p>
+          </div>
+          <input
+            id="date_exif"
+            type="checkbox"
+            checked={state.datePolicy?.exif !== false}
+            onChange={e => updateDate({ exif: e.target.checked })}
+          />
+        </label>
+        <label className="preference-row">
+          <div>
+            自动监测归档目录并纠偏
+            <p>持续监测归档目录内的文件；当发现年份、关键词分类不对或直接放入根目录的文件时，自动移至正确位置并清理空目录。</p>
+          </div>
+          <input
+            id="watchArchive"
+            type="checkbox"
+            checked={state.watchArchive !== false}
+            onChange={e => updatePref({ watchArchive: e.target.checked })}
+          />
+        </label>
+      </article>
+
       <article className="panel">
         <h3>本地智能命名与学习</h3>
         <p>默认不上传文件，不自动采纳建议。识别、学习和建议均在本机运行；确认后才改名。</p>

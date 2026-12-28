@@ -104,7 +104,10 @@ async function launch(){
  let macBaseline=null;
  if(platform==='linux'){
   assert.equal(await c.eval('typeof api.reviewRecycleVolume'), 'function');assert.equal(await c.eval("api.reviewRecycleVolume({days:0,limitGB:1}).then(()=>false,()=>true)"),true);
-  assert.equal(await c.eval("Array.from(document.querySelectorAll('#settings button')).some(b=>b.textContent==='Linux：选择本机卷回收站')"),true);
+  await c.eval("document.querySelector('[data-tab=settings]').click();Array.from(document.querySelectorAll('#settings button')).find(b=>b.textContent==='打开高级设置（开发者模式）').click()");
+  await wait(()=>c.eval("!!document.querySelector('#developer')"),'developer tools entry');
+  assert.equal(await c.eval("Array.from(document.querySelectorAll('#developer button')).some(b=>b.textContent==='Linux：选择本机卷回收站')"),true);
+  await c.eval("Array.from(document.querySelectorAll('#developer button')).find(b=>b.textContent==='退出开发者模式').click()");
   mark('actual installed Linux local volume picker entry and invalid options refusal');
   // Isolated genuine desktop trash directory: test the installed package's
   // preload/IPC route, not the runner's personal trash or a mocked response.

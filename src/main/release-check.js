@@ -24,13 +24,27 @@ function interpret(raw,current){
  if(!parseVersion(latest,{stable:true})||raw.html_url!==RELEASES+'/tag/v'+latest)throw fail('发行版本或公开地址无效');
  return{current,latest,status:classify(current,latest),releasePage:RELEASES};
 }
+// The official latest-release page may redirect to a canonical stable tag.
+// Never follow arbitrary redirects or accept a numeric version from page text.
+async function officialLatest(current,fetcher){
+ const response=await fetcher(RELEASES+'/latest',{method:'HEAD',redirect:'manual',cache:'no-store',credentials:'omit',headers:{'user-agent':'ShiNian-public-release-check'},signal:AbortSignal.timeout(TIMEOUT_MS)});
+ if(![301,302,303,307,308].includes(response?.status))return null;
+ const raw=response.headers?.get('location');if(typeof raw!=='string'||raw.length>512)return null;
+ let url;try{url=new URL(raw,RELEASES+'/latest');}catch{return null;}
+ const prefix=RELEASES+'/tag/v';if(!url.href.startsWith(prefix)||url.search||url.hash||url.username||url.password)return null;
+ const latest=url.href.slice(prefix.length);if(!parseVersion(latest,{stable:true}))return null;
+ return {current,latest,status:classify(current,latest),releasePage:RELEASES,source:'official-redirect'};
+}
 async function checkRelease(current,{fetcher=globalThis.fetch}={}){
  if(!parseVersion(current))throw fail('无法核验当前安装版本');
  let response;
  try{response=await fetcher(API,{method:'GET',redirect:'error',cache:'no-store',credentials:'omit',headers:{accept:'application/vnd.github+json','user-agent':'ShiNian-public-release-check'},signal:AbortSignal.timeout(TIMEOUT_MS)});}
  catch{throw fail('无法连接公开发行页，离线使用不受影响');}
  if(response?.status===404)return{current,latest:null,status:'no-stable-release',releasePage:RELEASES};
- if(response?.status===403||response?.status===429)throw fail('GitHub 请求受限，请稍后手工查看发行页');
+ if(response?.status===403||response?.status===429){
+  try{const fallback=await officialLatest(current,fetcher);if(fallback)return fallback;}catch{}
+  throw fail('GitHub 请求受限，请稍后手工查看发行页');
+ }
  const declared=response?.headers?.get('content-length');
  if(!response?.ok||!/^application\/(?:json|vnd\.github\+json)(?:\s*;|$)/i.test(response.headers?.get('content-type')||'')||(declared!==null&&declared!==undefined&&(!/^\d+$/.test(declared)||Number(declared)>MAX_BYTES))||!response.body)throw fail('公开发行数据不可用');
  const reader=response.body.getReader(),chunks=[];let length=0;
@@ -40,4 +54,4 @@ async function checkRelease(current,{fetcher=globalThis.fetch}={}){
  }catch(e){if(e?.code==='RELEASE_CHECK')throw e;throw fail('公开发行数据读取或解析失败');}
  finally{reader.releaseLock();}
 }
-module.exports={API,RELEASES,parseVersion,classify,interpret,checkRelease};
+module.exports={API,RELEASES,officialLatest,parseVersion,classify,interpret,checkRelease};

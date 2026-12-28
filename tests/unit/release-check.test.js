@@ -22,3 +22,9 @@ test('network, unavailable releases, oversized or malicious response fails close
  await assert.rejects(checkRelease('1.4.0',{fetcher:async()=>new Response('x'.repeat(1048577),{headers:{'content-type':'application/json'}})}),/过大/);
  await assert.rejects(checkRelease('1.4.0',{fetcher:async()=>reply({...metadata(),html_url:'https://evil.invalid'})}),/无效/);
 });
+test('limited API falls back only to an exact stable official latest redirect',async()=>{
+ const calls=[];
+ const r=await checkRelease('2.0.0',{fetcher:async(url,opts)=>{calls.push(url);if(url===API)return new Response('',{status:429});assert.equal(opts.method,'HEAD');assert.equal(opts.redirect,'manual');assert.equal(opts.credentials,'omit');return new Response(null,{status:302,headers:{location:RELEASES+'/tag/v2.0.1'}});}});
+ assert.equal(r.latest,'2.0.1');assert.equal(r.source,'official-redirect');assert.deepEqual(calls,[API,RELEASES+'/latest']);
+ await assert.rejects(checkRelease('2.0.0',{fetcher:async url=>url===API?new Response('',{status:403}):new Response(null,{status:302,headers:{location:'https://example.invalid/tag/v99.0.0'}})}),/受限/);
+});

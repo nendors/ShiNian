@@ -40,7 +40,7 @@ export function RecoveryTab({ hidden }) {
   const [query, setQuery] = useState('');
   const [cursorStack, setCursorStack] = useState([null]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(''),[cleanupNotice,setCleanupNotice]=useState('');
   const [workflows,setWorkflows]=useState(null),[workflowDone,setWorkflowDone]=useState(false),[workflowError,setWorkflowError]=useState(''),[workflowBusy,setWorkflowBusy]=useState(false);
   const [remoteChecks,setRemoteChecks]=useState({});
   const [attempts,setAttempts]=useState(null),[attemptDone,setAttemptDone]=useState(false),[attemptBusy,setAttemptBusy]=useState(false),[attemptError,setAttemptError]=useState('');
@@ -65,6 +65,11 @@ export function RecoveryTab({ hidden }) {
   const inspect = (id, offset = 0) => {setCopyPlan(null);setCopyResult(null);return request(() => backend.recoveryInspect(id, { offset, limit: 20 }), setSelected);};
   function prepareCopy(id,key) {setCopyPlan(null);setCopyResult(null);return request(() => backend.recoveryPrepare(id,key),setCopyPlan);}
   function confirmCopy() {if(!copyPlan || busy)return;const token=copyPlan.token;setCopyPlan(null);return request(() => backend.recoveryConfirm(token),setCopyResult);}
+  async function cleanupEmpty(id){
+    if(!window.confirm('仅核验该项已登记的空暂存文件夹和对应事务清单。不回收或删除任何原件、暂存副本、未知内容或恢复历史。确认？'))return;
+    setCleanupNotice('');let cleaned=false;await request(()=>backend.recoveryCleanupEmpty(id),r=>{cleaned=true;setCleanupNotice('已清理 '+r.removed.length+' 个空暂存目录。'+(r.unresolved?'原事务结果仍未确认，恢复登记继续保留。':''));});
+    if(cleaned)await load(includeCompleted,cursorStack);
+  }
   const openFolder = id => request(() => backend.recoveryOpen(id), () => {});
   async function loadWorkflows(done=workflowDone,offset=0){
     setWorkflowBusy(true);setWorkflowError('');try{setWorkflows(await backend.workflowRuns({includeCompleted:done,limit:20,offset}));}catch(e){setWorkflowError(e.message);}finally{setWorkflowBusy(false);}
@@ -96,8 +101,8 @@ export function RecoveryTab({ hidden }) {
     setAttemptBusy(true);setAttemptError('');try{await backend.abandonCopyAttempt(id);await loadAttempts(attemptDone,attempts?.offset||0);}catch(e){setAttemptError(e.message);}finally{setAttemptBusy(false);}
   }
   return <section id="recovery"  className={`tab${hidden ? ' hidden' : ''}`}>
-    <div className="section-head"><div><h2>事务恢复中心</h2><p>只读取拾年的恢复登记、真实路径身份和事件记录，不会自动删除或移动文件。</p></div></div>
-    <HistoryArchivePanel/>
+    <div className="section-head"><div><h2>事务恢复中心</h2><p>只读取恢复登记和身份；可手动核验清理已登记的空暂存目录，不自动删除或移动文件。</p></div></div>
+    <details className="panel recovery-advanced"><summary>高级诊断与历史备份（仅需要时展开）</summary><HistoryArchivePanel/>
     <article className="panel"><div className="row"><div><h3>独立原地改名登记</h3><p>改名尚未核实完成时禁止自动重放或其他规则处理相同文件。原件、目标及暂存由事务恢复中心核查。</p></div><button disabled={renameBusy} onClick={()=>loadRenames()}>查看改名登记</button></div>{renameError&&<p role="alert">{renameError}</p>}{renames&&<><label className="check"><input type="checkbox" checked={renameDone} onChange={e=>{setRenameDone(e.target.checked);loadRenames(e.target.checked,0);}}/>显示已完成</label><p>共 {renames.total} 条</p>{renames.rows.map(r=><article className="rule-card" key={r.id}><strong>{({running:'执行结果未确认',failed:'需人工核验',done:'已完成'})[r.phase]||r.phase}</strong><p className="path">{r.source} → {r.target}</p>{r.detail&&<p>{r.detail}</p>}<small>{r.id} · {new Date(r.updated_at).toLocaleString()}</small></article>)}<div className="preview-pager"><button disabled={renameBusy||!renames.offset} onClick={()=>loadRenames(renameDone,Math.max(0,renames.offset-20))}>上一页</button><span>第 {Math.floor(renames.offset/20)+1} 页</span><button disabled={renameBusy||renames.nextOffset==null} onClick={()=>loadRenames(renameDone,renames.nextOffset)}>下一页</button></div></>}</article>
     <article className="panel">
       <div className="row"><div><h3>普通规则复制登记</h3><p>同一来源身份、内容与规则修订只允许一次自动复制；中断后保留全部文件，不会自动重跑。</p></div><button disabled={attemptBusy} onClick={()=>loadAttempts()}>查看复制登记</button></div>
@@ -117,13 +122,14 @@ export function RecoveryTab({ hidden }) {
         {!['done','abandoned'].includes(r.phase)&&<button type="button" disabled={workflowBusy} onClick={()=>abandonWorkflow(r.id)}>人工确认终止后续动作</button>}
       </article>)}<div className="preview-pager"><button disabled={workflowBusy||!workflows.offset} onClick={()=>loadWorkflows(workflowDone,Math.max(0,workflows.offset-20))}>上一页</button><span>第 {Math.floor(workflows.offset/20)+1} 页</span><button disabled={workflowBusy||workflows.nextOffset==null} onClick={()=>loadWorkflows(workflowDone,workflows.nextOffset)}>下一页</button></div></>}
     </article>
+    </details>
     <article className="panel">
       <div className="row recovery-toolbar">
         <label className="check"><input type="checkbox" checked={includeCompleted} onChange={e => { setIncludeCompleted(e.target.checked); load(e.target.checked); }} disabled={busy} /> 显示已完成与回滚记录</label>
         <button type="button" className="primary" disabled={busy} onClick={() => load()}>重新核验</button>
       </div>
       <input aria-label="搜索本页恢复事务" placeholder="本页搜索事务编号、路径或状态" value={query} onChange={e => setQuery(e.target.value)} />
-      {busy && <p role="status">正在处理恢复中心请求，请稍候。</p>}
+      {busy && <p role="status">正在处理恢复中心请求，请稍候。</p>}{cleanupNotice&&<p role="status">{cleanupNotice}</p>}
       {error && <p role="alert" className="recovery-warning">{error}</p>}
       {result && <p role="status">登记总数 {result.totalRegistrations ?? result.scanned ?? 0} · 当前显示 {entries.length} 项{result.truncated ? ' · 本页未覆盖全部登记，请继续核验' : ''}。</p>}
       {result && !entries.length && !result.invalid?.length && <p className="empty">当前查询没有恢复事务。旧版本未登记的事务不在本页显示。</p>}
@@ -134,7 +140,7 @@ export function RecoveryTab({ hidden }) {
         <p>{t.advice}</p>
         <div className="actions">
           <button disabled={busy} onClick={() => inspect(t.id)}>查看核验详情</button>
-          {t.openAvailable && <button disabled={busy} onClick={() => openFolder(t.id)}>打开已登记文件夹</button>}
+          {t.openAvailable && <button disabled={busy} onClick={() => openFolder(t.id)}>打开已登记文件夹</button>}{t.openAvailable&&['verified-copy','verified-move','retire-copy','rule-trash'].includes(t.operation)&&['completed','rolled-back','cleanup-pending'].includes(t.phase)&&<button disabled={busy} onClick={()=>cleanupEmpty(t.id)}>核验清理空残留</button>}
         </div>
       </article>)}
       {result && <div className="preview-pager"><button disabled={busy || cursorStack.length <= 1} onClick={() => load(includeCompleted,cursorStack.slice(0,-1))}>上一页</button><span>第 {cursorStack.length} 页</span><button disabled={busy || !result.nextCursor} onClick={() => load(includeCompleted,[...cursorStack,result.nextCursor])}>下一页</button></div>}

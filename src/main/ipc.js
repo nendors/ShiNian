@@ -75,14 +75,19 @@ function registerIpc({
   const versionReview=new VersionReview({history:()=>configStore.config.history,recognizer:contentRecognizer,settings:()=>configStore.config,nameReview,saveHistory:()=>configStore.save(),broadcast,trash:file=>shell.trashItem(file)});
   // A fixed public release check is initiated only by an explicit button;
   // external URLs cannot be supplied by the renderer.
-  let releaseCheck=null;
+  let releaseCheck=null,releaseCache=null;
   ipcMain.handle('publicReleaseInfo',()=>({current:app.getVersion()}));
   ipcMain.handle('publicReleaseCheck',()=>{
-    if(!releaseCheck)releaseCheck=require('./release-check').checkRelease(app.getVersion()).finally(()=>{releaseCheck=null;});
+    const now=Date.now(),current=app.getVersion(),releasePage=require('./release-check').RELEASES;
+    if(releaseCache&&releaseCache.current===current&&now<releaseCache.expires)return {...releaseCache.value,cached:true};
+    if(!releaseCheck)releaseCheck=require('./release-check').checkRelease(current).catch(e=>({current,latest:null,status:'unavailable',releasePage,detail:e.message})).then(value=>{
+      releaseCache={current,value,expires:Date.now()+(value.status==='unavailable'?60000:300000)};
+      return value;
+    }).finally(()=>{releaseCheck=null;});
     return releaseCheck;
   });
   ipcMain.handle('publicReleasePage',()=>shell.openExternal(require('./release-check').RELEASES));
-  ipcMain.handle('versionReviewList',(_,options)=>versionReview.list(options));
+  ipcMain.handle('versionReviewList',(_,options)=>versionReview.listLive(options));
   ipcMain.handle('versionReviewCompare',(_,a,b)=>versionReview.compare(String(a),String(b)));
   ipcMain.handle('versionReviewKeepPrepare',(_,group,keep,scope,cross)=>versionReview.prepareKeep(String(group),String(keep),scope,cross));
   ipcMain.handle('versionReviewKeepConfirm',(_,id)=>{
@@ -97,7 +102,13 @@ function registerIpc({
     if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改文件或历史记录');
     return fileTasks.run(()=>versionReview.confirmArchive(String(planId)),'手动版本归档');
   });
-  ipcMain.handle('nameReviewList',(_,options)=>nameReview.list(options));
+  ipcMain.handle('nameReviewList',(_,options)=>nameReview.listLive(options));
+  ipcMain.handle('historyPresence',async(_,ids)=>{
+    if(!Array.isArray(ids)||ids.length>50||ids.some(id=>typeof id!=='string'||id.length>128))throw Error('只读核验限当前页50条历史');
+    const wanted=new Set(ids),rows=configStore.config.history.filter(h=>wanted.has(h.id)&&!h.taskOnly).map(h=>({id:h.id,target:h.replacement||(h.undoneAt&&h.action==='move'?h.source:h.error||h.skipped?h.source:h.target)})).filter(h=>h.target);
+    const result=await require('./review-presence').reviewPresence(rows,{roots:nameReview.roots()});
+    return Object.fromEntries(rows.map(h=>[h.id,result.byPath.get(pathKey(h.target))]));
+  });
   ipcMain.handle('nameReviewStatusPage',(_,ids)=>{if(isQuitting())throw Error('应用正在退出');return fileTasks.run(()=>nameReview.statusPage(ids),'只读检查本页文件状态');});
   ipcMain.handle('nameReviewChooseFolder',async(_,recursive)=>{
     const result=await dialog.showOpenDialog({title:'选择待命名文件夹（仅查看元数据）',properties:['openDirectory']});
@@ -548,11 +559,41 @@ function registerIpc({
   });
 
   ipcMain.handle('retryVerification', (_, id) => {
-    const item = configStore.config.history.find(h => h.id === id && h.verificationPending && !h.resolvedAt);
-    if (!item) throw new Error('待办已处理或记录已失效');
-    return processPaths([item.source], false, item.rules ?? !item.verificationPending);
+    if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止重新处理待办');
+    return fileTasks.run(()=>{
+      const history=configStore.config.history,item=history.find(h=>h.id===id&&h.verificationPending&&!h.resolvedAt);
+      if(!item)throw Error('待办已处理或记录已失效');
+      if(history.some(h=>taskHistory.isPending(h)&&h.source&&samePath(h.source,item.source)&&require('./retry-policy').needsRecovery(h)))throw Error('该文件有未确认恢复事务，请先检查恢复中心');
+      return processPathsNow([item.source],false,item.rules??!item.verificationPending,true);
+    },'重新核验选定待办');
   });
-
+  ipcMain.handle('closeRepeatedPending',()=>{
+    if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改历史');
+    return fileTasks.run(async()=>{
+      const config=configStore.config,old=config.history,r=require('./retry-policy').closeRepeated(old);
+      if(r.closedCount){config.history=r.history;try{await configStore.save();}catch(e){config.history=old;throw e;}}
+      broadcast();return {closedCount:r.closedCount,sourceCount:r.sourceCount,blocked:r.blocked};
+    },'批量关闭三次以上失败待办');
+  });
+  ipcMain.handle('closeMissingPending',()=>{
+    if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改历史记录');
+    return fileTasks.run(async()=>{
+      const config=configStore.config,previous=config.history;
+      const eligible=h=>taskHistory.isPending(h)&&h.source&&!h.retainedTarget&&!h.pendingTrash&&!h.pendingRecycle?.length&&!h.workflowRunId&&!h.copyRecovery?.id&&!h.retireRecoveries?.length;
+      const rows=previous.filter(eligible).map(h=>({target:h.source}));
+      const presence=await require('./review-presence').reviewPresence(rows,{roots:nameReview.roots()});
+      const missing=rows.filter(r=>presence.byPath.get(pathKey(r.target))==='missing');
+      const confirmed=await require('./review-presence').reviewPresence(missing,{roots:nameReview.roots()});
+      if(isQuitting()||configStore.recoveryBlocked||config.history!==previous)throw Error('历史记录已变化，请刷新');
+      let closed=0;const now=new Date().toISOString();
+      const updated=previous.map(h=>{
+        if(!eligible(h)||confirmed.byPath.get(pathKey(h.source))!=='missing')return h;
+        closed++;return {...h,resolvedAt:now,resolution:'已核验源文件当前不存在，关闭失效待办；保留历史',retryAfter:null,retryExhausted:true};
+      });
+      if(closed){config.history=updated;try{await configStore.save();}catch(e){config.history=previous;throw e;}broadcast();}
+      return {closed,unknown:presence.unknownCount};
+    },'清理已不存在文件的待办记录');
+  });
   ipcMain.handle('deleteExhaustedRetry', (_, id) => {
     if (isQuitting()) throw new Error('应用正在退出，未接收新任务');
     if (configStore.recoveryBlocked) throw new Error('历史配置等待恢复，禁止修改文件或记录');
@@ -582,14 +623,14 @@ function registerIpc({
     if (retryPendingTask) return retryPendingTask;
     retryPendingTask = fileTasks.run(async () => {
       // Re-read on execution: tasks ahead of this one may already resolve entries.
-      const pending = taskHistory.pending(configStore.config.history, pathKey);
+      const pending = require('./retry-policy').manualPending(configStore.config.history);
       if (!pending.length) return [];
       return processPathsNow(
         pending.map(item => item.source),
         false,
-        new Map(pending.map(item => [item.source, item.rules])),
+        new Map(pending.map(item => [item.source, item.rules??!item.verificationPending])),true,
       );
-    }, '重新处理待办', { scope: '全部未解决待办（相同来源只处理一次）' }).finally(() => {
+    }, '重新处理待办', { scope: '可重试待办（跳过三次以上失败及需恢复的事务）' }).finally(() => {
       retryPendingTask = null;
     });
     return retryPendingTask;
@@ -632,6 +673,10 @@ function registerIpc({
   });
   ipcMain.handle('recoveryList', (_, options = {}) => listRecoveryTransactions(options));
   ipcMain.handle('recoveryInspect', (_, id, options) => inspectRecoveryTransaction(String(id), options));
+  ipcMain.handle('recoveryCleanupEmpty',(_,id)=>{
+    if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止清理恢复目录');
+    return fileTasks.run(()=>require('./recovery-registry').cleanupEmptyRecovery(String(id),nameReview.roots()),'核验并清理已登记空暂存目录');
+  });
   ipcMain.handle('recoveryOpen', async (_, id) => {
     // Renderer sends only the registered UUID; never accepts an arbitrary folder.
     const folder = await resolveRecoveryFolder(String(id));

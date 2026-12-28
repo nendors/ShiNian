@@ -69,12 +69,12 @@ function VersionReviewTabContent({hidden,state}){
   },{confirmed:true});
  }
  return <section id="versions" className={`tab${hidden?' hidden':''}`}>
-  <div className="section-head"><div><h2>文件版本整理</h2><p>按历史或明确选择的目录发现疑似版本组，本地核验内容。选择一个要保留的版本，其余可经核验及明确确认移入系统回收站；也可选择另存归档。绝不自动删除。</p></div><button disabled={busy||!enabled} onClick={()=>reload()}>刷新</button></div>
+  <div className="section-head"><div><h2>文件版本整理</h2><p>选择保留的版本，核验后将其余移入系统回收站；不会自动删除。</p></div><button disabled={busy||!enabled} onClick={()=>reload()}>刷新</button></div>
   <div className="panel name-review-privacy"><button disabled={busy||!enabled} onClick={()=>scan(false)}>选择本地文件夹</button><label className="check"><input type="checkbox" checked={recursive} disabled={busy||!enabled} onChange={e=>setRecursive(e.target.checked)}/> 包含子目录</label>{list?.scanInfo&&<button disabled={busy||!enabled} onClick={()=>scan(true)}>重新扫描所选目录</button>}{list?.scanInfo&&<span title={list.scanInfo.root}>{list.scanInfo.root}{list.scanInfo.truncated?" · 结果不完整":""}</span>}<label className="check"><input type="checkbox" checked={crossDirectory} disabled={busy||!enabled} onChange={e=>setCrossDirectory(e.target.checked)}/> 跨目录同基名版本线索</label></div>
   {notice&&<p role="status">{notice}</p>}
-  <div className="name-review-grid"><article className="panel">
+  <div className="name-review-grid"><article className="panel version-review-list">
     <label>搜索疑似版本组<input aria-label="搜索版本组" value={query} onChange={e=>setQuery(e.target.value)} disabled={busy||!enabled}/></label>
-    <label>候选来源<select aria-label="版本候选来源" value={scope} onChange={e=>setScope(e.target.value)} disabled={busy||!enabled}><option value="history">整理历史</option><option value="selected">所选目录</option><option value="both">历史及所选目录</option></select></label><p role="status">{list?.total??'—'} 组{crossDirectory?'跨目录':'同目录'}疑似版本</p>
+    <label>候选来源<select aria-label="版本候选来源" value={scope} onChange={e=>setScope(e.target.value)} disabled={busy||!enabled}><option value="history">整理历史</option><option value="selected">所选目录</option><option value="both">历史及所选目录</option></select></label><p role="status">{list?.total??'—'} 组{crossDirectory?'跨目录':'同目录'}疑似版本</p>{Boolean(list?.missingCount||list?.unknownCount)&&<p role="status">已排除 {list.missingCount||0} 个当前不存在的文件；{list.unknownCount||0} 个暂不可核实，仍保留记录。</p>}
     {!list?.groups?.length&&<p className="empty">暂无疑似版本组；命名线索并不等于同一内容。</p>}
     {list?.groups?.map(g=><button type="button" key={g.key} disabled={busy||!enabled} className={`name-candidate ${selected?.key===g.key?'selected':''}`} onClick={()=>pick(g)}><strong>{g.baseName} · {g.candidateCount||g.items.length} 个候选</strong><small>{g.folder}</small></button>)}
     {list&&<div className="preview-pager"><button disabled={!list.offset||busy||!enabled} onClick={()=>reload(Math.max(0,list.offset-20))}>上一页</button><button disabled={list.nextOffset==null||busy||!enabled} onClick={()=>reload(list.nextOffset)}>下一页</button></div>}

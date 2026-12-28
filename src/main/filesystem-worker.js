@@ -228,6 +228,7 @@ module.exports={
   windowsDeclaredMime:(file,value,expected)=>require('./windows-registered-mime').read(file,value,expected),
   linuxDeclaredMime:(file,value,expected)=>require('./linux-registered-mime').read(file,value,expected),
   zipArtifact:(type,input,output,progress)=>{const zip=require('./secure-zip');if(type==='zip')return zip.createZip(input,output,progress);if(type==='unzip')return zip.extractZip(input,output,progress);throw Error('无效ZIP动作');},
+  probeReviewPresence:files=>require('./review-presence').probePaths(files),
   scanNameReview:(folder,recursive,protectedRoots,privateRoots,progress)=>require('./name-scan').scanNameReview(folder,recursive,protectedRoots,privateRoots,progress),
   scanSmartFolder:(folder,recursive,protectedRoots,privateRoots,identity,progress)=>require('./name-scan').scanNameReview(folder,recursive,protectedRoots,privateRoots,progress,identity),
   treeSnapshot:(root,progress)=>require('./directory-tree').snapshotTree(root,progress),

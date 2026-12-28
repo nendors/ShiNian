@@ -38,6 +38,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.locator('[data-tab=settings]').click();await page.locator('#themeMode').selectOption('system');
    await page.emulateMedia({colorScheme:'dark'});await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
    await page.emulateMedia({colorScheme:'light'});await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
+   const goTab=async tab=>{if(['names','versions','recovery'].includes(tab)&&!(await page.locator('[data-tab="'+tab+'"]').isVisible()))await page.locator('aside [data-tab="manual"]').click();await page.locator('[data-tab="'+tab+'"]').click();};
    for(const theme of ['light','dark']){
     await page.locator('[data-tab=settings]').click();await page.locator('#themeMode').selectOption(theme);
     await page.waitForFunction(async(theme)=>document.documentElement.dataset.theme===theme&&(await window.api.state()).theme===theme,theme);
@@ -48,14 +49,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
      await new Promise(r=>requestAnimationFrame(r));if(!correct())return false;
      await new Promise(r=>requestAnimationFrame(r));return correct()&&(await window.api.state()).theme===theme;
     },theme,{timeout:5000});
-    for(const tab of ['overview','rules','history','names','versions','recovery','settings']){
-     const start=performance.now();await page.locator('[data-tab="'+tab+'"]').click();await page.locator('#'+tab).waitFor({state:'visible'});latencies.push(performance.now()-start);
+    for(const tab of ['overview','rules','history','manual','names','versions','recovery','settings']){
+     const start=performance.now();await goTab(tab);await page.locator('#'+tab).waitFor({state:'visible'});latencies.push(performance.now()-start);
      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),viewport.width+' '+theme+' '+tab+' horizontal overflow');
     }
    }
-   await page.locator('[data-tab="names"]').click();await page.evaluate(()=>window.__holdNamePreview());
+   await goTab('names');await page.evaluate(()=>window.__holdNamePreview());
    await page.getByRole('button',{name:/未命名.pdf/}).click();await page.waitForFunction(()=>window.__namePreviewStarted===1);
-   await page.locator('[data-tab="overview"]').click();await page.locator('[data-tab="names"]').click();await page.evaluate(()=>window.__releaseNamePreview());
+   await page.locator('[data-tab="overview"]').click();await goTab('names');await page.evaluate(()=>window.__releaseNamePreview());
    await page.getByText('本地识别或安全改名进行中；不上传文件。',{exact:true}).waitFor({state:'hidden'});
    assert.equal(await page.getByText('演示本地文本',{exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'确认安全改名'}).count(),0);
    await page.getByRole('button',{name:/未命名.pdf/}).click();await page.getByText('演示本地文本').waitFor();
@@ -64,16 +65,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.evaluate(()=>window.__setNameEnabled(false));await page.getByText('开发者配置已关闭内容预览；请启用后再识别。').waitFor();assert.equal(await page.getByRole('button',{name:'确认安全改名'}).count(),0);
    await page.evaluate(()=>window.__setNameEnabled(true));await page.getByRole('button',{name:/未命名.pdf/}).click();await page.getByText('演示本地文本').waitFor();
    assert.equal(await page.evaluate(()=>window.__confirmedName),undefined);await page.evaluate(()=>window.__holdNameConfirm());
-   await page.getByRole('button',{name:'确认安全改名'}).click();await page.waitForFunction(()=>window.__nameConfirmStarted===1);await page.locator('[data-tab="overview"]').click();await page.locator('[data-tab="names"]').click();await page.evaluate(()=>window.__releaseNameConfirm());
+   await page.getByRole('button',{name:'确认安全改名'}).click();await page.waitForFunction(()=>window.__nameConfirmStarted===1);await page.locator('[data-tab="overview"]').click();await goTab('names');await page.evaluate(()=>window.__releaseNameConfirm());
    await page.waitForFunction(()=>window.__confirmedName==='归档通知.pdf');assert.equal(await page.evaluate(()=>window.__nameConfirmStarted),1);assert.equal(await page.getByRole('button',{name:'确认安全改名'}).count(),0);
-   await page.locator('[data-tab="versions"]').click();
+   await goTab('versions');
    await page.getByRole('button',{name:/方案.pdf · 2 个候选/}).click();await page.evaluate(()=>window.__holdVersionCompare());
-   await page.getByRole('button',{name:'本地比较内容'}).click();await page.waitForFunction(()=>window.__versionCompareStarted===1);await page.locator('[data-tab="overview"]').click();await page.locator('[data-tab="versions"]').click();await page.evaluate(()=>window.__releaseVersionCompare());
+   await page.getByRole('button',{name:'本地比较内容'}).click();await page.waitForFunction(()=>window.__versionCompareStarted===1);await page.locator('[data-tab="overview"]').click();await goTab('versions');await page.evaluate(()=>window.__releaseVersionCompare());
    await page.getByText('正在完整核验并提取本地文本，不上传文件。',{exact:true}).waitFor({state:'hidden'});
    assert.equal(await page.getByText('内容不同',{exact:true}).count(),0);
    await page.getByRole('button',{name:/方案.pdf · 2 个候选/}).click();await page.getByRole('button',{name:'本地比较内容'}).click();await page.getByText('内容不同',{exact:true}).first().waitFor();await page.getByText('第 1 行：旧行',{exact:true}).waitFor();await page.getByText('第 2 行：新行',{exact:true}).waitFor();await page.getByText('文档文本超出节选范围，以下不是完整差异。').waitFor();
    await page.evaluate(()=>window.__holdVersionPrepare());await page.getByRole('button',{name:'将此版本移入归档'}).first().click();await page.waitForFunction(()=>window.__versionPrepareStarted===1);
-   await page.locator('[data-tab="history"]').click();await page.locator('[data-tab="versions"]').click();await page.evaluate(()=>window.__releaseVersionPrepare());
+   await page.locator('[data-tab="history"]').click();await goTab('versions');await page.evaluate(()=>window.__releaseVersionPrepare());
    await page.getByText('正在完整核验并提取本地文本，不上传文件。',{exact:true}).waitFor({state:'hidden'});
    assert.equal(await page.getByRole('button',{name:'确认移动旧版本'}).count(),0);assert.equal(await page.evaluate(()=>window.__versionConfirmCalled),undefined);
    // A fresh, current comparison and plan still work; confirmation is
@@ -83,7 +84,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    assert.equal(await page.evaluate(()=>window.__versionConfirmCalled),undefined);await page.getByRole('button',{name:'确认移动旧版本'}).click();
    await page.getByText('已安全归档旧版本，可从历史撤销。',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.__versionConfirmCalled),1);
    await page.getByRole('button',{name:/方案.pdf · 2 个候选/}).click();await page.getByLabel('保留版本').selectOption('a');
-   await page.evaluate(()=>window.__holdKeepPrepare());await page.getByRole('button',{name:'预览保留所选并回收其余'}).click();await page.waitForFunction(()=>window.__keepStarted===1);await page.locator('[data-tab="history"]').click();await page.locator('[data-tab="versions"]').click();await page.evaluate(()=>window.__releaseKeepPrepare());await page.getByText('正在完整核验并提取本地文本，不上传文件。',{exact:true}).waitFor({state:'hidden'});assert.equal(await page.getByRole('button',{name:/确认移入回收站/}).count(),0);assert.equal(await page.evaluate(()=>window.__keepConfirmed),undefined);
+   await page.evaluate(()=>window.__holdKeepPrepare());await page.getByRole('button',{name:'预览保留所选并回收其余'}).click();await page.waitForFunction(()=>window.__keepStarted===1);await page.locator('[data-tab="history"]').click();await goTab('versions');await page.evaluate(()=>window.__releaseKeepPrepare());await page.getByText('正在完整核验并提取本地文本，不上传文件。',{exact:true}).waitFor({state:'hidden'});assert.equal(await page.getByRole('button',{name:/确认移入回收站/}).count(),0);assert.equal(await page.evaluate(()=>window.__keepConfirmed),undefined);
    await page.getByRole('button',{name:/方案.pdf · 2 个候选/}).click();await page.getByLabel('保留版本').selectOption('a');await page.getByRole('button',{name:'预览保留所选并回收其余'}).click();await page.getByRole('button',{name:'确认移入回收站（1 项）'}).waitFor();assert.equal(await page.evaluate(()=>window.__keepConfirmed),undefined);await page.getByRole('button',{name:'确认移入回收站（1 项）'}).click();await page.getByText(/已确认回收 1 项/).waitFor();assert.equal(await page.evaluate(()=>window.__keepConfirmed),1);
    await page.evaluate(()=>window.__setVersionEnabled(false));await page.getByText('开发者设置已关闭版本比较。',{exact:true}).waitFor();
    assert.equal(await page.getByLabel('搜索版本组').isEnabled(),false);assert.equal(await page.getByRole('button',{name:'选择本地文件夹'}).isEnabled(),false);
@@ -91,6 +92,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 
 
 
+   await page.locator('[data-tab="settings"]').click();
+   assert.equal(await page.locator('#settings').getByRole('button',{name:'Linux：选择本机卷回收站'}).count(),0);
+   await page.locator('[data-tab="rules"]').click();
+   assert.equal(await page.locator('.rules-tools').count(),0);
+   await page.locator('#ruleList .rule-card').first().getByRole('button',{name:'编辑',exact:true}).click();
+   const simpleType=page.locator('#editor').getByLabel('条件 1 类型');
+   await simpleType.waitFor();assert.equal(await simpleType.locator('option[value="imageDimension"]').count(),0);
+   await page.locator('#cancelEdit').click();
+   await page.locator('[data-tab="settings"]').click();await page.getByRole('button',{name:'打开高级设置（开发者模式）'}).click();await page.locator('#developer').waitFor({state:'visible'});
    await page.locator('[data-tab="rules"]').click();assert.equal(await page.locator('#ruleList .rule-card').count(),12);
    // Real CSS regression: expanded utility panels and long unbroken text
    // must not widen the document or turn Chinese action labels vertical.

@@ -9,7 +9,7 @@ export function NameReviewTab({hidden,state,onSavePreferences,onMessage}){
  function invalidate(){context.current++;statusSeq.current++;setSelected(null);setPreview(null);setDraft('');setRecorded(null);setStatusBusy(false);setError('');}
  const load=async(off=offset,q=query,m=mode,s=scope)=>{
    const seq=++listSeq.current,epoch=context.current;statusSeq.current++;setRecorded(null);setStatusBusy(false);
-   try{const r=await backend.nameReviewList({query:q,mode:m,scope:s,offset:off,limit:30});if(seq===listSeq.current&&epoch===context.current)setList(r);}
+   try{const r=await backend.nameReviewList({query:q,mode:m,scope:s,offset:off,limit:30});if(seq===listSeq.current&&epoch===context.current){setList(r);setOffset(r.offset??off);}}
    catch(e){if(seq===listSeq.current&&epoch===context.current)setError(e.message);}
  };
  // Do not let a stale candidate or token survive a new list context, a
@@ -51,15 +51,15 @@ export function NameReviewTab({hidden,state,onSavePreferences,onMessage}){
  };
  return <section id="names" className={`tab${hidden?' hidden':''}`}>
    <div className="section-head"><div><h2>命名整理待办</h2><p>从历史或主动选择的本地目录查找疑似无意义名称、重名编号；未整理过的文件也支持。全部本机识别，不上传。</p></div><button className="btn-ghost" disabled={busy} onClick={()=>reload()}>刷新列表</button></div>
-   <div className="name-review-privacy panel"><strong>本地识别</strong><span>PDF、图片OCR、文本和Office文字预览；低置信度不生成建议，只有确认才改名。</span><label className="check"><input type="checkbox" checked={state.nameLearning===true} onChange={e=>onSavePreferences({nameLearning:e.target.checked})}/> 本地学习命名习惯</label></div>
+   {state.developerMode&&<div className="name-review-privacy panel"><strong>本地识别</strong><span>PDF、图片OCR、文本和Office文字预览；只有确认才改名。</span><label className="check"><input type="checkbox" checked={state.nameLearning===true} onChange={e=>onSavePreferences({nameLearning:e.target.checked})}/> 本地学习命名习惯</label></div>}
    {state.nameReviewEnabled===false&&<p role="status" className="recovery-warning">开发者配置已关闭内容预览；请启用后再识别。</p>}
-   {!hidden&&<PdfPasswordPanel onMessage={onMessage}/>}
    <div className="panel name-review-privacy"><button disabled={busy||!enabled} onClick={()=>scan(false)}>选择本地文件夹</button><label className="check"><input type="checkbox" checked={recursive} disabled={busy||!enabled} onChange={e=>setRecursive(e.target.checked)}/> 包含子目录</label>{list?.scanInfo&&<><button disabled={busy||!enabled} onClick={()=>scan(true)}>重新扫描所选目录</button><span title={list.scanInfo.root}>{list.scanInfo.root} · {list.scanInfo.visited} 项{list.scanInfo.truncated?" · 达到扫描上限，结果不完整":""}{list.scanInfo.skipped?" · 跳过 "+list.scanInfo.skipped+" 项":""}</span></>}</div>
+   {!hidden&&<details className="name-password-panel"><summary>受密码保护的 PDF（需要时展开）</summary><PdfPasswordPanel onMessage={onMessage}/></details>}
    <div className="name-review-grid">
     <article className="panel name-review-list">
       <div className="rule-search-bar"><input aria-label="搜索待命名文件" type="search" placeholder="搜索文件名、路径或原因" disabled={busy} value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="命名候选范围" disabled={busy} value={mode} onChange={e=>setMode(e.target.value)}><option value="suggested">仅建议改名</option><option value="all">全部候选</option></select></div><label>候选来源<select aria-label="候选来源" disabled={busy} value={scope} onChange={e=>setScope(e.target.value)}><option value="history">整理历史</option><option value="selected">所选目录</option><option value="both">历史及所选目录</option></select></label>
-      <p role="status">{list?.total??'—'} 个符合条件的文件</p>
-      <div className="actions"><button aria-label="只读检查本页文件状态" disabled={busy||statusBusy||!list?.items?.length} onClick={checkStatus}>{statusBusy?'正在检查…':'查看本页规则状态'}</button></div>
+      <p role="status">{list?.total??'—'} 个符合条件的文件</p>{Boolean(list?.missingCount||list?.unknownCount)&&<p role="status">已隐藏 {list.missingCount||0} 个当前不存在的文件；{list.unknownCount||0} 个暂不可核实，仍保留记录。</p>}
+      <div className="actions" hidden={!state.developerMode}><button aria-label="只读检查本页文件状态" disabled={busy||statusBusy||!list?.items?.length} onClick={checkStatus}>{statusBusy?'正在检查…':'查看本页规则状态'}</button></div>
       {recorded&&<p role="status">快照：{new Date(recorded.checkedAt).toLocaleTimeString()}。仅读取已记录的文件身份与规则历史；不读取正文，历史成功不代表当前内容已验收。</p>}
       {!list?.items?.length&&<p className="empty">暂无符合条件的文件；可选择本地目录进行扫描。</p>}
       {list?.items?.map(item=>{const r=recorded?.rows?.find(x=>x.id===item.id),last=r?.successes?.[0],label={unknown:'状态未知',blocked:'有未完成事务',observed:'已观察，尚无成功记录','no-record':'无该身份记录','historical-success':'历史成功记录'}[r?.status];return <div key={item.id}><button type="button" className={`name-candidate ${selected?.id===item.id?'selected':''}`} disabled={busy||statusBusy||state.nameReviewEnabled===false||item.directory} onClick={()=>select(item)}><strong>{item.name}</strong><span>{item.reason}{item.scan?' · 未归档文件':''}{item.directory?' · 文件夹请使用批量改名':''}</span><small title={item.file}>{item.file}</small>{r&&<small>{label}{r.reason?' · '+r.reason:''}{last?' · '+(last.rule_name||last.rule_id)+' '+new Date(last.last_success).toLocaleString():''}{r.observed?' · 首次观察 '+new Date(r.observed.first_seen).toLocaleString():''}</small>}</button>{r?.status==='blocked'&&<div className="recovery-warning" role="status">{r.pending.map(x=><div key={x.id}>{x.kind==='copy'?'复制':'改名'} · {x.phase==='failed'?'失败待核验':'登记未完成'} · {new Date(x.updated_at).toLocaleString()}</div>)}{r.pendingTruncated&&<small>另有登记，请查看恢复中心。</small>}</div>}</div>})}

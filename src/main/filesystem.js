@@ -28,6 +28,7 @@ module.exports=process.env.SHI_NIAN_SERVICE_WORKER==='1'?{...native,lstat:requir
   linuxDeclaredMime:(file,value,expected)=>service.call('linuxDeclaredMime',[file,value,expected]),
   zipArtifact:(type,input,output,progress)=>service.call('zipArtifact',[type,input,output],{timeout:120000,progress}),
   scanNameReview:(...args)=>service.call('scanNameReview',args),
+  probeReviewPresence:files=>service.call('probeReviewPresence',[files]),
   scanSmartFolder:(root,recursive,protectedRoots,privateRoots,identity)=>service.call('scanSmartFolder',[root,recursive,protectedRoots,privateRoots,identity]),
   treeSnapshot:root=>service.call('treeSnapshot',[root]),
   syncRootProof:async root=>unpack(await service.call('syncRootProof',[root])),

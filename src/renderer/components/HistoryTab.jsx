@@ -4,7 +4,7 @@ import { RuleEvidence } from './RuleEvidence.jsx';
 import HistoryModel from '../../shared/task-history.js';
 import RenameCandidates from '../../shared/rename-candidates.js';
 
-function HistoryItemCard({ h, autoRetry, onUndo, onRename, onRetryVerification, onDeleteExhaustedRetry, onReview }) {
+function HistoryItemCard({ h, presence, autoRetry, onUndo, onRename, onRetryVerification, onDeleteExhaustedRetry, onReview }) {
   const backend = useBackend();
   const [renaming, setRenaming] = useState(false);
   const [draftName, setDraftName] = useState('');
@@ -33,10 +33,14 @@ function HistoryItemCard({ h, autoRetry, onUndo, onRename, onRetryVerification, 
                     ? '已复制'
                     : '已归档';
 
-  const canOpen = Boolean((h.replacement || h.target) && !h.error && !h.skipped);
-  const canUndo = Boolean(!h.syncProtection && h.undoFingerprint && !h.undoneAt && !h.replacedAt && !h.error && !h.skipped);
-  const canRename = Boolean(h.target && !h.error && !h.skipped && !h.undoneAt && !h.replacedAt && !h.trashed);
+  const missing=presence==='missing'&&!h.trashed&&!h.pendingTrash;
+  const canOpen = !missing&&Boolean((h.replacement || h.target) && !h.error && !h.skipped);
+  const canUndo = !missing&&Boolean(!h.syncProtection && h.undoFingerprint && !h.undoneAt && !h.replacedAt && !h.error && !h.skipped);
+  const canRename = !missing&&Boolean(h.target && !h.error && !h.skipped && !h.undoneAt && !h.replacedAt && !h.trashed);
   const canDeleteRetry = HistoryModel.canDeleteRetry(h);
+  const needsRecovery=Boolean(h.retainedTarget||h.pendingTrash||h.pendingRecycle?.length||h.workflowRunId||h.continuationFrom||h.copyRecovery?.id&&h.verificationPending||h.retireRecoveries?.length&&h.verificationPending);
+  const failureCode=h.verificationIssues?.[0]?.code||'';
+  const advice=needsRecovery?'先进入恢复中心核验原件与副本，不要重复运行。':['EBUSY','EACCES','EPERM'].includes(failureCode)?'关闭正在使用文件的软件，确认目录权限，再重新处理。':failureCode==='FILE_CHANGED'?'等待文件写入或同步完成，再重新处理。':failureCode==='ENOENT'?'核对文件是否已移动或删除；可清理失效待办。':Number(h.retryAttempts||0)>=3?'已多次失败，建议关闭待办或单独核验。':'核对失败原因，文件稳定后再重试。';
   const currentBaseName = h.target ? h.target.split(/[\\/]/).pop() : '';
 
   return (
@@ -44,7 +48,7 @@ function HistoryItemCard({ h, autoRetry, onUndo, onRename, onRetryVerification, 
       className={`history-item ${h.error ? 'error' : h.skipped || h.undoneAt ? '' : 'success'}`}
       onClick={canOpen ? () => backend.open(h.replacement || (h.undoneAt && h.action === 'move' ? h.source : h.target)) : undefined}
     >
-      <strong>{statusLabel}</strong>
+      <strong>{statusLabel}</strong>{missing&&<p role="status" className="system-chip chip-paused">文件当前不存在（已移走或删除），仅保留历史记录</p>}{presence==='unknown'&&<small>文件状态暂不可核实</small>}
       <p>{h.source}</p>
       <p>{h.resolution || h.error || h.skipped || (h.pendingTrash ? '→ 私有恢复目录，尚未确认回收' : h.trashed ? '→ 系统回收站' : '→ ' + h.target)}</p>
       <p>{h.time ? new Date(h.time).toLocaleString() : ''}</p>
@@ -60,6 +64,7 @@ function HistoryItemCard({ h, autoRetry, onUndo, onRename, onRetryVerification, 
               : `已自动重试 ${h.retryAttempts || 0} 次${h.retryAfter ? ' · 下次不早于 ' + new Date(h.retryAfter).toLocaleString() : ''}，等待应用空闲`}
         </p>
       )}
+      {h.verificationPending&&!h.resolvedAt&&<p role="status">建议：{advice}{Number(h.retryAttempts||0)>=3?'（可批量关闭）':''}</p>}
       {h.retainedTarget && <p>{'保留的副本：' + h.retainedTarget}</p>}
       {h.cleanupWarning && <p>{h.cleanupWarning}</p>}
       {h.trashWarning && <p>{h.trashWarning}</p>}
@@ -167,11 +172,20 @@ function HistoryItemCard({ h, autoRetry, onUndo, onRename, onRetryVerification, 
 }
 
 function TaskHistoryGroup({ task, query, expandAll, autoRetry, onUndo, onUndoTask, onRename, onBatchRename, onRetryVerification, onDeleteExhaustedRetry, onReview }) {
+  const backend=useBackend();
+  const [presence,setPresence]=useState({}),[hideMissing,setHideMissing]=useState(true);
   const [expanded, setExpanded] = useState(Boolean(query || expandAll));
   const [detailPage,setDetailPage]=useState(0);
   const detailPages=Math.max(1,Math.ceil(task.visible.length/50));
   const safeDetail=Math.min(detailPage,detailPages-1);
   useEffect(()=>setDetailPage(0),[query,task.id]);
+  const pageRows=useMemo(()=>task.visible.slice(safeDetail*50,(safeDetail+1)*50),[task.visible,safeDetail]);
+  useEffect(()=>{
+    let active=true;setPresence({});const ids=pageRows.map(h=>h.id).filter(Boolean);
+    if(expanded&&ids.length&&backend.historyPresence)backend.historyPresence(ids).then(r=>{if(active)setPresence(r);}).catch(()=>{});
+    return()=>{active=false;};
+  },[expanded,pageRows,backend]);
+  const missingCount=pageRows.filter(h=>presence[h.id]==='missing'&&!h.trashed&&!h.pendingTrash).length;
 
   useEffect(() => {
     if (query) setExpanded(true);
@@ -184,8 +198,8 @@ function TaskHistoryGroup({ task, query, expandAll, autoRetry, onUndo, onUndoTas
   ).length,[task.id,task.items]);
   const total = task.savedSummary?.total ?? counts.total;
   const renamableItems = useMemo(()=>task.visible.filter(
-    h => h.target && !h.error && !h.skipped && !h.undoneAt && !h.replacedAt && !h.trashed,
-  ),[task.visible]);
+    h => presence[h.id]!=='missing'&&h.target && !h.error && !h.skipped && !h.undoneAt && !h.replacedAt && !h.trashed,
+  ),[task.visible,presence]);
   const suggestedRenameCount = useMemo(()=>renamableItems.length >= 2
     ? RenameCandidates.analyzeRenameCandidates(renamableItems).filter(entry => entry.needsRename).length
     : 0,[renamableItems]);
@@ -216,10 +230,12 @@ function TaskHistoryGroup({ task, query, expandAll, autoRetry, onUndo, onUndoTas
       )}
       <details open={expanded} onToggle={e => setExpanded(e.currentTarget.open)}>
         <summary>{`查看文件明细（${task.visible.length} 项）`}</summary>
-        {expanded && task.visible.slice(safeDetail*50,(safeDetail+1)*50).map((h, index) => (
+        {expanded&&missingCount>0&&<label className="check"><input type="checkbox" checked={hideMissing} onChange={e=>setHideMissing(e.target.checked)}/>隐藏本页 {missingCount} 条已不存在文件的历史明细（记录仍保留）</label>}
+        {expanded && pageRows.filter(h=>!hideMissing||presence[h.id]!=='missing'||h.trashed||h.pendingTrash).map((h, index) => (
           <HistoryItemCard
             key={h.id || `${h.source}-${index}`}
             h={h}
+            presence={presence[h.id]}
             autoRetry={autoRetry}
             onUndo={onUndo}
             onRename={onRename}
@@ -254,6 +270,14 @@ export function HistoryTab({
   onCancelWorkflowWait,
   onUndoTask,
 }) {
+  const backend=useBackend();
+  const [closingRepeated,setClosingRepeated]=useState(false);
+  async function closeRepeated(){if(closingRepeated||!window.confirm('批量停止三次以上失败、且无待恢复事务的待办？仅关闭记录，不删除或移动文件。'))return;setClosingRepeated(true);try{const r=await backend.closeRepeatedPending();setMissingNotice('已关闭 '+r.sourceCount+' 个文件的 '+r.closedCount+' 条待办；'+r.blocked+' 项涉及恢复事务，保留。');}catch(e){setMissingNotice(e.message);}finally{setClosingRepeated(false);}}
+  const [closingMissing,setClosingMissing]=useState(false),[missingNotice,setMissingNotice]=useState('');
+  async function closeMissing(){
+    if(closingMissing||!window.confirm('核验源文件当前是否存在，只关闭已不存在且无待恢复事务的待办；不删除文件、历史或恢复登记。确认？'))return;
+    setClosingMissing(true);setMissingNotice('');try{const r=await backend.closeMissingPending();setMissingNotice('已关闭 '+r.closed+' 条失效待办；'+r.unknown+' 个位置暂不可确认，保留。');}catch(e){setMissingNotice(e.message);}finally{setClosingMissing(false);}
+  }
   const [filter, setFilter] = useState('all');
   useEffect(()=>{if(historyView)setFilter(historyView.filter);},[historyView]);
   const [query, setQuery] = useState('');
@@ -269,6 +293,7 @@ export function HistoryTab({
   const [historyPage,setHistoryPage]=useState(0);
   const historyLimit = Math.max(50,Math.min(2000,Number(state.historyLimit)||300));
   useEffect(()=>setHistoryPage(0),[filter,query,activityDay,historyLimit]);
+  const repeatedCount=useMemo(()=>{const seen=new Set();return state.history.filter(h=>HistoryModel.isPending(h)&&h.source&&!seen.has(h.source)&&seen.add(h.source)).filter(h=>Number(h.retryAttempts||0)>=3).length;},[state.history]);
   const pendingCount = useMemo(()=>HistoryModel.pending(state.history).length,[state.history]);
   const retryActive = retryPendingBusy || Boolean(taskState?.tasks?.some(t => t.label === '重新处理待办'));
   const trimmedQuery = query.trim();
@@ -341,11 +366,14 @@ export function HistoryTab({
           <h2>整理结果与待办</h2>
           <p>{`按任务汇总，展开查看文件明细；长期保留全部已保存历史；按任务与文件分页展示。`}</p>
         </div>
+        <button disabled={closingRepeated||retryActive||!repeatedCount} onClick={closeRepeated}>{closingRepeated?'关闭中…':'批量关闭三次失败（'+repeatedCount+'）'}</button>
+        <button disabled={closingMissing||retryActive||!pendingCount} onClick={closeMissing}>{closingMissing?'核验中…':'清理失效待办'}</button>
         <button id="retryPending" className="primary" disabled={retryActive || !pendingCount} onClick={onRetryPending}>
           {retryActive ? '正在重新处理待办…' : `一键重新处理待办（${pendingCount}）`}
         </button>
       </div>
 
+      {missingNotice&&<p role="status">{missingNotice}</p>}
       <div className="history-toolbar">
         <div className="filter-pills" role="tablist" aria-label="快捷状态筛选">
           {[

@@ -68,14 +68,24 @@ class NameReview{
   }finally{this.scanning=false;}
  }
  async rescan(){if(!this.scanInfo)throw Error('请先选择目录');return this.scan(this.scanInfo.root,this.scanInfo.recursive);}
- list({query='',mode='suggested',scope='history',offset=0,limit=30}={}){
+ entriesForScope(scope='history'){
   const records=this.history(),archived=new Set(records.filter(h=>ACTIVE(h)&&h.versionArchive&&h.versionSourceRecordId).map(h=>h.versionSourceRecordId));
   const history=new Map();for(const h of records)if(ACTIVE(h)&&!archived.has(h.id)&&!history.has(pathKey(h.target)))history.set(pathKey(h.target),h);
   const unique=scope==='selected'?new Map():new Map(history);
   if(scope==='selected'||scope==='both')for(const h of this.scanned.values()){const key=pathKey(h.target);if(!unique.has(key))unique.set(key,history.get(key)||h);}
-  const matches=analyzeRenameCandidates([...unique.values()]).filter(e=>(mode==='all'||e.needsRename)&&[e.currentPath,e.reason].join(' ').toLowerCase().includes(String(query).toLowerCase().trim()));
-  limit=Math.max(1,Math.min(100,Number(limit)||30));offset=Math.max(0,Math.floor(Number(offset)||0));
+  return [...unique.values()];
+ }
+ list(options={},entries=this.entriesForScope(options.scope)){
+  let {query='',mode='suggested',offset=0,limit=30}=options;
+  const matches=analyzeRenameCandidates(entries).filter(e=>(mode==='all'||e.needsRename)&&[e.currentPath,e.reason].join(' ').toLowerCase().includes(String(query).toLowerCase().trim()));
+  limit=Math.max(1,Math.min(100,Number(limit)||30));offset=Math.min(Math.max(0,Math.floor(Number(offset)||0)),Math.max(0,Math.floor((matches.length-1)/limit)*limit));
   return{total:matches.length,offset,nextOffset:offset+limit<matches.length?offset+limit:null,scanInfo:this.scanInfo,items:matches.slice(offset,offset+limit).map(e=>({id:e.item.id,file:e.currentPath,name:e.baseName,reason:e.reason||'手动整理',directory:!!e.item.directory,scan:!!e.item.scan}))};
+ }
+ async listLive(options={}){
+  const entries=this.entriesForScope(options.scope);
+  const snapshot=await require('./review-presence').reviewPresence(entries,{fileSystem:this.fileSystem,roots:this.roots()});
+  const visible=options.mode==='all'?snapshot.entries:snapshot.entries.filter(h=>!h.nameReviewConfirmedAt&&!h.manualNameReview);
+  return {...this.list(options,visible),missingCount:snapshot.missingCount,unknownCount:snapshot.unknownCount};
  }
  item(id){const h=this.history().find(x=>x.id===id);if(ACTIVE(h))return h;const scanned=this.scanned.get(id);if(scanned&&this.scanInfo&&contains(this.scanInfo.root,scanned.target))return scanned;throw Error('文件候选或历史记录无效，请刷新');}
  // Only existing UI candidate IDs can be inspected; no arbitrary paths, no
@@ -170,10 +180,10 @@ class NameReview{
   const existing=history.findIndex(x=>ACTIVE(x)&&pathKey(x.target)===key);
   if(existing>=0){
    // Keep the original operation and its original undo proof unchanged.
-   updated={...history[existing],target,renamedAt:new Date().toISOString(),nameReviewRecoveryId:result.copyRecovery?.id||nativeJournal?.recoveryTransactionId,...(nativeJournal?{nativeNameRename:true}:{})};history[existing]=updated;
+   updated={...history[existing],target,renamedAt:new Date().toISOString(),nameReviewConfirmedAt:new Date().toISOString(),nameReviewRecoveryId:result.copyRecovery?.id||nativeJournal?.recoveryTransactionId,...(result.copyRecovery?{nameReviewRecovery:{source:file,target,copyRecovery:result.copyRecovery,undoFingerprint:result.undoFingerprint}}:{}),...(nativeJournal?{nativeNameRename:true}:{})};history[existing]=updated;
    for(let i=0;i<history.length;i++)if(history[i]?.replacedAt&&pathKey(history[i].replacement||'')===key)history[i]={...history[i],replacement:target};
   }else{
-   updated={...result,id:randomUUID(),ruleName:'手动命名整理',manualNameReview:true,time:new Date().toISOString()};taskHistory.stamp([updated],{id:randomUUID(),label:'手动命名整理',startedAt:updated.time});history.unshift(updated);
+   updated={...result,id:randomUUID(),ruleName:'手动命名整理',manualNameReview:true,nameReviewConfirmedAt:new Date().toISOString(),time:new Date().toISOString()};taskHistory.stamp([updated],{id:randomUUID(),label:'手动命名整理',startedAt:updated.time});history.unshift(updated);
   }
   await this.saveHistory();const cleanup=nativeJournal?await require('./rename-history').finalizeRenameRecovery(nativeJournal):await finalizeVerifiedCopy(result);
   const cleanupWarning=cleanup?.complete===false?'已改名，恢复中心保留原件：'+cleanup.reason:'';

@@ -30,7 +30,7 @@ function groupsFromHistory(history,{query='',offset=0,limit=20,crossDirectory=fa
   group.items.push({id:item.id,file,name:path.basename(file),labels:hint.labels,recordTime:item.time||null});
  }
  const matches=[...groups.values()].filter(g=>(groupKey===null||g.key===groupKey)&&g.items.length>=2&&g.items.some(i=>i.labels.length)&&[g.baseName,g.folder,...g.items.map(i=>i.file)].join(' ').toLowerCase().includes(String(query).toLowerCase().trim())).map(g=>{const folders=[...new Set(g.items.map(i=>path.dirname(i.file)))];const q=String(query).toLowerCase().trim(),ordered=q?[...g.items].sort((a,b)=>Number(b.file.toLowerCase().includes(q))-Number(a.file.toLowerCase().includes(q))):g.items;return{...g,candidateCount:g.items.length,truncated:g.items.length>100,items:ordered.slice(0,100),folderCount:folders.length,folder:folders.length>1?'跨 '+folders.length+' 个目录':g.folder};});
- limit=Math.max(1,Math.min(50,Number(limit)||20));offset=Math.max(0,Math.floor(Number(offset)||0));return{total:matches.length,offset,nextOffset:offset+limit<matches.length?offset+limit:null,groups:matches.slice(offset,offset+limit)};
+ limit=Math.max(1,Math.min(50,Number(limit)||20));offset=Math.min(Math.max(0,Math.floor(Number(offset)||0)),Math.max(0,Math.floor((matches.length-1)/limit)*limit));return{total:matches.length,offset,nextOffset:offset+limit<matches.length?offset+limit:null,groups:matches.slice(offset,offset+limit)};
 }
 function textDifferences(a,b,{leftTruncated=false,rightTruncated=false}={}){
  // Only compare bounded extracted text; never infer file equality from this
@@ -86,6 +86,17 @@ class VersionReview{
  list(options={}){
   return {...groupsFromHistory(this.entriesForScope(options.scope||'history'),options),scanInfo:this.nameReview?.scanInfo||null};
  }
+ async liveEntries(scope){
+  const all=this.entriesForScope(scope||'history').filter(active);
+  const archivedIds=new Set(all.filter(h=>h.versionArchive&&h.versionSourceRecordId).map(h=>h.versionSourceRecordId));
+  const selectedPaths=new Set([...(this.nameReview?.scanned.values()||[])].map(h=>pathKey(h.target)));
+  const eligible=all.filter(h=>!archivedIds.has(h.id)&&(!h.versionArchive||(scope==='selected'||scope==='both')&&selectedPaths.has(pathKey(h.target))));
+  return require('./review-presence').reviewPresence(eligible,{fileSystem:this.fileSystem,roots:this.roots()});
+ }
+ async listLive(options={}){
+  const live=await this.liveEntries(options.scope);
+  return {...groupsFromHistory(live.entries,options),scanInfo:this.nameReview?.scanInfo||null,missingCount:live.missingCount,unknownCount:live.unknownCount};
+ }
  item(id){const h=this.history().find(x=>x.id===id);if(active(h))return h;const candidate=this.nameReview?.scanned.get(id);if(candidate)return candidate;throw Error('记录不存在或不再适用');}
  remember(map,value){const now=Date.now();for(const [id,row]of map)if(row.expires<=now)map.delete(id);while(map.size>=32)map.delete(map.keys().next().value);const id=randomUUID();map.set(id,{...value,expires:now+15*60000});return id;}
  guardPath(file){if(!file||isRecoveryArtifact(file)||this.privateRoots().some(root=>contains(root,file))||intersectsProtected(file,this.roots()))throw Error('不移动同步保护、应用私有或恢复目录中的文件');}
@@ -107,7 +118,7 @@ class VersionReview{
  async prepareKeep(groupKey,keepId,scope,crossDirectory){
   if(this.settings().versionReviewEnabled===false||typeof this.trash!=='function')throw Error('版本整理或系统回收站不可用');
   if(typeof groupKey!=='string'||groupKey.length>32768||!['selected','both','history'].includes(scope)||typeof crossDirectory!=='boolean')throw Error('版本组选择无效');
-  const group=groupsFromHistory(this.entriesForScope(scope),{groupKey,crossDirectory,limit:1}).groups[0];
+  const group=groupsFromHistory((await this.liveEntries(scope)).entries,{groupKey,crossDirectory,limit:1}).groups[0];
   if(!group||group.truncated||group.items.length<2||!group.items.some(i=>i.id===keepId))throw Error('版本组不存在、已变化或候选过多，不回收；请重新扫描并核对');
   if((scope==='selected'||scope==='both')&&this.nameReview?.scanInfo?.truncated)throw Error('目录扫描结果不完整，不能承诺保留整组唯一版本');
   const keep=await this.keepEvidence(keepId),others=[];
@@ -124,7 +135,7 @@ class VersionReview{
  async confirmKeep(planId){
   const p=this.keepPlans.get(planId);this.keepPlans.delete(planId);
   if(this.settings().versionReviewEnabled===false||typeof this.trash!=='function'||!p||p.expires<Date.now())throw Error('回收计划无效或过期，请重新预览');
-  const group=groupsFromHistory(this.entriesForScope(p.scope),{groupKey:p.groupKey,crossDirectory:p.crossDirectory,limit:1}).groups[0];
+  const group=groupsFromHistory((await this.liveEntries(p.scope)).entries,{groupKey:p.groupKey,crossDirectory:p.crossDirectory,limit:1}).groups[0];
   if((p.scope==='selected'||p.scope==='both')&&this.nameReview?.scanInfo?.truncated)throw Error('目录扫描结果不完整，不回收任何文件');
   const ids=new Set([p.keep.id,...p.others.map(x=>x.id)]);
   if(!group||group.truncated||group.items.length!==ids.size||group.items.some(x=>!ids.has(x.id)))throw Error('版本组在确认前变化，未回收任何文件');

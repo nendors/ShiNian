@@ -195,13 +195,13 @@ export function RulesTab({
           <small>仅在自动整理已启用且应用运行时执行。电脑睡眠或退出期间不会运行，恢复后补执行一次到期计划。</small>
         </article>
       </div>
-      <section className="rules-tools" aria-labelledby="rulesToolsHeading">
+      {state.developerMode&&<section className="rules-tools" aria-labelledby="rulesToolsHeading">
         <h2 id="rulesToolsHeading">辅助工具与同步</h2>
       <SmartFolderPanel/>
       <RemoteProfilePanel onMessage={onRuleSyncMessage}/>
       <IncrementalSyncPanel onMessage={onRuleSyncMessage}/>
       <RuleSyncPanel onState={onRuleSyncState} onMessage={onRuleSyncMessage}/>
-      </section>
+      </section>}
     </div>
   );
 }
