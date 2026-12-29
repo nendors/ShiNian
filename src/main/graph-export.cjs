@@ -7,7 +7,7 @@ const {sameIdentity,sameRevision,hasExactIdentity,optionalStat}=require('./safe-
 const {protectionContains}=require('./sync-protection');
 const {scanGraphRoot,diffInventory,assertGraphRoot}=require('./graph-index.cjs');
 const {generateHtml}=require('./graph-html.cjs');
-const {inferNameRelations}=require('./graph-relations.cjs');
+const {inferNameRelations,applyManualRelationChange}=require('./graph-relations.cjs');
 const {buildGraph}=require('./graph-model.cjs');
 const {executeVerifiedCopy,finalizeVerifiedCopy,checkedParent,recheck}=require('./verified-copy');
 const {executeOverwrite,finalizeOverwrite}=require('./verified-overwrite');
@@ -58,22 +58,31 @@ class InitialGraphExport{
   await assertGraphRoot(record.root,{...this.policy(),expectedRoot:record.rootProof});
   if(await verifiedGeneratedDigest(record.target,record.outputProof,record.bytes)!==record.digest)throw Error('已有图谱内容改变，不能覆盖');
  }
- async previewRefresh(id){
+ async previewRefresh(id){return this.prepareRefresh(id);}
+ async previewRelation(id,revision,edit){
+  if(!Number.isSafeInteger(revision)||revision<1)throw Error('图谱修订无效');
+  return this.prepareRefresh(id,{revision,edit});
+ }
+ async prepareRefresh(id,relationRequest=null){
   if(typeof this.loadRegistered!=='function'||typeof this.trash!=='function')throw Error('安全刷新未配置');
   const {record:prior,snapshot:previous}=await this.loadRegistered(id);
+  if(relationRequest&&(prior.revision||1)!==relationRequest.revision)throw Error('图谱修订变化，请重新选择');
   await this.verifyPrior(prior);
   const current=await scanGraphRoot(prior.root,{...this.policy(),expectedRoot:prior.rootProof}),change=diffInventory(previous,current);
   if(!change.complete)throw Error('扫描不完整或有未知驻留，保留旧图谱');
   await this.verifyPrior(prior);
   const delta={added:change.added.length,changed:change.changed.length,moved:change.moved.length,removed:change.removed.length,unchanged:change.unchanged};
-  if(!delta.added&&!delta.changed&&!delta.moved&&!delta.removed)return {unchanged:true,root:prior.root,delta,warning:'没有文件元数据变化，保留原图谱，不写入文件。'};
-  const html=Buffer.from(generateHtml({files:current.entries,relations:[...(prior.explicitRelations||[]),...inferNameRelations(current.entries)]}),'utf8');
+  if(!relationRequest&&!delta.added&&!delta.changed&&!delta.moved&&!delta.removed)return {unchanged:true,root:prior.root,delta,warning:'没有文件元数据变化，保留原图谱，不写入文件。'};
+  const relationChange=relationRequest?relationRequest.edit:null;
+  const explicitRelations=relationRequest?applyManualRelationChange(prior.explicitRelations||[],current.entries,relationChange,new Set(previous.entries.map(e=>e.id))):(prior.explicitRelations||[]);
+  const relationPreview=relationRequest?{op:relationChange.op,from:current.entries.find(e=>e.id===relationChange.from).relative,to:current.entries.find(e=>e.id===relationChange.to).relative}:null;
+  const html=Buffer.from(generateHtml({files:current.entries,relations:[...explicitRelations,...inferNameRelations(current.entries)]}),'utf8');
   if(html.length>MAX_HTML)throw Error('图谱超过32MiB，请减小范围');
   const token=randomUUID(),now=Date.now();
   for(const [k,p]of this.previews)if(p.expires<=now)this.previews.delete(k);
   while(this.previews.size>=2)this.previews.delete(this.previews.keys().next().value);
-  this.previews.set(token,{root:prior.root,target:prior.target,snapshot:current,prior,html,digest:sha(html),expires:now+300000});
-  return {token,refresh:true,root:prior.root,targetName:OUTPUT,fileCount:current.entries.length,bytes:html.length,skipped:current.skipped,delta,relativeExamples:current.entries.slice(0,12).map(x=>x.relative),warning:'仅更新已登记的生成图谱，旧版本先隔离核验，登记成功后移入系统回收站；不会修改原始文件。移除是索引差异，不代表删除文件。'};
+  this.previews.set(token,{root:prior.root,target:prior.target,snapshot:current,prior,html,explicitRelations,relationChange,digest:sha(html),expires:now+300000});
+  return {token,refresh:true,root:prior.root,targetName:OUTPUT,fileCount:current.entries.length,bytes:html.length,skipped:current.skipped,delta,relationPreview,relativeExamples:current.entries.slice(0,12).map(x=>x.relative),warning:'仅更新已登记的生成图谱，旧版本先隔离核验，登记成功后移入系统回收站；不会修改原始文件。移除是索引差异，不代表删除文件。'};
  }
  async confirmRefresh(preview,current){
   const {prior,root,target}=preview;
@@ -103,12 +112,12 @@ class InitialGraphExport{
    if(!item.overwriteRecovery?.id)throw Error('缺少持久覆盖恢复登记');
    const installed=await exact.lstat(target),proof=item.overwriteRecovery.targetProof;
    if(!sameIdentity(installed,proof)||!installed.birthtimeNsExact||installed.birthtimeNsExact==='0')throw Error('新图谱身份不可核验');
-   const record={...prior,rootProof:current.rootProof,digest:preview.digest,bytes:preview.html.length,outputProof:{...proof,birthtimeNsExact:installed.birthtimeNsExact},fileCount:current.entries.length,updatedAt:new Date().toISOString()};
+   const record={...prior,explicitRelations:preview.explicitRelations,rootProof:current.rootProof,digest:preview.digest,bytes:preview.html.length,outputProof:{...proof,birthtimeNsExact:installed.birthtimeNsExact},fileCount:current.entries.length,updatedAt:new Date().toISOString()};
    if(await verifiedGeneratedDigest(target,record.outputProof,record.bytes,true)!==record.digest)throw Error('新图谱摘要变化');
    // Never retire the old generation unless private index CAS committed and
    // independently read back. If DB outcome is ambiguous, both candidates plus
    // the central journal remain; attempting blind rollback could desync DB.
-   await this.saveRecord(record,current,prior);
+   await this.saveRecord(record,current,prior,preview.relationChange);
    const result=await finalizeOverwrite(item,this.trash);
    if(!result.complete)return {created:false,refreshed:true,complete:false,record,warning:'新图谱已登记；旧版保留于恢复中心，请核验。'+(result.reason||'')};
    complete=true;return {created:false,refreshed:true,complete:true,record};

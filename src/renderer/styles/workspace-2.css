@@ -195,3 +195,5 @@ html dialog#recoveryDetailDialog[open]{display:flex;flex-direction:column;width:
 .review-workbench-filters input[type=search]{flex:1 1 200px;min-width:0;width:auto}
 .review-workbench-filters select{flex:0 1 150px;min-width:0;max-width:100%}
 .review-workbench-filters .check{margin:0}
+
+.graph-relation-editor .graph-search input{flex:1;min-width:0}.graph-candidates{padding:0;list-style:none;max-height:260px;overflow:auto}.graph-candidates li{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--ui-border)}.graph-candidates span,.graph-selected{flex:1;min-width:0;overflow-wrap:anywhere}.graph-candidates button{flex-shrink:0}.graph-relation-summary{padding:10px;border:1px solid var(--ui-border);border-radius:8px}.graph-relation-summary p{margin:.4em 0}

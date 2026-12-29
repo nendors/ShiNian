@@ -5,6 +5,7 @@ const {validRelative,MAX_NODES,buildGraph}=require('./graph-model.cjs');
 const {hasExactIdentity,sameIdentity}=require('./safe-install');
 const {fs}=require('./exact-stat');
 const {assertGraphRoot}=require('./graph-index.cjs');
+const {applyManualRelationChange,isId}=require('./graph-relations.cjs');
 const {OUTPUT,verifiedGeneratedDigest}=require('./graph-export.cjs');
 const fail=m=>Error('图谱记录：'+m);
 const exactRoot=(a,b)=>hasExactIdentity(a)&&hasExactIdentity(b)&&sameIdentity(a,b)&&a.birthtimeNsExact===b.birthtimeNsExact;
@@ -29,7 +30,7 @@ class GraphStore{
    return db;
   }catch(e){db.close();throw e;}
  }
- async save(record,snapshot,expected=null){
+ async save(record,snapshot,expected=null,relationChange=null){
   if(!snapshot?.complete||snapshot.root!==record.root||!exactRoot(record.rootProof,snapshot.rootProof)||record.target!==path.join(record.root,OUTPUT)||!Array.isArray(snapshot.entries)||snapshot.entries.length!==record.fileCount||snapshot.entries.length>MAX_NODES||!record.outputProof||!Number.isSafeInteger(record.bytes)||record.bytes<1||record.bytes>32*1024*1024||!/^([a-f0-9]{64})$/.test(record.digest))throw fail('导出快照不完整');
   // Explicit relation records are local and bounded. On refresh retain the
   // previous explicit evidence even if endpoints vanish from the live graph;
@@ -37,8 +38,8 @@ class GraphStore{
   const explicitRelations=record.explicitRelations||[];
   if(!Array.isArray(explicitRelations)||explicitRelations.length>10000)throw fail('明确关联范围无效');
   if(expected){
-   if(JSON.stringify(explicitRelations)!==JSON.stringify(expected.explicitRelations||[]))throw fail('刷新不能改变已记录明确关联');
-  }else if(JSON.stringify(buildGraph({files:snapshot.entries,relations:explicitRelations}).edges)!==JSON.stringify(explicitRelations))throw fail('明确关联证据无效');
+   if(!relationChange&&JSON.stringify(explicitRelations)!==JSON.stringify(expected.explicitRelations||[]))throw fail('刷新不能改变已记录明确关联');
+  }else if(relationChange||JSON.stringify(buildGraph({files:snapshot.entries,relations:explicitRelations}).edges)!==JSON.stringify(explicitRelations))throw fail('明确关联证据无效');
   // Persist only the metadata snapshot and exact generated output evidence.
   const data={id:record.id,root:record.root,rootProof:record.rootProof,target:record.target,digest:record.digest,bytes:record.bytes,outputProof:record.outputProof,createdAt:record.createdAt,fileCount:record.fileCount,schema:1,revision:expected?(expected.revision||1)+1:1,updatedAt:record.updatedAt||record.createdAt,explicitRelations};
   const db=await this.db(true);
@@ -54,6 +55,10 @@ class GraphStore{
      const rows=db.prepare('SELECT id,entry FROM graph_entries WHERE graph_id=? LIMIT 50001').all(data.id);
      if(rows.length!==expected.fileCount)throw fail('旧索引不完整，拒绝差量更新');
      priorEntries=new Map(rows.map(r=>[r.id,r.entry]));
+     if(relationChange){
+      const allowed=applyManualRelationChange(expected.explicitRelations||[],snapshot.entries,relationChange,new Set(priorEntries.keys()));
+      if(JSON.stringify(allowed)!==JSON.stringify(explicitRelations))throw fail('手动关联变更与预览不一致');
+     }
     }else{
      if(db.prepare('SELECT count(*) AS n FROM graphs').get().n>=32)throw fail('最多登记32个目录');
      db.prepare('INSERT INTO graphs VALUES (?,?,?)').run(data.id,data.root,JSON.stringify(data));
@@ -83,6 +88,24 @@ class GraphStore{
    const entries=db.prepare('SELECT entry FROM graph_entries WHERE graph_id=? LIMIT 50001').all(id).map(x=>JSON.parse(x.entry));
    if(entries.length!==r.fileCount)throw fail('索引不完整');
    db.exec('COMMIT');return {record:r,snapshot:{schema:1,root:r.root,rootProof:r.rootProof,entries,complete:true}};
+  }finally{db.close();}
+ }
+ async relationPage(id,query={}){
+  if(typeof id!=='string'||id.length>64||!query||typeof query!=='object'||Array.isArray(query)||Object.keys(query).some(k=>!['revision','search','offset','anchor'].includes(k)))throw fail('关联查询无效');
+  const {revision,search='',offset=0,anchor=null}=query;
+  if(!Number.isSafeInteger(revision)||revision<1||typeof search!=='string'||search.length>256||/[\u0000-\u001f\u007f]/u.test(search)||!Number.isSafeInteger(offset)||offset<0||offset>MAX_NODES||(anchor!==null&&!isId(anchor)))throw fail('关联查询范围无效');
+  const db=await this.db();if(!db)throw fail('记录不存在');
+  try{
+   db.exec('BEGIN');
+   const found=db.prepare('SELECT record FROM graphs WHERE id=?').get(id);if(!found)throw fail('记录不存在');
+   const record=JSON.parse(found.record);if((record.revision||1)!==revision)throw fail('图谱修订变化，请重新选择');
+   if(anchor&&!db.prepare('SELECT id FROM graph_entries WHERE graph_id=? AND id=?').get(id,anchor))throw fail('关联文件不在已登记索引中');
+   const links=new Map();
+   for(const e of record.explicitRelations||[]){if(e.type==='manual'&&e.evidence==='user-confirmed'&&(e.from===anchor||e.to===anchor))links.set(e.from===anchor?e.to:e.from,{from:e.from,to:e.to});}
+   const rows=db.prepare("SELECT id,entry FROM graph_entries WHERE graph_id=? AND instr(lower(json_extract(entry,'$.relative')),lower(?))>0 ORDER BY json_extract(entry,'$.relative'),id LIMIT 31 OFFSET ?").all(id,search,offset);
+   const items=rows.slice(0,30).map(row=>{const e=JSON.parse(row.entry);if(e.id!==row.id||!isId(e.id)||!validRelative(e.relative)||e.local!==true||e.regular!==true)throw fail('索引条目无效');return {id:e.id,relative:e.relative,relation:links.get(e.id)||null};});
+   db.exec('COMMIT');
+   return {revision,items,nextOffset:rows.length>30?offset+30:null,offset};
   }finally{db.close();}
  }
  async snapshot(id){return (await this.registeredSnapshot(id)).snapshot;}

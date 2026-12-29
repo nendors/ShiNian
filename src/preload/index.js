@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('api', {
   onGraphHints:callback=>subscribe('graph-hints',callback),
   graphChoose:()=>ipcRenderer.invoke('graphChoose'),
   graphRefresh:id=>ipcRenderer.invoke('graphRefresh',id),
+  graphRelationPage:(id,query)=>ipcRenderer.invoke('graphRelationPage',id,query),
+  graphRelationPreview:(id,revision,edit)=>ipcRenderer.invoke('graphRelationPreview',id,revision,edit),
   graphConfirm:token=>ipcRenderer.invoke('graphConfirm',token),
   graphOpen:id=>ipcRenderer.invoke('graphOpen',id),
   smartFolderList:()=>ipcRenderer.invoke('smartFolderList'),

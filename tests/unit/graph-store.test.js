@@ -9,7 +9,7 @@ async function fixture(t){
  const db=path.join(privateDir,'graph.sqlite');configureRecoveryRegistry(path.join(privateDir,'registry'));
  const policy=()=>({privateRoots:[privateDir]});const store=new GraphStore(db,{policy});
  const recycled=[];const trash=async file=>{const target=path.join(privateDir,"recycled-"+recycled.length+".html");await fs.rename(file,target);recycled.push(target);};
- const exporter=new InitialGraphExport({workspace:path.join(privateDir,'stage'),options:policy,saveRecord:(r,s,e)=>store.save(r,s,e),loadRegistered:id=>store.registeredSnapshot(id),trash});
+ const exporter=new InitialGraphExport({workspace:path.join(privateDir,'stage'),options:policy,saveRecord:(r,s,e,change)=>store.save(r,s,e,change),loadRegistered:id=>store.registeredSnapshot(id),trash});
  return {dir,root,privateDir,db,policy,store,exporter,recycled,target:path.join(root,OUTPUT)};
 }
 test('actual persistent production graph export, inferred relation, restart and exact verified open',async t=>{
@@ -129,4 +129,93 @@ test('trusted graph refresh applies actual SQLite entry delta, not delete/reinse
  assert.equal((await f.store.get(id)).revision,2);
  assert.deepEqual((await f.store.snapshot(id)).entries.map(e=>e.relative).sort(),['new.txt','project-plan_v1.txt','unchanged.txt']);
  assert.equal(await fs.readFile(path.join(f.root,'unchanged.txt'),'utf8'),'same');
+});
+
+test('manual graph relation add/remove, exact source IDs, persisted revision, no original writes',async t=>{
+ const f=await fixture(t),initial=await f.exporter.confirm((await f.exporter.preview(f.root)).token),id=initial.record.id;
+ const a=await f.store.relationPage(id,{revision:1,search:'project-plan_v1'}),b=await f.store.relationPage(id,{revision:1,search:'project-plan_v2'});
+ const from=a.items[0].id,to=b.items[0].id;assert.equal(a.items.length,1);assert.equal(b.items.length,1);
+ const old=await fs.readFile(f.target),edit={op:'add',from,to},preview=await f.exporter.previewRelation(id,1,edit);
+ assert.equal(preview.relationPreview.op,'add');assert.equal(preview.delta.unchanged,2);assert.deepEqual(await fs.readFile(f.target),old);
+ const result=await f.exporter.confirm(preview.token);assert.equal(result.complete,true);
+ const restarted=new GraphStore(f.db,{policy:f.policy}),record=await restarted.get(id);assert.equal(record.revision,2);
+ assert.equal(record.explicitRelations.length,1);assert.equal(record.explicitRelations[0].evidence,'user-confirmed');
+ assert.match(await fs.readFile(f.target,'utf8'),/"type":"manual"/);
+ assert.deepEqual(await fs.readFile(f.recycled[0]),old);
+ const page=await restarted.relationPage(id,{revision:2,anchor:from});assert.deepEqual(page.items.find(x=>x.id===to).relation,{from:record.explicitRelations[0].from,to:record.explicitRelations[0].to});
+ await assert.rejects(f.exporter.previewRelation(id,2,{op:'add',from:to,to:from}),/已存在/);
+ await assert.rejects(f.exporter.previewRelation(id,1,edit),/修订/);
+ await assert.rejects(f.exporter.previewRelation(id,2,{op:'add',from,to:'c'.repeat(64)}),/不在/);
+ const oldLink=page.items.find(x=>x.id===to).relation;
+ const removal=await f.exporter.previewRelation(id,2,{op:'remove',...oldLink});
+ assert.equal((await f.exporter.confirm(removal.token)).complete,true);
+ assert.equal((await restarted.get(id)).explicitRelations.length,0);assert.equal((await restarted.get(id)).revision,3);
+ const after=await fs.readFile(f.target,'utf8');assert.doesNotMatch(after,/"type":"manual"/);assert.match(after,/"type":"similar"/);
+ assert.equal(await fs.readFile(path.join(f.root,'project-plan_v1.txt'),'utf8'),'never publish this');
+ assert.equal(await fs.readFile(path.join(f.root,'project-plan_v2.txt'),'utf8'),'private text');
+});
+test('relation edit rejects stale evidence, unsafe payload, tampered output and disappearing files',async t=>{
+ const f=await fixture(t),initial=await f.exporter.confirm((await f.exporter.preview(f.root)).token),id=initial.record.id;
+ const snap=await f.store.snapshot(id),[a,b]=snap.entries.map(e=>e.id),edit={op:'add',from:a,to:b};
+ await assert.rejects(f.exporter.previewRelation(id,1,{...edit,evidence:'forged'}),/无效/);
+ await assert.rejects(f.exporter.previewRelation(id,1,{...edit,to:a}),/无效/);
+ await assert.rejects(f.store.relationPage(id,{revision:1,offset:-1}),/范围/);
+ await assert.rejects(f.store.relationPage(id,{revision:1,search:'x'.repeat(257)}),/范围/);
+ const p=await f.exporter.previewRelation(id,1,edit);
+ await fs.writeFile(path.join(f.root,'new.txt'),'new');
+ await assert.rejects(f.exporter.confirm(p.token),/变化/);assert.equal((await f.store.get(id)).revision,1);
+ const p2=await f.exporter.previewRelation(id,1,edit);
+ await fs.appendFile(f.target,'user file change');
+ await assert.rejects(f.exporter.confirm(p2.token),/变化|改变/);
+ assert.match(await fs.readFile(f.target,'utf8'),/user file change$/);
+ assert.equal(f.recycled.length,0);
+});
+test('manual relations survive rename, missing endpoint retained and never assigned to replacement file',async t=>{
+ const f=await fixture(t),initial=await f.exporter.confirm((await f.exporter.preview(f.root)).token),id=initial.record.id;
+ const snap=await f.store.snapshot(id),source=snap.entries.find(e=>e.relative==='project-plan_v1.txt'),other=snap.entries.find(e=>e.id!==source.id);
+ const p=await f.exporter.previewRelation(id,1,{op:'add',from:source.id,to:other.id});await f.exporter.confirm(p.token);
+ const previous=(await f.store.get(id)).explicitRelations;
+ // Rename on the same root preserves identity and the explicit relation.
+ await fs.rename(path.join(f.root,source.relative),path.join(f.root,'moved # %.txt'));
+ await f.exporter.confirm((await f.exporter.previewRefresh(id)).token);
+ assert.deepEqual((await f.store.get(id)).explicitRelations,previous);
+ assert.match(await fs.readFile(f.target,'utf8'),/"type":"manual"/);
+ // Move original outside root but keep it alive, then create a replacement
+ // at its relative path. This cannot be mistaken for the old stable identity.
+ const outside=path.join(f.dir,'old.txt');await fs.rename(path.join(f.root,'moved # %.txt'),outside);await fs.writeFile(path.join(f.root,'moved # %.txt'),'unrelated');
+ await f.exporter.confirm((await f.exporter.previewRefresh(id)).token);
+ assert.deepEqual((await f.store.get(id)).explicitRelations,previous);
+ assert.doesNotMatch(await fs.readFile(f.target,'utf8'),/"type":"manual"/);
+ const newId=(await f.store.snapshot(id)).entries.find(e=>e.relative==='moved # %.txt').id;assert.notEqual(newId,source.id);
+ const found=await f.store.relationPage(id,{revision:4,anchor:other.id});assert.equal(found.items.find(e=>e.id===newId).relation,null);
+});
+test('manual relation persistence independently rejects unapproved mutation of previous explicit edges',async t=>{
+ const f=await fixture(t),initial=await f.exporter.confirm((await f.exporter.preview(f.root)).token),id=initial.record.id;
+ const {record,snapshot}=await f.store.registeredSnapshot(id);const [from,to]=snapshot.entries.map(e=>e.id).sort();
+ const relation={from,to,type:'manual',confidence:1,evidence:'user-confirmed'};
+ await assert.rejects(f.store.save({...record,explicitRelations:[relation]},snapshot,record),/刷新不能改变/);
+ await assert.rejects(f.store.save({...record,explicitRelations:[{...relation,confidence:.2}]},snapshot,record,{op:'add',from,to}),/不一致/);
+ assert.equal((await f.store.get(id)).revision,1);assert.equal((await f.store.get(id)).explicitRelations.length,0);
+});
+test('relation candidate search paginates, never returns absolute paths, no file reads',async t=>{
+ const f=await fixture(t);
+ for(let i=0;i<35;i++)await fs.writeFile(path.join(f.root,'样本 # '+String(i).padStart(2,'0')+'.txt'),'private');
+ const {record}=await f.exporter.confirm((await f.exporter.preview(f.root)).token);
+ let p=await f.store.relationPage(record.id,{revision:1,search:'样本'});assert.equal(p.items.length,30);assert.equal(p.nextOffset,30);
+ const next=await f.store.relationPage(record.id,{revision:1,search:'样本',offset:30});
+ assert.equal(next.items.length,5);assert.equal(next.nextOffset,null);
+ const all=p.items.concat(next.items);assert.equal(new Set(all.map(x=>x.id)).size,35);
+ assert.ok(all.every(x=>!path.isAbsolute(x.relative)&&x.relative.startsWith('样本 #')));
+});
+test('ambiguous manual relation persistence leaves prior HTML and all original files recoverable',async t=>{
+ const f=await fixture(t),initial=await f.exporter.confirm((await f.exporter.preview(f.root)).token),id=initial.record.id;
+ const snap=await f.store.snapshot(id),[from,to]=snap.entries.map(e=>e.id),old=await fs.readFile(f.target);
+ const p=await f.exporter.previewRelation(id,1,{op:'add',from,to});f.exporter.saveRecord=async()=>{throw Error('injected relation database error')};
+ await assert.rejects(f.exporter.confirm(p.token),/injected relation database error.*保留旧图谱/);
+ assert.equal((await f.store.get(id)).revision,1);assert.equal(f.recycled.length,0);
+ const recover=(await fs.readdir(f.root)).find(x=>x.startsWith('.shinian-overwrite-'));assert.ok(recover);
+ assert.deepEqual(await fs.readFile(path.join(f.root,recover,'previous',OUTPUT)),old);
+ assert.equal(await fs.readFile(path.join(f.root,'project-plan_v1.txt'),'utf8'),'never publish this');
+ assert.equal(await fs.readFile(path.join(f.root,'project-plan_v2.txt'),'utf8'),'private text');
+ await assert.rejects(f.store.verifiedFile(id),/变化|改变/);
 });

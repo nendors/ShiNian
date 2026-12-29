@@ -63,7 +63,7 @@ function registerIpc({
   // filesystem paths, and no write without confirmation of the exact preview.
   const graphPolicy=()=>({protectedRoots:syncSettings().syncProtectedRoots,privateRoots:syncDeps.privateRoots()});
   const graphStore=new(require('./graph-store.cjs').GraphStore)(path.join(app.getPath('userData'),'.shinian-graphs.sqlite'),{policy:graphPolicy});
-  const graphExport=new(require('./graph-export.cjs').InitialGraphExport)({workspace:path.join(app.getPath('userData'),'.shinian-graph-staging'),options:graphPolicy,saveRecord:(record,snapshot,expected)=>graphStore.save(record,snapshot,expected),loadRegistered:id=>graphStore.registeredSnapshot(id),trash:file=>shell.trashItem(file)});
+  const graphExport=new(require('./graph-export.cjs').InitialGraphExport)({workspace:path.join(app.getPath('userData'),'.shinian-graph-staging'),options:graphPolicy,saveRecord:(record,snapshot,expected,edit)=>graphStore.save(record,snapshot,expected,edit),loadRegistered:id=>graphStore.registeredSnapshot(id),trash:file=>shell.trashItem(file)});
   const graphWriteGate=()=>{if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改文件，请先检查恢复状态');};
   const graphTracker=new(require('./graph-dirty.cjs').GraphDirtyTracker)({policy:graphPolicy,onChange:emitGraphHints});
   const unsubscribeGraph=[sourceMonitor,archiveMonitor].filter(Boolean).map(m=>m.subscribeHints?.(h=>graphTracker.hint(h))).filter(Boolean);
@@ -92,6 +92,17 @@ function registerIpc({
   ipcMain.handle('graphRefresh',(_,id)=>{
     graphWriteGate();if(typeof id!=='string'||id.length>64)throw Error('图谱登记无效');
     return fileTasks.run(async()=>{graphWriteGate();await graphRows();return graphPrepareRefresh(id);},'预览安全图谱刷新');
+  });
+  ipcMain.handle('graphRelationPage',(_,id,query)=>{
+    graphWriteGate();return fileTasks.run(async()=>{graphWriteGate();return graphStore.relationPage(id,query);},'查询已登记图谱文件');
+  });
+  ipcMain.handle('graphRelationPreview',(_,id,revision,edit)=>{
+    graphWriteGate();if(typeof id!=='string'||id.length>64)throw Error('图谱登记无效');
+    return fileTasks.run(async()=>{graphWriteGate();await graphRows();const tracked=graphTracker.token(id);
+      const result=await graphExport.previewRelation(id,revision,edit);
+      while(graphPreviewTokens.size>=2)graphPreviewTokens.delete(graphPreviewTokens.keys().next().value);
+      if(tracked)graphPreviewTokens.set(result.token,tracked);return result;
+    },'预览手动关联变更');
   });
   ipcMain.handle('graphConfirm',(_,token)=>{
     graphWriteGate();if(typeof token!=='string'||token.length>64)throw Error('预览令牌无效');

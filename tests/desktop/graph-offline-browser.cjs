@@ -9,7 +9,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
  const a=id('资料 A/100% #1.txt'),b=id('项目 B/原稿.txt'),c=id('项目 B/版本2.txt');
  configureRecoveryRegistry(path.join(root,'registry'));
  const {GraphStore}=require('../../src/main/graph-store.cjs'),policy=()=>({privateRoots:[workspace]}),store=new GraphStore(path.join(workspace,'graph.sqlite'),{policy});
- const exporter=new InitialGraphExport({workspace:path.join(workspace,'staging'),options:policy,saveRecord:(row,snapshot,expected)=>store.save(row,snapshot,expected),loadRegistered:id=>store.registeredSnapshot(id),trash:async file=>fs.rename(file,path.join(workspace,'previous.html'))});
+ let recycleCount=0;const exporter=new InitialGraphExport({workspace:path.join(workspace,'staging'),options:policy,saveRecord:(row,snapshot,expected,edit)=>store.save(row,snapshot,expected,edit),loadRegistered:id=>store.registeredSnapshot(id),trash:async file=>fs.rename(file,path.join(workspace,'previous-'+(++recycleCount)+'.html'))});
  const preview=await exporter.preview(original,[{from:a,to:b,type:'reference',confidence:1,evidence:'local-relative-reference'},{from:b,to:c,type:'version',confidence:1,evidence:'recorded-lineage'}]);
  assert.equal(preview.fileCount,163);const created=await exporter.confirm(preview.token);assert.equal(created.complete,true);assert.equal(await store.verifiedFile(created.record.id),path.join(original,'文件关系图.html'));
  const old=await fs.readFile(path.join(original,'文件关系图.html'),'utf8');
@@ -17,8 +17,11 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
  const refresh=await exporter.previewRefresh(created.record.id);assert.equal(refresh.delta.moved,1);
  assert.equal(await fs.readFile(path.join(original,'文件关系图.html'),'utf8'),old);
  const updated=await exporter.confirm(refresh.token);assert.equal(updated.complete,true,updated.warning);
- assert.equal(await fs.readFile(path.join(workspace,'previous.html'),'utf8'),old);
+ assert.equal(await fs.readFile(path.join(workspace,'previous-1.html'),'utf8'),old);
  assert.equal((await store.get(created.record.id)).revision,2);
+ const relation=await exporter.previewRelation(created.record.id,2,{op:'add',from:a,to:c});
+ assert.equal(relation.relationPreview.op,'add');assert.equal((await exporter.confirm(relation.token)).complete,true);
+ assert.equal((await store.get(created.record.id)).revision,3);
  await fs.rename(original,migrated);
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,args:['--no-sandbox','--disable-dev-shm-usage']});
  try{
@@ -28,11 +31,14 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
   await page.goto(pathToFileURL(path.join(migrated,'文件关系图.html')).href);
   await page.getByRole('searchbox').fill('新增 #%');await page.getByRole('button',{name:'新增 #%.txt',exact:true}).click();
   const newPop=await Promise.all([context.waitForEvent('page'),page.getByRole('link',{name:'打开文件'}).click()]);await newPop[0].waitForLoadState();assert.match(await newPop[0].locator('body').textContent(),/fixture 159/);await newPop[0].close();
-  await page.getByRole('searchbox').fill('100% #1');await page.getByRole('button',{name:'100% #1.txt',exact:true}).click();await page.getByRole('searchbox').fill('');await page.getByRole('heading',{name:'100% #1.txt',exact:true}).waitFor();
+  await page.getByRole('searchbox').fill('100% #1');await page.locator('#list').getByRole('button',{name:'100% #1.txt',exact:true}).click();await page.getByRole('searchbox').fill('');await page.getByRole('heading',{name:'100% #1.txt',exact:true}).waitFor();
   assert.match(await page.locator('#summary').textContent(),/163 个文件/);assert.equal(await page.locator('#list button').count(),100);
   assert.equal(await page.evaluate(()=>window.__injected),undefined);
   const open=page.getByRole('link',{name:'打开文件'});assert.equal(await open.getAttribute('href'),'./%E8%B5%84%E6%96%99%20A/100%25%20%231.txt');
   const pop=await Promise.all([context.waitForEvent('page'),open.click()]);await pop[0].waitForLoadState();assert.match(await pop[0].locator('body').textContent(),/REAL FILE A/);await pop[0].close();
+  await page.locator('#relations').getByRole('button',{name:'版本2.txt'}).click();await page.getByRole('heading',{name:'版本2.txt',exact:true}).waitFor();
+  const manualPop=await Promise.all([context.waitForEvent('page'),page.getByRole('link',{name:'打开文件'}).click()]);await manualPop[0].waitForLoadState();assert.match(await manualPop[0].locator('body').textContent(),/REAL FILE C/);await manualPop[0].close();
+  await page.getByRole('button',{name:'返回',exact:true}).click();await page.getByRole('heading',{name:'100% #1.txt',exact:true}).waitFor();
   await page.locator('#relations').getByRole('button',{name:'原稿.txt'}).click();await page.getByRole('heading',{name:'原稿.txt',exact:true}).waitFor();
   await page.locator('#relations').getByRole('button',{name:'版本2.txt'}).click();await page.getByRole('heading',{name:'版本2.txt',exact:true}).waitFor();
   await page.getByRole('button',{name:'返回',exact:true}).click();assert.equal(await page.locator('#title').textContent(),'原稿.txt');
@@ -40,9 +46,9 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
   await page.getByRole('button',{name:'此目录'}).click();assert.equal(await page.locator('#list button').count(),2);
   await page.getByRole('button',{name:'全局'}).click();await page.getByRole('button',{name:'下一页'}).click();assert.equal(await page.locator('#list button').count(),63);
   await page.getByRole('searchbox').fill('100% #1');assert.equal(await page.locator('#list button').count(),1);
-  await page.getByRole('button',{name:'100% #1.txt',exact:true}).click();await page.getByRole('button',{name:'放大',exact:true}).click();assert.match(await page.locator('#graph g').getAttribute('transform'),/scale\(1.15\)/);
+  await page.locator('#list').getByRole('button',{name:'100% #1.txt',exact:true}).click();await page.getByRole('button',{name:'放大',exact:true}).click();assert.match(await page.locator('#graph g').getAttribute('transform'),/scale\(1.15\)/);
   await page.getByRole('button',{name:'居中',exact:true}).click();assert.match(await page.locator('#graph g').getAttribute('transform'),/scale\(1\)/);
   await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-  assert.deepEqual(network,[]);assert.deepEqual(errors,[]);console.log('REAL OFFLINE FILE:// GRAPH: 163 nodes, actual refreshed revision and preserved explicit relations, real migrated relative link and file read, history, folder, search, pages, zoom, mobile, zero HTTP and zero CSP/JS errors PASS');
+  assert.deepEqual(network,[]);assert.deepEqual(errors,[]);console.log('REAL OFFLINE FILE:// GRAPH: 163 nodes, actual refreshed revision and preserved explicit and confirmed manual relations, real migrated relative link and file read, history, folder, search, pages, zoom, mobile, zero HTTP and zero CSP/JS errors PASS');
  }finally{await browser.close();await fs.rm(root,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});

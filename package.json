@@ -1,6 +1,6 @@
 {
   "name": "hazelforhinto",
-  "version": "3.0.0-dev.2",
+  "version": "3.0.0-dev.3",
   "description": "拾年：规则驱动的本地文件整理工具",
   "desktopName": "com.hinto.shinian.desktop",
   "main": "src/main/index.js",
