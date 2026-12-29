@@ -1,3 +1,4 @@
+const {isOrganizingExcluded:organizingExcluded}=require('./temporary-files');
 const fs=require('./exact-stat').fs;
 const path=require('node:path');
 const {signature}=require('./duplicate-index');
@@ -8,7 +9,7 @@ const {retireCopy}=require('./retire-copy');
 const {pathKey,samePath}=require('../shared/path-key');
 const {pendingGroups,needsRecovery}=require('./retry-policy');
 const filesystem = require('./filesystem');
-const {isRecoveryArtifact,changedError}=require('./safe-install');
+const {changedError}=require('./safe-install');
 function wrappedFingerprint(hash){if(!/^[a-f0-9]{64}$/i.test(hash))throw Error('重复摘要无效');return createHash('sha256').update(JSON.stringify(['','file'])).update(Buffer.from(hash,'hex')).digest('hex');}
 function rememberRetirement(item,data,file){if(data){(item.retireRecoveries??=[]).push(data);(item.pendingRecycle??=[]).push(file);return false;}return true;}
 
@@ -16,7 +17,7 @@ async function refreshArchive(item, history, verifiedFiles, trash) {
   if (item.skipped || item.directory || item.conflictPolicy !== 'rename' || !item.undoFingerprint) return;
   const active = entry => entry.target && !entry.error && !entry.skipped && !entry.undoneAt && !entry.replacedAt;
   const old = history.find(entry => entry.source && samePath(entry.source, item.source) && active(entry));
-  if (!old?.undoFingerprint || isRecoveryArtifact(old.target) || old.action !== item.action || old.ruleId !== item.ruleId
+  if (!old?.undoFingerprint || organizingExcluded(old.target) || old.action !== item.action || old.ruleId !== item.ruleId
       || !samePath(old.preferredTarget || old.target, item.preferredTarget)
       || samePath(old.target, item.target) || samePath(old.target, item.source)
       || history.find(entry => active(entry) && samePath(entry.target, old.target)) !== old) return;
@@ -76,7 +77,7 @@ async function recycleDuplicates(item,groups,{verifiedFiles,index,trash,removed=
     for(const entry of group.files){
       const old=entry.source?(previous.get(pathKey(entry.file))??previous.get(entry.file)):entry;
       const oldKey=old?.file?pathKey(old.file):null;
-      if(!old||isRecoveryArtifact(old.file)||samePath(old.file,item.target)||removed.has(oldKey)||removed.has(old.file)||sources.some(source=>inside(source,old.file)))continue;
+      if(!old||organizingExcluded(old.file)||samePath(old.file,item.target)||removed.has(oldKey)||removed.has(old.file)||sources.some(source=>inside(source,old.file)))continue;
       try{
         if(!proof||proof.hash!==group.hash||signature(await fs.lstat(item.target))!==proof.stamp)throw new Error('新副本已变化或尚未完成核验，旧副本保留');
         if(!old.stamp||await index.hash(old.file,false,old.stamp)!==group.hash)throw new Error('旧副本内容已变化，保留原文件');

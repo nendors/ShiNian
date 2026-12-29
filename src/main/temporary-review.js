@@ -17,7 +17,7 @@ function stillAged(s,now,days){const stamp=Math.max(s.mtimeMs,s.ctimeMs);return 
 class TemporaryReview {
  constructor({protectedRoots=()=>[],privateRoots=()=>[],residency=localOnly,now=Date.now,progress=()=>{}}={}){Object.assign(this,{protectedRoots,privateRoots,residency,now,progress});this.result=null;}
  guard(file,root=false){
-  if(typeof file!=='string'||!path.isAbsolute(file)||path.resolve(file)!==file||file===path.parse(file).root||hasRecoveryPath(file)||intersectsProtected(file,this.protectedRoots())||
+  if(typeof file!=='string'||!path.isAbsolute(file)||path.resolve(file)!==file||file===path.parse(file).root||hasRecoveryPath(file)||require('./temporary-files').isGraphPath(file)||intersectsProtected(file,this.protectedRoots())||
   this.privateRoots().some(p=>typeof p==='string'&&path.isAbsolute(p)&&(protectionContains(p,file)||(root&&protectionContains(file,p)))))throw fail('不检查磁盘根、同步保护、恢复事务或应用/系统私有目录');
  }
  async rootProof(root){this.guard(root,true);const parents=await checkedParent(path.join(root,'_')),st=await lstatExact(root);if(!st.isDirectory()||st.isSymbolicLink()||!hasExactIdentity(st))throw fail('所选目录身份不可核验');await recheck(parents);if((await this.residency([root]))?.[0]!==true)throw fail('目录仅在线或状态未知');await recheck(parents);this.guard(root,true);return{st,parents};}

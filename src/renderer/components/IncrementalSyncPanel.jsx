@@ -1,9 +1,9 @@
 import React,{useEffect,useState} from 'react';
 import {useBackend} from '../backend.jsx';
 const labels={add:'新增',update:'替换受管旧版',same:'内容一致',conflict:'冲突，保留',ignored:'未完成下载/临时项，保留','extra-managed':'来源缺失 · 受管目标未变化，保留','extra-changed':'来源缺失 · 目标已变或不确定，保留','extra-unmanaged':'无受管历史的额外目标，保留'};
-export function IncrementalSyncPanel({onMessage}){
+export function IncrementalSyncPanel({onMessage,active=true}){
  const backend=useBackend(),[source,setSource]=useState(''),[target,setTarget]=useState(''),[overwrite,setOverwrite]=useState(false),[includeEmpty,setIncludeEmpty]=useState(false),[plan,setPlan]=useState(null),[result,setResult]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[jobs,setJobs]=useState([]),[interval,setIntervalMinutes]=useState(30);
- useEffect(()=>{let alive=true;const refresh=()=>backend.autoSyncList?.().then(rows=>{if(alive)setJobs(rows);}).catch(()=>{});refresh();const timer=setInterval(refresh,30000);return()=>{alive=false;clearInterval(timer);};},[backend]);
+ useEffect(()=>{if(!active)return;let alive=true;const refresh=()=>backend.autoSyncList?.().then(rows=>{if(alive)setJobs(rows);}).catch(()=>{});refresh();const timer=setInterval(refresh,30000);return()=>{alive=false;clearInterval(timer);};},[backend,active]);
  async function perform(fn){if(busy)return;setBusy(true);setError('');try{await fn();}catch(e){setError(e.message||String(e));}finally{setBusy(false);}}
  const select=(kind,setter)=>perform(async()=>{const folder=await backend.incrementalSyncChoose(kind);if(folder){setter(folder);setPlan(null);setResult(null);}});
  async function keepBoth(row){await perform(async()=>{const p=await backend.incrementalConflictPrepare(plan.token,row.relative);if(p.alreadyPresent){onMessage?.('相同来源副本已存在，保留所有文件。');return;}if(!window.confirm('来源：'+p.source+'\n原目标：'+p.originalTarget+'\n另存为：'+p.target+'\n不覆盖、不删除任何原件。确认另存？'))return;const r=await backend.incrementalConflictConfirm(p.token,true);setPlan(null);setResult(null);onMessage?.('同步冲突已保留双方；请重新预览。'+(r.warning||''));});}

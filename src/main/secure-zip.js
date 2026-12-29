@@ -10,7 +10,7 @@ const invalid=message=>Object.assign(Error('ZIP 安全检查：'+message),{code:
 function nameParts(name){
  if(typeof name!=='string'||!name||name.length>1024||name.startsWith('/')||name.includes('\\')||/[\x00-\x1f]/.test(name))throw invalid('路径不安全');
  const directory=name.endsWith('/'),parts=name.replace(/\/$/,'').split('/');
- if(parts.length>32||parts.some(p=>isRecoveryName(p)||syncPrivateName(p)||!p||p==='.'||p==='..'||p.length>240||/[<>:"|?*]/.test(p)||/[. ]$/.test(p)||/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(p)))throw invalid('绝对路径、穿越路径或不兼容文件名');
+ if(parts.length>32||parts.some(p=>isRecoveryName(p)||require('./temporary-files').isGraphName(p)||syncPrivateName(p)||!p||p==='.'||p==='..'||p.length>240||/[<>:"|?*]/.test(p)||/[. ]$/.test(p)||/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(p)))throw invalid('绝对路径、穿越路径或不兼容文件名');
  return{parts,directory,key:parts.map(p=>p.normalize('NFC').toLowerCase()).join('/')};
 }
 function inspectZip(buffer){

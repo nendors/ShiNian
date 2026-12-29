@@ -320,6 +320,7 @@ async function plan(source, config, rules = true, extractText = null, dateOverri
   const { root, keyword, folder, target: originalTarget }=targetPlan;
   if(require('./cloud-files').macCloudProtected(originalTarget)||require('./cloud-files').macCloudProtected(root))return {source,skipped:'macOS系统CloudStorage目录暂不允许自动归档；请使用独立普通本机目录',ruleEvidence};
   const {preferredTarget,suffixCleanup}=await chooseSuffixTarget(originalTarget,source,stat,rule,archiveMode);
+  if([originalTarget,preferredTarget].some(require('./temporary-files').isGraphPath))return {source,skipped:'保留文件关系图专用名称',ruleEvidence};
   if (stat.isDirectory() && inside(source, folder)) throw new Error('目标目录不能位于待整理文件夹内部');
   if (samePath(preferredTarget, source)) return { source, skipped: '已位于目标目录',ruleEvidence };
 

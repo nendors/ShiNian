@@ -1,8 +1,9 @@
 'use strict';
+const {isOrganizingExcluded:organizingExcluded}=require('./temporary-files');
 const path=require('node:path'),{randomUUID}=require('node:crypto');
 const {pathKey}=require('../shared/path-key');
 const {signature}=require('../shared/file-signature');
-const {isRecoveryArtifact,sameIdentity,hasExactIdentity,optionalStat}=require('./safe-install');
+const {sameIdentity,hasExactIdentity,optionalStat}=require('./safe-install');
 const filesystem=require('./filesystem');
 const {pathPolicy,intersectsProtected,contains}=require('./sync-protection');
 const {findOnlineOnly,syncRoots}=require('./cloud-files');
@@ -18,7 +19,7 @@ function familyHint(name){
  while((match=base.match(pattern))){const next=base.slice(0,match.index).trimEnd();if(!next)break;labels.unshift(match[1]?'编号 '+match[1]:(match[2]||match[3]));base=next;}
  return{base,extension:ext.toLowerCase(),labels};
 }
-function active(h){return h?.id&&h.target&&!h.error&&!h.skipped&&!h.undoneAt&&!h.replacedAt&&!h.trashed&&!h.directory&&!isRecoveryArtifact(h.target);}
+function active(h){return h?.id&&h.target&&!h.error&&!h.skipped&&!h.undoneAt&&!h.replacedAt&&!h.trashed&&!h.directory&&!organizingExcluded(h.target);}
 function groupsFromHistory(history,{query='',offset=0,limit=20,crossDirectory=false,groupKey=null}={}){
  const moved=new Set(history.filter(h=>active(h)&&h.versionArchive&&h.versionSourceRecordId).map(h=>h.versionSourceRecordId));
  const unique=new Map();for(const h of history)if(active(h)&&!moved.has(h.id)&&!unique.has(pathKey(h.target)))unique.set(pathKey(h.target),h);
@@ -99,7 +100,7 @@ class VersionReview{
  }
  item(id){const h=this.history().find(x=>x.id===id);if(active(h))return h;const candidate=this.nameReview?.scanned.get(id)||this.nameReview?.collisionItem?.(id);if(candidate)return candidate;throw Error('记录不存在或不再适用');}
  remember(map,value){const now=Date.now();for(const [id,row]of map)if(row.expires<=now)map.delete(id);while(map.size>=32)map.delete(map.keys().next().value);const id=randomUUID();map.set(id,{...value,expires:now+15*60000});return id;}
- guardPath(file){if(!file||isRecoveryArtifact(file)||this.privateRoots().some(root=>contains(root,file))||intersectsProtected(file,this.roots()))throw Error('不移动同步保护、应用私有或恢复目录中的文件');}
+ guardPath(file){if(!file||organizingExcluded(file)||this.privateRoots().some(root=>contains(root,file))||intersectsProtected(file,this.roots()))throw Error('不移动同步保护、应用私有或恢复目录中的文件');}
  async assertEvidence(item){
   if(this.item(item.id).target!==item.file)throw Error('文件记录已变化，请重新比较');
   this.guardPath(item.file);await assertDirectoryChain(item.parents,this.fileSystem);const st=await this.fileSystem.lstat(item.file);
@@ -224,7 +225,7 @@ class VersionReview{
   if(this.settings().versionReviewEnabled===false)throw Error('开发者设置已关闭版本整理');
   const one=this.item(a),two=this.item(b);if(pathKey(one.target)===pathKey(two.target))throw Error('请选择两个不同文件');
   const f1=one.target,f2=two.target;
-  const roots=this.roots();const paths=[f1,f2];if(paths.some(f=>this.privateRoots().some(root=>contains(root,f))))throw Error('应用或系统私有目录不允许比较');if(paths.some(f=>{const p=pathPolicy(f,roots);return p&&p.kind!=='protected';})||(await findOnlineOnly(paths,{strictRoots:roots})).size)throw Error('同步文件状态未知或内容尚未本地可用，未读取；请先复制到非同步的普通本机目录，或核验无重解析属性的本机副本');
+  const roots=this.roots();const paths=[f1,f2];if(paths.some(organizingExcluded))throw Error('图谱或内部恢复文件禁止版本对比');if(paths.some(f=>this.privateRoots().some(root=>contains(root,f))))throw Error('应用或系统私有目录不允许比较');if(paths.some(f=>{const p=pathPolicy(f,roots);return p&&p.kind!=='protected';})||(await findOnlineOnly(paths,{strictRoots:roots})).size)throw Error('同步文件状态未知或内容尚未本地可用，未读取；请先复制到非同步的普通本机目录，或核验无重解析属性的本机副本');
   const checkStage=async(label,fn)=>{try{return await fn();}catch(error){error.message=label+'未通过：'+error.message+'。原文件保留，请刷新目录或确认本地文件可读后重新比较。';throw error;}};
   const parents1=await checkStage('左侧父目录身份核验',()=>checkedParent(f1)),parents2=await checkStage('右侧父目录身份核验',()=>checkedParent(f2));
   const s1=await checkStage('左侧文件状态核验',()=>this.fileSystem.lstat(f1)),s2=await checkStage('右侧文件状态核验',()=>this.fileSystem.lstat(f2));

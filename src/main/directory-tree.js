@@ -7,17 +7,17 @@ const {sameIdentity,sameRevision,changedError}=require('./safe-install');
 const {isRecoveryName}=require('./temporary-files'),{syncPrivateName}=require('./sync-protection');
 const LIMIT=100000;
 function proofMatches(st,p){return !!p&&sameIdentity(st,p)&&!st.isSymbolicLink();}
-async function snapshotTree(root,progress=()=>{}){
+async function snapshotTree(root,progress=()=>{},{graphMetadataOnly=false}={}){
  const initial=await fs.lstat(root);if(!initial.isDirectory()||initial.isSymbolicLink()||!initial.ino)throw changedError(root);
  const entries=[];
  async function visit(file,relative,known){
   if(entries.length>=LIMIT)throw Object.assign(Error('目录超过单次安全事务10万项上限，请拆分整理'),{code:'TREE_LIMIT',path:root});
   const st=known||await fs.lstat(file);
-  if(st.isSymbolicLink()||(!st.isDirectory()&&!st.isFile())||st.devExact!==initial.devExact||!st.ino)throw Object.assign(Error('目录含链接、特殊文件、挂载点或不可靠身份，已保留原件：'+file),{code:'UNSUPPORTED_FILE',path:file});
+  if((require('./temporary-files').isGraphPath(file)&&(!graphMetadataOnly||!st.isFile()))||st.isSymbolicLink()||(!st.isDirectory()&&!st.isFile())||st.devExact!==initial.devExact||!st.ino)throw Object.assign(Error('目录含链接、特殊文件、挂载点或不可靠身份，已保留原件：'+file),{code:'UNSUPPORTED_FILE',path:file});
   entries.push({relative,...proofOf(st)});
   if(entries.length%100===0)progress('正在核验目录清单…',{phase:'verification',source:file,processed:entries.length,total:null});
   if(st.isDirectory())for(const name of (await fs.readdir(file)).sort()){
-   if(name==='.'||name==='..'||path.basename(name)!==name||isRecoveryName(name)||syncPrivateName(name))throw Object.assign(Error('目录含同步或恢复专用名称，保留原件：'+name),{code:'UNSUPPORTED_FILE',path:file});
+   if(name==='.'||name==='..'||path.basename(name)!==name||isRecoveryName(name)||(!graphMetadataOnly&&require('./temporary-files').isGraphName(name))||syncPrivateName(name))throw Object.assign(Error('目录含图谱、同步或恢复专用名称，保留原件：'+name),{code:'UNSUPPORTED_FILE',path:file});
    await visit(path.join(file,name),path.join(relative,name));
   }
   if(!sameRevision(st,await fs.lstat(file)))throw changedError(file);

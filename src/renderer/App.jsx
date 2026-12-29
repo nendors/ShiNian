@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { useBackend } from './backend.jsx';
 import HistoryModel from '../shared/task-history.js';
 import { OverviewTab } from './components/OverviewTab.jsx';
+import { GraphTab } from './components/GraphTab.jsx';
 import { RulesTab } from './components/RulesTab.jsx';
 import { HistoryTab } from './components/HistoryTab.jsx';
 import { SettingsTab } from './components/SettingsTab.jsx';
@@ -19,6 +20,7 @@ import { BatchRenameDialog } from './components/BatchRenameDialog.jsx';
 
 const PAGES = {
   overview: ['整理工作台', '查看监控、待办和整理状态；从文件或规则开始。'],
+  graph: ['文件关系图', '生成随目录携带的离线文件浏览与关联图。'],
   rules: ['自动化规则', '管理匹配条件、动作、运行顺序及来源范围。'],
   manual: ['人工处理中心','集中核验待办、命名、版本、恢复；优先告诉你下一步。'],
   'manual-pending': ['人工处理中心 · 失败与待办','查看失败原因、重试、关闭失效记录与连续失败待办。'],
@@ -31,7 +33,7 @@ const PAGES = {
 };
 
 function NavIcon({id}) {
-  const shapes={manual:<><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 12 3 3 7-7"/></>,overview:<><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M10 10v11"/></>,rules:<><path d="M5 6h14M5 12h14M5 18h14"/><circle cx="9" cy="6" r="2" fill="var(--ui-surface)"/><circle cx="15" cy="12" r="2" fill="var(--ui-surface)"/><circle cx="10" cy="18" r="2" fill="var(--ui-surface)"/></>,history:<><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></>,versions:<><rect x="7" y="7" width="13" height="13" rx="2"/><path d="M4 16V4h12M10 12h7M10 16h7"/></>,names:<><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h4"/></>,recovery:<><path d="M4 12a8 8 0 1 1 3 6M4 12V5m0 7h7"/></>,settings:<><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2.2 2.2m9.6 9.6L19 19M19 5l-2.2 2.2m-9.6 9.6L5 19"/></>,developer:<><path d="m9 6-6 6 6 6m6-12 6 6-6 6m-2-14-2 16"/></>};
+  const shapes={graph:<><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="m10 8-4 7m8-7 4 7M8 18h8"/></>,manual:<><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 12 3 3 7-7"/></>,overview:<><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 10h18M10 10v11"/></>,rules:<><path d="M5 6h14M5 12h14M5 18h14"/><circle cx="9" cy="6" r="2" fill="var(--ui-surface)"/><circle cx="15" cy="12" r="2" fill="var(--ui-surface)"/><circle cx="10" cy="18" r="2" fill="var(--ui-surface)"/></>,history:<><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></>,versions:<><rect x="7" y="7" width="13" height="13" rx="2"/><path d="M4 16V4h12M10 12h7M10 16h7"/></>,names:<><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h4"/></>,recovery:<><path d="M4 12a8 8 0 1 1 3 6M4 12V5m0 7h7"/></>,settings:<><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2.2 2.2m9.6 9.6L19 19M19 5l-2.2 2.2m-9.6 9.6L5 19"/></>,developer:<><path d="m9 6-6 6 6 6m6-12 6 6-6 6m-2-14-2 16"/></>};
   return <svg className="nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{shapes[id]}</svg>;
 }
 const EMPTY_STATE = {
@@ -287,6 +289,7 @@ export function App() {
   const rulesContent = useMemo(() => (
         <RulesTab
           state={state}
+          visible={tab==='rules'}
           previewPending={previewPending}
           onNewRule={() => setEditingRule({
             id: crypto.randomUUID(),
@@ -358,7 +361,7 @@ export function App() {
           onPreviewRule={ruleId => handlePreview(ruleId)}
           onRunNow={() => act(async () => handleResults(await backend.scan(false)))}
         />
-  ), [state, previewPending, act, backend, handleResults, saveState, handlePreview]);
+  ), [state, tab, previewPending, act, backend, handleResults, saveState, handlePreview]);
   const historyContent = useMemo(() => (
         <HistoryTab
           state={state}
@@ -460,6 +463,7 @@ export function App() {
             ['overview', '整理工作台'],
             ['rules', '自动化规则'],
             ['manual', '人工处理'],
+            ['graph', '文件关系图'],
             ['history', '活动记录'],
             ['settings', '应用设置'],
             ...(state.developerMode ? [['developer', '开发者']] : []),
@@ -490,6 +494,8 @@ export function App() {
         <section id="overview" className={`tab${tab==='overview'?'':' hidden'}`}>{overviewContent}</section>
 
         <section id="rules" className={`tab${tab==='rules'?'':' hidden'}`}>{rulesContent}</section>
+
+        {tab==='graph'&&<section id="graph" className="tab"><GraphTab/></section>}
 
         <section id="history" className={`tab${tab==='history'||tab==='manual-pending'?'':' hidden'}`}>{historyContent}</section>
 

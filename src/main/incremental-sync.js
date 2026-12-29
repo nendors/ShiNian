@@ -4,7 +4,7 @@
 // when user chose that policy. All file writes reuse verified transactions.
 const path=require('node:path'),{randomUUID,createHash}=require('node:crypto'),fs=require('./filesystem');
 const {pathKey,samePath}=require('../shared/path-key'),{contains,protectionContains,hasSyncPrivatePath,intersectsProtected}=require('./sync-protection');
-const {hasRecoveryPath,isTemporaryName}=require('./temporary-files'),{sameIdentity,sameRevision,sameContentRevision,optionalStat,changedError}=require('./safe-install');
+const {hasRecoveryPath,isTemporaryName,isGraphPath}=require('./temporary-files'),{sameIdentity,sameRevision,sameContentRevision,optionalStat,changedError}=require('./safe-install');
 const {checkedParent,recheck,finalizeVerifiedCopy}=require('./verified-copy'),{finalizeOverwrite}=require('./verified-overwrite'),{execute}=require('./organizer');
 const {proofOf}=require('./recovery-format'),taskHistory=require('../shared/task-history');
 const {readAttributes,isStrictUnknown,isOnlineOnly}=require('./cloud-files');
@@ -16,7 +16,7 @@ function eligibleRoots(source,target,protectedRoots,watchRoots,privateRoots=[]){
  if(typeof source!=='string'||typeof target!=='string'||!path.isAbsolute(source)||!path.isAbsolute(target)||/[\x00-\x1f]/.test(source+target)||process.platform==='win32'&&([source,target].some(p=>p.startsWith('\\\\'))))throw fail('仅支持明确选择的本机绝对目录');
  if(hasSyncPrivatePath(source)||hasSyncPrivatePath(target))throw fail('同步客户端内部目录不参与增量同步，保留原件');
  if(privateRoots.some(root=>typeof root==='string'&&path.isAbsolute(root)&&[source,target].some(p=>protectionContains(root,p)||protectionContains(p,root))))throw fail('应用或系统私有目录不参与增量同步，保留原件');
- if(protectionContains(source,target)||protectionContains(target,source)||hasRecoveryPath(source)||hasRecoveryPath(target))throw fail('来源与目标须为不重叠的独立本地目录（包括疑似名称别名）');
+ if(protectionContains(source,target)||protectionContains(target,source)||hasRecoveryPath(source)||hasRecoveryPath(target)||isGraphPath(source)||isGraphPath(target))throw fail('来源与目标须为不重叠的独立本地目录（包括疑似名称别名）');
  if(source===path.parse(source).root||target===path.parse(target).root)throw fail('不支持整个磁盘根目录');
  if(intersectsProtected(source,protectedRoots)||intersectsProtected(target,protectedRoots))throw fail('同步保护或客户端内部目录不参与增量覆盖；使用安全归档功能');
  if(watchRoots.some(root=>protectionContains(target,root)||protectionContains(root,target)))throw fail('增量目标不能位于自动整理来源内或包含来源，避免重复触发');
@@ -35,7 +35,7 @@ async function localResidency(files,recursive=false){
 }
 async function requireResidency(residency,files,recursive=false){if(!await residency(files,recursive))throw fail('目录或文件仅在线、存在重解析点或本机状态未知，保留原件');}
 async function inventory(root){
- const rows=await fs.treeSnapshot(root);if(rows.length>LIMIT+1)throw fail('单个目录超过1万项，请拆分同步');
+ const rows=await fs.syncInventory(root);if(rows.length>LIMIT+1)throw fail('单个目录超过1万项，请拆分同步');
  const map=new Map();
  for(const row of rows){if(!row.relative)continue;const k=key(row.relative);if(map.has(k))throw fail('目录存在大小写或Unicode名称冲突：'+row.relative);map.set(k,row);}
  return map;
@@ -61,6 +61,7 @@ async function buildSyncPlan(source,target,{history=[],overwriteManaged=false,in
   let status='add',reason='',actual=null,destination=null,ancestorConflict=false;
   for(let prefix=path.dirname(relative);prefix!=='.';prefix=path.dirname(prefix)){const dest=to.get(key(prefix));if(dest&&(dest.kind!=='directory'||dest.relative!==prefix)){ancestorConflict=true;break;}if(path.dirname(prefix)===prefix)break;}
   if(!targetRelativeSafe(relative)||!contains(source,a)||!contains(target,b))status='conflict',reason='路径不适合作为可移植归档';
+  else if(isGraphPath(relative))status='ignored',reason='文件关系图为目录本地索引，保留不复制';
   else if(relative.split(path.sep).some(isTemporaryName))status='ignored',reason='临时或未完成下载文件，保留不复制';
   else if(ancestorConflict)status='conflict',reason='目标上级路径存在名称或类型冲突';
   else if(other&&other.relative!==relative)status='conflict',reason='目标存在不同大小写或Unicode形式的同名项';
@@ -81,7 +82,7 @@ async function buildSyncPlan(source,target,{history=[],overwriteManaged=false,in
  }
  // An absent source is not evidence that a target should be deleted. Manual
  // review identifies historical managed targets and explicitly keeps all extras.
- const extraEntries=[...to].filter(([k,e])=>e.kind==='file'&&!from.has(k)),extras=extraEntries.length;
+ const extraEntries=[...to].filter(([k,e])=>e.kind==='file'&&!from.has(k)&&!isGraphPath(e.relative)),extras=extraEntries.length;
  const extraBreakdown={managedUnchanged:0,changedOrUnverified:0,unmanaged:0},possibleMoves=new Map(),candidateAdds=new Map();
  if(reviewExtras)for(const row of rows)if(row.status==='add'&&!row.directory&&row.actual?.fingerprint){const found=candidateAdds.get(row.actual.fingerprint)||[];found.push(row.relative);candidateAdds.set(row.actual.fingerprint,found);}
  if(reviewExtras)for(const [k,entry] of extraEntries){

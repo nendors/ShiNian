@@ -6,7 +6,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { inside } = require('./organizer');
 const {signature}=require('../shared/file-signature');
 const {pathKey}=require('../shared/path-key');
-const {hasRecoveryPath,isRecoveryName}=require('./temporary-files');
+const {hasRecoveryPath,isRecoveryName,isGraphPath,isGraphName}=require('./temporary-files');
 const {syncPrivateName}=require('./sync-protection');
 // A separator-terminated, binary-sortable prefix isolates one archive subtree.
 // Normalize case exactly as the platform path comparison does (Windows).
@@ -55,7 +55,7 @@ class DuplicateIndex {
   trimCache(){if(this.records.size<=this.cacheLimit)return;for(const file of this.records.keys()){if(!this.dirtyRecords.has(file))this.records.delete(file);if(this.records.size<=this.cacheLimit)break;}}
   record(file){let record=this.records.get(file);if(!record&&!this.dirtyRecords.has(file))record=this.selectRecord?.get(file);if(record){this.records.delete(file);this.records.set(file,record);this.trimCache();}return record;}
   async inspect(file,knownStat=null) {
-    if(hasRecoveryPath(file))return null;
+    if(hasRecoveryPath(file)||isGraphPath(file))return null;
     const s = knownStat||await fs.lstat(file);
     if (!s.isFile()) return null;
     const stamp = signature(s), old = this.record(file);
@@ -65,6 +65,7 @@ class DuplicateIndex {
   }
   invalidate(file){this.records.delete(file);this.dirtyRecords.add(file);for(const [root,state]of this.roots)if(inside(root,file))state.dirty=true;}
   async walk(root, visit, visitDirectory = null) {
+    if(isGraphPath(root)){const error=changed(root);error.message='目录含图谱，保留整个来源';throw error;}
     if(hasRecoveryPath(root)){const error=changed(root);error.message='文件夹含未恢复的拾年内部暂存文件，请先检查恢复记录';throw error;}
     const s = await fs.lstat(root);
     if (s.isSymbolicLink()) return;
@@ -114,7 +115,7 @@ class DuplicateIndex {
     // A watcher may report a child after its parent has been deleted, replaced by
     // a non-directory or become a symlink. Never walk through such an ancestor.
     if(!inside(root,changed))return;
-    if(hasRecoveryPath(changed)){this.removeScope(changed);return;}
+    if(hasRecoveryPath(changed)||isGraphPath(changed)){this.removeScope(changed);return;}
     const parents=[];let parent=path.dirname(changed);
     while(pathKey(parent)!==pathKey(changed)&&inside(root,parent)){parents.push(parent);if(pathKey(parent)===pathKey(root))break;parent=path.dirname(parent);}
     try {
@@ -159,16 +160,16 @@ class DuplicateIndex {
     }
     await this.persist();
     if(!returnFiles)return null;
-    const [key,lower,upper]=scopeBounds(root),files=[];for(const row of this.selectScopedFiles.iterate(lower,upper,key,lower))if(inside(root,row.file)&&!hasRecoveryPath(row.file))files.push(row.file);
+    const [key,lower,upper]=scopeBounds(root),files=[];for(const row of this.selectScopedFiles.iterate(lower,upper,key,lower))if(inside(root,row.file)&&!hasRecoveryPath(row.file)&&!isGraphPath(row.file))files.push(row.file);
     return files;
   }
   async walkTarget(file,visit,root){
-    if(hasRecoveryPath(file))return;
+    if(hasRecoveryPath(file)||isGraphPath(file))return;
     const stat=await fs.lstat(file);if(stat.isSymbolicLink())return;if(stat.isFile()){await visit(file);return;}
     if(!stat.isDirectory()||!inside(root,file))return;
     let batch=[];const flush=async()=>{const results=await Promise.allSettled(batch.map(visit));batch=[];const failed=results.find(result=>result.status==='rejected');if(failed)throw failed.reason;};
     for await(const entry of await fs.opendir(file)){
-      if(entry.isSymbolicLink()||isRecoveryName(entry.name)||syncPrivateName(entry.name))continue;
+      if(entry.isSymbolicLink()||isRecoveryName(entry.name)||isGraphName(entry.name)||syncPrivateName(entry.name))continue;
       const child=path.join(file,entry.name);
       if(entry.isDirectory()){await flush();await this.walkTarget(child,visit,root);}
       else if(entry.isFile()){batch.push(child);if(batch.length>=16)await flush();}
@@ -220,7 +221,7 @@ class DuplicateIndex {
     for(const [root,scopeSizes]of sizesByRoot){
       const [key,lower,upper]=scopeBounds(root),candidates=new Set(),indexed=new Map();scopedCandidates.set(root,candidates);
       for(const size of scopeSizes)for(const row of this.selectScopedBySize.iterate(size,lower,upper,size,key,lower)){
-        if(!inside(root,row.file)||incoming.has(row.file)||hasRecoveryPath(row.file))continue;
+        if(!inside(root,row.file)||incoming.has(row.file)||hasRecoveryPath(row.file)||isGraphPath(row.file))continue;
         indexed.set(row.file,row.size);
       }
       for(const [file,indexedSize]of indexed){

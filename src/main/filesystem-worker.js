@@ -234,6 +234,7 @@ module.exports={
   scanNameReview:(folder,recursive,protectedRoots,privateRoots,progress)=>require('./name-scan').scanNameReview(folder,recursive,protectedRoots,privateRoots,progress),
   scanSmartFolder:(folder,recursive,protectedRoots,privateRoots,identity,progress)=>require('./name-scan').scanNameReview(folder,recursive,protectedRoots,privateRoots,progress,identity),
   treeSnapshot:(root,progress)=>require('./directory-tree').snapshotTree(root,progress),
+  syncInventory:(root,progress)=>require('./directory-tree').snapshotTree(root,progress,{graphMetadataOnly:true}),
   syncRootProof:async root=>pack(await require('./sync-file-proof').inspectSyncRoot(root)),
   syncEntryProof:async(file,expected,directory,progress)=>{const r=await require('./sync-file-proof').inspectSyncEntry(file,expected,directory,progress);return {stat:pack(r.stat),fingerprint:r.fingerprint};},
   cleanupPrivateTree:(source,target,sourceProof,targetProof,expected,progress)=>require('./directory-tree').cleanupPrivateTree(source,target,sourceProof,targetProof,expected,progress),

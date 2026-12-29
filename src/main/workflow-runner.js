@@ -5,10 +5,10 @@ const {execute,availableTarget}=require('./organizer'),{fingerprint}=require('./
 const {runScript,readTags,writeTags}=require('./automation'),{intersectsProtected,contains}=require('./sync-protection'),{hasRecoveryPath}=require('./temporary-files');
 const {getWorkflowJournal}=require('./workflow-journal'),{resolveStep}=require('./workflow-schema');
 const {finalizeVerifiedCopy,checkedParent,recheck}=require('./verified-copy'),{finalizeOverwrite}=require('./verified-overwrite');
-function ensurePath(file,roots){if(!file||hasRecoveryPath(file)||intersectsProtected(file,roots))throw Object.assign(Error('动作链不支持同步保护/内部恢复目录：'+file),{code:'WORKFLOW_PATH_BLOCKED'});}
+function ensurePath(file,roots){if(!file||hasRecoveryPath(file)||require('./temporary-files').isGraphPath(file)||intersectsProtected(file,roots))throw Object.assign(Error('动作链不支持同步保护/内部恢复目录：'+file),{code:'WORKFLOW_PATH_BLOCKED'});}
 async function checkJavaScriptPath(file,roots){
  const cloud=require('./cloud-files'),all=[...new Set([...roots,...cloud.syncRoots()])];
- if(intersectsProtected(file,all)||hasRecoveryPath(file)||(await cloud.findOnlineOnly([file],{strictRoots:all})).has(file))throw Error('禁止读取或执行同步保护、仅在线或内部恢复路径的本机程序或脚本');
+ if(intersectsProtected(file,all)||hasRecoveryPath(file)||require('./temporary-files').isGraphPath(file)||(await cloud.findOnlineOnly([file],{strictRoots:all})).has(file))throw Error('禁止读取或执行同步保护、仅在线或内部恢复路径的本机程序或脚本');
 }
 async function checkMediaPaths(input,target,roots){
  const cloud=require('./cloud-files'),all=[...new Set([...roots,...cloud.syncRoots()])];

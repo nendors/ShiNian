@@ -1,9 +1,10 @@
 'use strict';
+const {isOrganizingExcluded:organizingExcluded}=require('./temporary-files');
 const path=require('node:path'),{randomUUID}=require('node:crypto');
 const {signature}=require('../shared/file-signature');
 const {pathKey}=require('../shared/path-key');
 const {analyzeRenameCandidates,cleanNumberSuffix}=require('../shared/rename-candidates');
-const {isRecoveryArtifact,hasExactIdentity}=require('./safe-install');
+const {hasExactIdentity}=require('./safe-install');
 const {NameLearning}=require('./name-learning');
 const {pathPolicy,intersectsProtected,contains,protectionContains}=require('./sync-protection');
 const {findOnlineOnly,syncRoots}=require('./cloud-files');
@@ -23,7 +24,7 @@ function learningIdentity(stat){
  if(!/^[1-9]\d{0,31}$/.test(stat.birthtimeNsExact||''))return null;
  return {id:'file-exact:'+stat.devExact+':'+stat.inoExact+':'+stat.birthtimeNsExact,legacyId:oldId};
 }
-const ACTIVE=item=>item?.id&&item.target&&!item.error&&!item.skipped&&!item.undoneAt&&!item.replacedAt&&!item.trashed&&!isRecoveryArtifact(item.target);
+const ACTIVE=item=>item?.id&&item.target&&!item.error&&!item.skipped&&!item.undoneAt&&!item.replacedAt&&!item.trashed&&!organizingExcluded(item.target);
 function safeTitle(value){
  let s=String(value||'').normalize('NFKC').replace(/[<>:"/\\|?*\x00-\x1f]/g,' ').replace(/\s+/g,' ').trim().replace(/[. ]+$/,'');
  // Exclude apparent personal identifiers or contact details from suggested names.
@@ -179,7 +180,7 @@ class NameReview{
   }
   await this.assertPending(token);
   const info={status:'collision',target,alternate,original:path.basename(file),desired:clean};
-  if(!occupied.isFile()||occupied.isSymbolicLink()||!hasExactIdentity(occupied)||occupied.nlink!==1||isRecoveryArtifact(target)||intersectsProtected(target,this.roots()))return {...info,reason:'同名位置不是独立且可核验的普通文件，仅允许保留两份'};
+  if(!occupied.isFile()||occupied.isSymbolicLink()||!hasExactIdentity(occupied)||occupied.nlink!==1||organizingExcluded(target)||intersectsProtected(target,this.roots()))return {...info,reason:'同名位置不是独立且可核验的普通文件，仅允许保留两份'};
   if((await findOnlineOnly([file,target],{strictRoots:this.roots()})).size)return {...info,reason:'内容仅在线或状态未知，仅允许安全改名到不冲突名称'};
   const now=Date.now();for(const [id,c]of this.collisionCandidates)if(c.expires<=now||!this.tokens.has(c.sourceToken))this.collisionCandidates.delete(id);
   while(this.collisionCandidates.size>=32)this.collisionCandidates.delete(this.collisionCandidates.keys().next().value);

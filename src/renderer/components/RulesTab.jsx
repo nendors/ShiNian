@@ -1,14 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import {SmartFolderPanel} from './SmartFolderPanel.jsx';
-import {RuleSyncPanel} from './RuleSyncPanel.jsx';
-import {IncrementalSyncPanel} from './IncrementalSyncPanel.jsx';
-import {RemoteProfilePanel} from './RemoteProfilePanel.jsx';
+import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+const SmartFolderPanel=lazy(()=>import('./SmartFolderPanel.jsx').then(m=>({default:m.SmartFolderPanel})));
+const RuleSyncPanel=lazy(()=>import('./RuleSyncPanel.jsx').then(m=>({default:m.RuleSyncPanel})));
+const IncrementalSyncPanel=lazy(()=>import('./IncrementalSyncPanel.jsx').then(m=>({default:m.IncrementalSyncPanel})));
+const RemoteProfilePanel=lazy(()=>import('./RemoteProfilePanel.jsx').then(m=>({default:m.RemoteProfilePanel})));
 
 const GROUPING_LABELS = { year: '归档年份', month: '归档年月', extension: '扩展名', custom: '自定义模板' };
 const ACTION_LABELS = { move: '移动', copy: '复制', trash: '移入回收站',ignore:'忽略',continue:'继续匹配',rename:'原地重命名' };
 
 export function RulesTab({
   state,
+  visible=true,
   previewPending,
   onNewRule,
   onEditRule,
@@ -30,6 +31,7 @@ export function RulesTab({
   onPreviewRule,
   onRunNow,
 }) {
+  const [toolsOpen,setToolsOpen]=useState(false),[toolsVisited,setToolsVisited]=useState(false);
   const [query,setQuery]=useState('');
   const [filter,setFilter]=useState('all');
   const [page,setPage]=useState(0);
@@ -196,11 +198,13 @@ export function RulesTab({
         </article>
       </div>
       {state.developerMode&&<section className="rules-tools" aria-labelledby="rulesToolsHeading">
-        <h2 id="rulesToolsHeading">辅助工具与同步</h2>
-      <SmartFolderPanel/>
-      <RemoteProfilePanel onMessage={onRuleSyncMessage}/>
-      <IncrementalSyncPanel onMessage={onRuleSyncMessage}/>
-      <RuleSyncPanel onState={onRuleSyncState} onMessage={onRuleSyncMessage}/>
+        <div className="row"><div><h2 id="rulesToolsHeading">兼容工具</h2><small>仅已有或特殊用途需要；普通整理不依赖这些功能。</small></div><button type="button" aria-expanded={toolsOpen} onClick={()=>{setToolsVisited(true);setToolsOpen(v=>!v);}}>{toolsOpen?'收起兼容工具':'打开兼容工具'}</button></div>
+        {toolsVisited&&<div className="compat-tools-content" hidden={!toolsOpen}><Suspense fallback={<p role="status">正在加载兼容工具…</p>}>
+          <SmartFolderPanel/>
+          <RemoteProfilePanel onMessage={onRuleSyncMessage}/>
+          <IncrementalSyncPanel active={toolsOpen&&visible} onMessage={onRuleSyncMessage}/>
+          <RuleSyncPanel onState={onRuleSyncState} onMessage={onRuleSyncMessage}/>
+        </Suspense></div>}
       </section>}
     </div>
   );

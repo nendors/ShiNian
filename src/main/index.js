@@ -285,6 +285,7 @@ if (!app.requestSingleInstanceLock()) {
       scanPaths,
       reportProgress,
       broadcast,
+      emitGraphHints:hints=>{if(main&&!main.isDestroyed())main.webContents.send('graph-hints',hints);},
       showMain,
       isQuitting: () => quitting || updateInstalling,
       beginUpdate: () => {

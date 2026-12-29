@@ -39,6 +39,7 @@ function registerIpc({
   scanPaths,
   reportProgress,
   broadcast,
+  emitGraphHints=()=>{},
   showMain,
   isQuitting,
   beginUpdate,
@@ -57,6 +58,53 @@ function registerIpc({
     scan:(root,recursive,protectedRoots,privateRoots,_progress,identity)=>filesystem.scanSmartFolder(root,recursive,protectedRoots,privateRoots,identity),
     protectedRoots:()=>syncSettings().syncProtectedRoots,
     privateRoots:()=>[app.getPath('userData'),...(process.platform==='win32'?[process.env.SystemRoot,process.env.ProgramFiles,process.env['ProgramFiles(x86)']]:process.platform==='darwin'?['/System','/Library']:[]).filter(Boolean)]
+  });
+  // Graph roots come only from the native picker. No renderer-supplied
+  // filesystem paths, and no write without confirmation of the exact preview.
+  const graphPolicy=()=>({protectedRoots:syncSettings().syncProtectedRoots,privateRoots:syncDeps.privateRoots()});
+  const graphStore=new(require('./graph-store.cjs').GraphStore)(path.join(app.getPath('userData'),'.shinian-graphs.sqlite'),{policy:graphPolicy});
+  const graphExport=new(require('./graph-export.cjs').InitialGraphExport)({workspace:path.join(app.getPath('userData'),'.shinian-graph-staging'),options:graphPolicy,saveRecord:(record,snapshot,expected)=>graphStore.save(record,snapshot,expected),loadRegistered:id=>graphStore.registeredSnapshot(id),trash:file=>shell.trashItem(file)});
+  const graphWriteGate=()=>{if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改文件，请先检查恢复状态');};
+  const graphTracker=new(require('./graph-dirty.cjs').GraphDirtyTracker)({policy:graphPolicy,onChange:emitGraphHints});
+  const unsubscribeGraph=[sourceMonitor,archiveMonitor].filter(Boolean).map(m=>m.subscribeHints?.(h=>graphTracker.hint(h))).filter(Boolean);
+  const graphPreviewTokens=new Map();
+  const graphRows=async()=>{const rows=await graphStore.list();graphTracker.sync(rows);return rows.map(r=>({...r,hint:graphTracker.status(r.id)}));};
+  graphRows().catch(error=>runtimeLog?.write('warn','graph.hints',error));
+  app.once('will-quit',()=>{for(const stop of unsubscribeGraph)stop();graphTracker.close();graphPreviewTokens.clear();});
+  const graphPrepareRefresh=async id=>{
+    const token=graphTracker.token(id),result=await graphExport.previewRefresh(id);
+    if(result.unchanged){graphTracker.checked(token);return result;}
+    while(graphPreviewTokens.size>=2)graphPreviewTokens.delete(graphPreviewTokens.keys().next().value);
+    if(token)graphPreviewTokens.set(result.token,token);
+    return result;
+  };
+  ipcMain.handle('graphList',()=>graphRows());
+  ipcMain.handle('graphChoose',async()=>{
+    graphWriteGate();
+    const result=await dialog.showOpenDialog({title:'选择文件关系图的本机根目录',properties:['openDirectory']});
+    if(result.canceled||!result.filePaths[0])return null;
+    return fileTasks.run(async()=>{graphWriteGate();const existing=await graphRows();
+      const registered=existing.find(r=>samePath(r.root,result.filePaths[0]));if(registered)return graphPrepareRefresh(registered.id);
+      if(existing.length>=32)throw Error('本机图谱目录最多32个');
+      return graphExport.preview(result.filePaths[0]);
+    },'只读扫描图谱目录');
+  });
+  ipcMain.handle('graphRefresh',(_,id)=>{
+    graphWriteGate();if(typeof id!=='string'||id.length>64)throw Error('图谱登记无效');
+    return fileTasks.run(async()=>{graphWriteGate();await graphRows();return graphPrepareRefresh(id);},'预览安全图谱刷新');
+  });
+  ipcMain.handle('graphConfirm',(_,token)=>{
+    graphWriteGate();if(typeof token!=='string'||token.length>64)throw Error('预览令牌无效');
+    return fileTasks.run(async()=>{graphWriteGate();const tracked=graphPreviewTokens.get(token);graphPreviewTokens.delete(token);
+      const result=await graphExport.confirm(token);
+      if(result.complete&&result.refreshed&&tracked)graphTracker.checked(tracked,(tracked.revision||1)+1);
+      await graphRows().catch(error=>runtimeLog?.write('warn','graph.hints',error));
+      return {created:result.created,refreshed:!!result.refreshed,complete:result.complete,id:result.record.id,warning:result.warning||null};
+    },'生成离线文件关系图');
+  });
+  ipcMain.handle('graphOpen',(_,id)=>{
+    if(isQuitting()||typeof id!=='string'||id.length>64)throw Error('图谱登记无效');
+    return fileTasks.run(async()=>{const file=await graphStore.verifiedFile(id);const error=await shell.openPath(file);if(error)throw Error('系统无法打开图谱：'+error);return true;},'核验并打开本机图谱');
   });
   ipcMain.handle('smartFolderList',()=>smartFolders.list());
   ipcMain.handle('smartFolderAdd',async(_,query)=>{

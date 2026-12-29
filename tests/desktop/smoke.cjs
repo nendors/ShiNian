@@ -746,12 +746,39 @@ app.whenReady().then(async()=>{
       if(rows.length!==1)throw Error('Smart folder did not persist query');
       const result=await main.webContents.executeJavaScript('api.smartFolderRun('+JSON.stringify(rows[0].id)+')');
       if(result.total!==2||!result.items.some(x=>x.file==='report.pdf')||result.truncated)throw Error('Smart folder actual metadata matches differ');
-      await main.webContents.executeJavaScript(`(async()=>{document.querySelector('[data-tab="settings"]').click();await new Promise(r=>setTimeout(r,30));const enter=[...document.querySelectorAll('#settings button')].find(b=>b.textContent==='打开高级设置（开发者模式）');if(!enter)throw Error('Missing advanced settings entry');enter.click();for(let n=0;n<100&&!document.querySelector('#developer');n++)await new Promise(r=>setTimeout(r,20));document.querySelector('[data-tab="rules"]').click();await new Promise(r=>setTimeout(r,30));const b=[...document.querySelectorAll('#rules button')].find(b=>b.textContent==='管理查询');if(!b)throw Error('Missing smart folder panel');b.click();for(let n=0;n<100;n++){if([...document.querySelectorAll('#rules strong')].some(x=>x.textContent==='实际查询'))return;await new Promise(r=>setTimeout(r,20));}throw Error('Saved smart folder missing in actual renderer');})()`);
+      await main.webContents.executeJavaScript(`(async()=>{document.querySelector('[data-tab="settings"]').click();await new Promise(r=>setTimeout(r,30));const enter=[...document.querySelectorAll('#settings button')].find(b=>b.textContent==='打开高级设置（开发者模式）');if(!enter)throw Error('Missing advanced settings entry');enter.click();for(let n=0;n<100&&!document.querySelector('#developer');n++)await new Promise(r=>setTimeout(r,20));document.querySelector('[data-tab="rules"]').click();await new Promise(r=>setTimeout(r,30));const openTools=[...document.querySelectorAll('#rules button')].find(b=>b.textContent==='打开兼容工具');if(openTools)openTools.click();let b;for(let n=0;n<100&&!b;n++){b=[...document.querySelectorAll('#rules button')].find(b=>b.textContent==='管理查询');if(!b)await new Promise(r=>setTimeout(r,20));}if(!b)throw Error('Missing smart folder panel');b.click();for(let n=0;n<100;n++){if([...document.querySelectorAll('#rules strong')].some(x=>x.textContent==='实际查询'))return;await new Promise(r=>setTimeout(r,20));}throw Error('Saved smart folder missing in actual renderer');})()`);
       await main.webContents.executeJavaScript('api.smartFolderRemove('+JSON.stringify(rows[0].id)+')');
       if((await main.webContents.executeJavaScript('api.smartFolderList()')).length||JSON.stringify((await main.webContents.executeJavaScript('api.state()')).history)!==historyBefore||await fs.readFile(path.join(smartRoot,'report.pdf'),'utf8')!=='report fixture')throw Error('Smart folder altered file or history');
       await main.webContents.executeJavaScript(`[...document.querySelectorAll('#rules button')].find(b=>b.textContent==='收起')?.click()`);
       console.log('SMART FOLDER SAVED QUERY READ ONLY PASS');
     }finally{dialog.showOpenDialog=smartPick;}
+    // First graph: native picker fixture and shell-open receipt only. Actual
+    // renderer/preload/main IPC, private SQLite and verified file copy.
+    const graphRoot=path.join(await fs.realpath(folder),'graph-project'),graphPick=dialog.showOpenDialog,graphOpen=shell.openPath;
+    await fs.mkdir(graphRoot);await fs.writeFile(path.join(graphRoot,'project-plan_v1.txt'),'private content A');await fs.writeFile(path.join(graphRoot,'project-plan_v2.txt'),'private content B');
+    try{
+      dialog.showOpenDialog=async()=>({canceled:false,filePaths:[graphRoot]});
+      const p=await main.webContents.executeJavaScript('api.graphChoose()');
+      if(p.fileCount!==2||p.root!==graphRoot)throw Error('Graph preview mismatch');
+      const target=path.join(graphRoot,'文件关系图.html');
+      const result=await main.webContents.executeJavaScript('api.graphConfirm('+JSON.stringify(p.token)+')');
+      if(!result.complete||!(await fs.readFile(target,'utf8')).includes('name-overlap')||(await fs.readFile(target,'utf8')).includes('private content A'))throw Error('Graph actual output invalid');
+      const rows=await main.webContents.executeJavaScript('api.graphList()');if(rows.length!==1||rows[0].id!==result.id)throw Error('Graph private record missing');
+      let opened=null;shell.openPath=async file=>{opened=file;return '';};
+      await main.webContents.executeJavaScript('api.graphOpen('+JSON.stringify(result.id)+')');if(opened!==target)throw Error('Graph opened unexpected destination');
+      const replay=await main.webContents.executeJavaScript('api.graphConfirm('+JSON.stringify(p.token)+').then(()=>false,()=>true)');if(!replay)throw Error('Graph token replay');
+      const noChange=await main.webContents.executeJavaScript('api.graphRefresh('+JSON.stringify(result.id)+')');if(!noChange.unchanged)throw Error('Unchanged graph wrote new revision');
+      const oldHtml=await fs.readFile(target,'utf8');await fs.writeFile(path.join(graphRoot,'新增 #.txt'),'original third content');
+      const refresh=await main.webContents.executeJavaScript('api.graphRefresh('+JSON.stringify(result.id)+')');
+      if(!refresh.refresh||refresh.delta.added!==1||await fs.readFile(target,'utf8')!==oldHtml)throw Error('Graph preview mutated output');
+      const updated=await main.webContents.executeJavaScript('api.graphConfirm('+JSON.stringify(refresh.token)+')');
+      if(!updated.complete||!updated.refreshed||updated.id!==result.id||!(await fs.readFile(target,'utf8')).includes('新增 #.txt'))throw Error('Graph refresh did not complete');
+      const records=await main.webContents.executeJavaScript('api.graphList()');if(records.length!==1||records[0].revision!==2||records[0].fileCount!==3)throw Error('Graph refresh index revision mismatch');
+      await main.webContents.executeJavaScript('api.graphOpen('+JSON.stringify(result.id)+')');if(opened!==target)throw Error('Refreshed graph verification failed');
+      await main.webContents.executeJavaScript(`(async()=>{document.querySelector('[data-tab="graph"]').click();for(let n=0;n<150;n++){if(document.querySelector('#graph')?.textContent.includes('打开图谱'))return;await new Promise(r=>setTimeout(r,20));}throw Error('Graph actual renderer list missing');})()`);
+      if(await fs.readFile(path.join(graphRoot,'project-plan_v1.txt'),'utf8')!=='private content A')throw Error('Graph changed original');
+      console.log('REAL IPC GRAPH PICK PREVIEW CONFIRM PERSIST VERIFIED OPEN PASS');
+    }finally{dialog.showOpenDialog=graphPick;shell.openPath=graphOpen;}
     // Explicit incremental sync uses real desktop IPC, only folder picker
     // selection is mocked. Old target is recycled via the safe fixture sink.
     const incrementalSource=path.join(folder,'incremental-source'),incrementalTarget=path.join(folder,'incremental-target');await fs.mkdir(incrementalSource);await fs.mkdir(incrementalTarget);

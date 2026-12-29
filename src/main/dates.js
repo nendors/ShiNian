@@ -75,6 +75,7 @@ class DateNormalizer{
     const creationWritable=Boolean(this.writer)||['win32','darwin'].includes(process.platform);
     for(const source of sources){const report={source,id:randomUUID(),entries:[],errors:[],changed:0,proposed:0,creationUnsupported:0};reports.set(source,report);
       const visit=async(file,descendant=false)=>{
+        if(require('./temporary-files').isGraphPath(file))throw Object.assign(Error('包含文件关系图，保留整个来源及其日期'),{path:file,code:'GRAPH_ARTIFACT'});
         if(hasSyncPrivatePath(file))throw Object.assign(new Error('包含同步客户端内部工作目录，保留整个来源'),{path:file,code:'SYNC_PRIVATE'});
         const stat=await fs.lstat(file);if(file===source){report.sourceRevision=signature(stat);if(expectedRootSignatures?.has(source)&&expectedRootSignatures.get(source)!==report.sourceRevision)throw Object.assign(Error('来源在无副作用规则预检后变化，未写入日期'),{path:source,code:'FILE_CHANGED'});}if(stat.isSymbolicLink()){if(file===source)throw new Error('暂不处理符号链接');return;}
         const policy=descendant&&path.basename(file).startsWith('.')&&!stat.isDirectory()?{...options(value),enabled:false}:value;

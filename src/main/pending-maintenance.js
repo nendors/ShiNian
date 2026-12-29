@@ -1,17 +1,18 @@
 'use strict';
+const {isOrganizingExcluded:organizingExcluded}=require('./temporary-files');
 // Idle housekeeping is metadata-only. A missing name is not sufficient:
 // every parent directory must still be the exact one observed while the
 // pending source existed. Unknown/changed/offline/protected paths stay active.
 const path=require('node:path');
 const {fs:exactFs}=require('./exact-stat');
-const {hasExactIdentity,isRecoveryArtifact}=require('./safe-install');
+const {hasExactIdentity}=require('./safe-install');
 const {signature}=require('../shared/file-signature');
 const policy=require('./retry-policy');
 const {intersectsProtected,pathPolicy}=require('./sync-protection');
 const {macCloudProtected,syncRoots}=require('./cloud-files');
 
 function chainFor(source){
- if(typeof source!=='string'||!path.isAbsolute(source)||path.resolve(source)!==source||isRecoveryArtifact(source))return null;
+ if(typeof source!=='string'||!path.isAbsolute(source)||path.resolve(source)!==source||organizingExcluded(source))return null;
  const parent=path.dirname(source),root=path.parse(parent).root;
  if(source===root||root.startsWith('\\\\'))return null; // no UNC or device namespace
  const chain=[root];let current=root;
