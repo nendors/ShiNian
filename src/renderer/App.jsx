@@ -7,8 +7,7 @@ import { RulesTab } from './components/RulesTab.jsx';
 import { HistoryTab } from './components/HistoryTab.jsx';
 import { SettingsTab } from './components/SettingsTab.jsx';
 import { DeveloperTab } from './components/DeveloperTab.jsx';
-import {VersionReviewTab} from './components/VersionReviewTab.jsx';
-import {NameReviewTab} from './components/NameReviewTab.jsx';
+import {ReviewWorkbench} from './components/ReviewWorkbench.jsx';
 import {ManualReviewCenter,ManualReviewNav,MANUAL_TABS} from './components/ManualReviewCenter.jsx';
 import { RecoveryTab } from './components/RecoveryTab.jsx';
 import { RuleEditorDialog } from './components/RuleEditorDialog.jsx';
@@ -25,8 +24,8 @@ const PAGES = {
   manual: ['人工处理中心','集中核验待办、命名、版本、恢复；优先告诉你下一步。'],
   'manual-pending': ['人工处理中心 · 失败与待办','查看失败原因、重试、关闭失效记录与连续失败待办。'],
   history: ['活动记录', '核实重复、查看失败原因、撤销已完成的整理。'],
-  versions: ['版本整理','区分真正重复与疑似文档不同版本。'],
-  names: ['命名整理', '本地预览、智能命名建议与手动确认。'],
+  versions: ['文件整理','统一整理名称、比较版本，保留明确选定的文件。'],
+  names: ['文件整理','统一整理名称、比较版本，保留明确选定的文件。'],
   recovery: ['恢复中心', '核验事务登记和保留数据，安全定位恢复资料。'],
   settings: ['应用设置', '外观与系统启动偏好。'],
   developer: ['开发者模式', '底层日期策略、后台调度、单文件诊断与运行态信息。'],
@@ -530,8 +529,7 @@ export function App() {
           />
         )}
 
-        <VersionReviewTab hidden={tab!=='versions'} state={state}/>
-        <NameReviewTab hidden={tab!=='names'} state={state} onSavePreferences={savePreferences} onMessage={setMessage}/>
+        <ReviewWorkbench tab={tab} state={state} onNavigate={manualNavigate} onSavePreferences={savePreferences} onMessage={setMessage}/>
         <RecoveryTab hidden={tab !== 'recovery'} />
 
         <footer className="workspace-footer">

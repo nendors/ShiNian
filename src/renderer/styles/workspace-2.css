@@ -189,3 +189,9 @@ html dialog#recoveryDetailDialog[open]{display:flex;flex-direction:column;width:
 .graph-workbench{display:grid;gap:16px;min-width:0}.graph-card{min-width:0;padding:20px}.graph-card p,.graph-records strong,.graph-preview li{overflow-wrap:anywhere;word-break:break-word}.graph-card .row{display:flex;gap:8px;flex-wrap:wrap}.graph-preview{margin:14px 0;padding:14px;border:1px solid var(--ui-border);border-radius:10px}.graph-preview ul{max-height:180px;overflow:auto}.graph-records{padding:0;margin:0;list-style:none}.graph-records li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--ui-border)}.graph-records li>div{min-width:0;flex:1}.graph-records button{flex-shrink:0}.graph-status{padding:8px 0}
 
 .graph-hint{font-size:.84em;font-weight:600;color:var(--ui-text)}
+.review-workbench-controls{display:grid;gap:10px;margin-bottom:12px;min-width:0;overflow-wrap:anywhere}
+.review-workbench-modes,.review-workbench-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.review-workbench-modes button{flex:0 1 150px}
+.review-workbench-filters input[type=search]{flex:1 1 200px;min-width:0;width:auto}
+.review-workbench-filters select{flex:0 1 150px;min-width:0;max-width:100%}
+.review-workbench-filters .check{margin:0}

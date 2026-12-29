@@ -3,7 +3,7 @@ import {useBackend} from '../backend.jsx';
 export const MANUAL_TABS=['manual','manual-pending','names','versions','recovery'];
 export function ManualReviewNav({tab,onNavigate}){
  return <nav className="manual-review-nav" aria-label="人工处理分类">
-  {[['manual','待处理概览'],['manual-pending','失败与待办'],['names','命名整理'],['versions','版本整理'],['recovery','文件安全与恢复']].map(([id,label])=><button key={id} data-tab={id==='manual'?'manual-overview':id} type="button" className={tab===id?'primary':'btn-ghost'} aria-current={tab===id?'page':undefined} onClick={()=>onNavigate(id)}>{label}</button>)}
+  {[['manual','待处理概览'],['manual-pending','失败与待办'],['names','文件整理'],['recovery','文件安全与恢复']].map(([id,label])=><button key={id} data-tab={id==='manual'?'manual-overview':id} type="button" className={tab===id||id==='names'&&tab==='versions'?'primary':'btn-ghost'} aria-current={tab===id||id==='names'&&tab==='versions'?'page':undefined} onClick={()=>onNavigate(id)}>{label}</button>)}
  </nav>;
 }
 export function ManualReviewCenter({hidden,state,pendingStatus,onNavigate}){
@@ -17,8 +17,7 @@ export function ManualReviewCenter({hidden,state,pendingStatus,onNavigate}){
  const label=k=>metrics[k]===null?'暂不可核实':metrics[k]===undefined?'核验中…':String(metrics[k])+(metrics[k+'More']?'+':'');
  const rows=[
   ['manual-pending','需要人工决定',pendingStatus.manual+' 个来源','自动重试用尽、已关闭自动重试或重复证据需人工处理。','核验原因，必要时重试或一键关闭可安全关闭的待办。','查看待办'],
-  ['names','文件名需要整理',label('names')+' 项','文件名称不明确或含编号后缀。','查看内容预览，选择建议名称或手动命名。','整理名称'],
-  ['versions','文件有多个版本',label('versions')+' 组','同目录或历史中发现疑似版本。','比较两份内容，保留所选并回收明确对侧。','整理版本'],
+  ['names','文件整理',label('names')+' 个名称 · '+label('versions')+' 组版本','需要改名、清理编号后缀或比较疑似版本。','在同一工作台预览名称、比较两份内容并安全保留。','进入文件整理'],
   ['recovery','中断与残留目录',label('recovery')+' 项 · '+pendingStatus.recovery+' 个关联来源','存在未确认事务或安全临时目录。','查看安全建议，只有已核验空残留可清理；保留原件。','检查与恢复'],
  ];
  return <section id="manual" className={'tab'+(hidden?' hidden':'')}>

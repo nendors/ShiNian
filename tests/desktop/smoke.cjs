@@ -921,7 +921,11 @@ app.whenReady().then(async()=>{
       const groups=await main.webContents.executeJavaScript("api.versionReviewList({scope:'selected',crossDirectory:false})");
       const group=groups.groups.find(g=>g.items.length===3&&g.items.some(x=>x.file===pairFiles[0]));if(!group)throw Error('Exact-pair fixture missing');
       const a=group.items.find(x=>x.file===pairFiles[0]),b=group.items.find(x=>x.file===pairFiles[1]);
-      const comparison=await main.webContents.executeJavaScript('api.versionReviewCompare('+JSON.stringify(a.id)+','+JSON.stringify(b.id)+')');
+      const comparison=await main.webContents.executeJavaScript('api.versionReviewCompare('+JSON.stringify(a.id)+','+JSON.stringify(b.id)+',true)');
+      if(comparison.identical||!comparison.detailsDeferred||comparison.differences!==null)throw Error('Actual fast comparison did not defer parsing');
+      const detail=await main.webContents.executeJavaScript('api.versionReviewDetails('+JSON.stringify(comparison.comparisonId)+')');
+      if(detail.detailsDeferred||!detail.differences?.available||!detail.differences.added.some(x=>x.includes('pair fixture 1')))throw Error('Actual detail IPC did not retrieve expected text');
+      console.log('REAL IPC FAST COMPARE AND ON-DEMAND DETAILS PASS');
       const start=retired.length,outcome=await main.webContents.executeJavaScript('api.versionReviewKeepCompared('+JSON.stringify(comparison.comparisonId)+',"left")');
       if(!outcome.complete||outcome.recycled.length!==1||outcome.pending.length||retired.length!==start+1||await fs.readFile(pairFiles[0],'utf8')!=='pair fixture 0'||await fs.readFile(pairFiles[2],'utf8')!=='pair fixture 2'||await fs.stat(pairFiles[1]).then(()=>true,()=>false))throw Error('Exact pair retirement touched another version');
       const replay=await main.webContents.executeJavaScript('api.versionReviewKeepCompared('+JSON.stringify(comparison.comparisonId)+',"left").then(()=>false,()=>true)');if(!replay)throw Error('Consumed comparison must reject replay');

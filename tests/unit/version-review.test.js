@@ -150,3 +150,26 @@ test('direct pair keep refuses changed comparison evidence even if path still ex
  const c=await f.review.compare(f.oldId,f.newId);await fs.writeFile(f.latest,'different new content');
  await assert.rejects(f.review.keepCompared(c.comparisonId,'left'),/变化|变更|重新比较/);await fs.access(f.old);assert.equal(await fs.readFile(f.latest,'utf8'),'different new content');
 });
+
+test('fast comparison returns full verified equality result without waiting for expensive text extraction, and details are bound to the comparison',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-fast-compare-'));
+ t.after(()=>fs.rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+ const rows=[];for(const [id,text] of [['left','old text'],['right','new text']]){const target=path.join(dir,id+'.txt');await fs.writeFile(target,text);rows.push({id,target});}
+ let reads=0;
+ const review=new VersionReview({history:()=>rows,recognizer:{text:async file=>{reads++;return {text:await fs.readFile(file,'utf8')};}}});
+ const quick=await review.compare('left','right',{deferDetails:true});
+ assert.equal(quick.identical,false);assert.equal(quick.detailsDeferred,true);assert.equal(quick.differences,null);assert.equal(reads,0);
+ const detail=await review.compareDetails(quick.comparisonId);assert.equal(detail.detailsDeferred,false);assert.equal(detail.differences.available,true);assert.equal(reads,2);
+ await fs.writeFile(rows[1].target,'external change');
+ await assert.rejects(review.compareDetails(quick.comparisonId),/变化/);assert.equal(reads,2);
+ await assert.rejects(review.compareDetails('invalid'),/过期/);
+ assert.equal(await fs.readFile(rows[0].target,'utf8'),'old text');assert.equal(await fs.readFile(rows[1].target,'utf8'),'external change');
+});
+
+test('fast and detailed comparison do not authorize a changed file to be recycled',async t=>{
+ const f=await archiveFixture(t);f.review.trash=async()=>assert.fail('changed version must not be recycled');
+ const quick=await f.review.compare(f.oldId,f.newId,{deferDetails:true});assert.equal(quick.detailsDeferred,true);
+ await fs.writeFile(f.latest,'changed since quick');
+ await assert.rejects(f.review.keepCompared(quick.comparisonId,'left'),/变化|变更|重新比较/);
+ await fs.access(f.old);await fs.access(f.latest);
+});

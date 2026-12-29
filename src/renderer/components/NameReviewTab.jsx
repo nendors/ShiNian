@@ -2,20 +2,21 @@ import React,{useLayoutEffect,useRef,useState} from 'react';
 import {useBackend} from '../backend.jsx';
 import {PdfPasswordPanel} from './PdfPasswordPanel.jsx';
 
-export function NameReviewTab({hidden,state,onSavePreferences,onMessage}){
- const backend=useBackend(),[query,setQuery]=useState(''),[mode,setMode]=useState('suggested'),[scope,setScope]=useState('history'),[recursive,setRecursive]=useState(true),[offset,setOffset]=useState(0),[list,setList]=useState(null),[selected,setSelected]=useState(null),[preview,setPreview]=useState(null),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[learn,setLearn]=useState(true),[recorded,setRecorded]=useState(null),[statusBusy,setStatusBusy]=useState(false),[collision,setCollision]=useState(null);
+export function NameReviewTab({hidden,state,onSavePreferences,onMessage,shared,onRelated}){
+ const {query,scope,revision,scanning,onScanInfo,onBusy,mode,setMode,onChanged}=shared; const backend=useBackend(),[offset,setOffset]=useState(0),[list,setList]=useState(null),[selected,setSelected]=useState(null),[preview,setPreview]=useState(null),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[learn,setLearn]=useState(true),[recorded,setRecorded]=useState(null),[statusBusy,setStatusBusy]=useState(false),[collision,setCollision]=useState(null);
  const listSeq=useRef(0),context=useRef(0),opBusy=useRef(false),statusSeq=useRef(0);
  const enabled=state.nameReviewEnabled!==false;
  function invalidate(){context.current++;statusSeq.current++;setSelected(null);setPreview(null);setCollision(null);setDraft('');setRecorded(null);setStatusBusy(false);setError('');}
  const load=async(off=offset,q=query,m=mode,s=scope)=>{
    const seq=++listSeq.current,epoch=context.current;statusSeq.current++;setRecorded(null);setStatusBusy(false);
-   try{const r=await backend.nameReviewList({query:q,mode:m,scope:s,offset:off,limit:30});if(seq===listSeq.current&&epoch===context.current){setList(r);setOffset(r.offset??off);}}
+   try{const r=await backend.nameReviewList({query:q,mode:m,scope:s,offset:off,limit:30});if(seq===listSeq.current&&epoch===context.current){setList(r);setOffset(r.offset??off);onScanInfo(r.scanInfo||null);}}
    catch(e){if(seq===listSeq.current&&epoch===context.current)setError(e.message);}
  };
  // Do not let a stale candidate or token survive a new list context, a
  // disabled feature or leaving the review. Keep the actual confirmed
  // transaction running; never retry it implicitly.
- useLayoutEffect(()=>{listSeq.current++;invalidate();setList(null);setOffset(0);if(!hidden)load(0,query,mode,scope);return()=>{listSeq.current++;context.current++;statusSeq.current++;};},[hidden,query,mode,scope,enabled,backend]);
+ useLayoutEffect(()=>{listSeq.current++;invalidate();setList(null);setOffset(0);if(!hidden&&!scanning)load(0,query,mode,scope);return()=>{listSeq.current++;context.current++;statusSeq.current++;};},[hidden,query,mode,scope,enabled,backend,revision,scanning]);
+ useLayoutEffect(()=>{onBusy(busy||statusBusy);},[busy,statusBusy,onBusy]);
  const reload=(off=offset)=>{if(hidden||opBusy.current)return;invalidate();setList(null);setOffset(off);return load(off);};
  async function operation(task,apply,{confirmed=false}={}){
    if(hidden||opBusy.current||!enabled)return;
@@ -32,18 +33,14 @@ export function NameReviewTab({hidden,state,onSavePreferences,onMessage}){
    catch(e){if(current())setError(e.message||String(e));}
    finally{if(current())setStatusBusy(false);}
  };
- const scan=async(rescan=false)=>{
-   if(hidden||opBusy.current||!enabled)return;invalidate();setList(null);setOffset(0);
-   await operation(()=>rescan?backend.nameReviewRescan():backend.nameReviewChooseFolder(recursive),async result=>{if(result&&scope!=='selected')setScope('selected');else await load(0,query,mode,scope);});
- };
  const select=async item=>{
-   if(hidden||opBusy.current||!enabled||item.directory)return;
+   if(hidden||scanning||opBusy.current||!enabled||item.directory)return;
    context.current++;statusSeq.current++;setStatusBusy(false);setRecorded(null);setSelected(item);setPreview(null);setCollision(null);setDraft(item.name);setError('');
    await operation(()=>backend.nameReviewPrepare(item.id),p=>{setPreview(p);if(p.options?.length)setDraft(p.options[0].name);});
  };
  async function applyRename(r,current){
    onMessage?.(r.updated?'已改名'+(r.learned?'，本地命名习惯已学习':'')+(r.learningWarning?'；'+r.learningWarning:'')+(r.cleanupWarning?'；'+r.cleanupWarning:''):'名称未改变');
-   if(current()){invalidate();setList(null);await load();}
+   if(current()){invalidate();setList(null);}onChanged();
  }
  const confirm=async()=>{
    if(hidden||opBusy.current||!enabled||!selected||!preview?.token||draft.trim()===preview.originalName||!draft.trim())return;
@@ -59,24 +56,28 @@ export function NameReviewTab({hidden,state,onSavePreferences,onMessage}){
      await applyRename(r.rename,current);
    },{confirmed:true});
  };
+ const collisionDetails=async()=>{
+   if(!collision?.comparison?.detailsDeferred||!collision.comparison.comparisonId)return;
+   const id=collision.comparison.comparisonId;
+   await operation(()=>backend.versionReviewDetails(id),r=>setCollision(prev=>prev?.comparison?.comparisonId===id?{...prev,comparison:{...prev.comparison,...r}}:prev));
+ };
  const resolveCollision=async choice=>{
    if(hidden||opBusy.current||!enabled||!collision?.planId)return;
    const plan=collision.planId,learnThis=!!state.nameLearning&&learn;setCollision(null);
    await operation(()=>backend.nameReviewResolveConflict(plan,choice,learnThis),async(r,current)=>{
      if(r.renamed){await applyRename(r.rename,current);return;}
      onMessage?.(r.keptExisting?'已保留同名文件并回收当前版本':r.warning||'未确认完成，保留恢复记录');
-     if(current()){invalidate();setList(null);await load();}
+     if(current()){invalidate();setList(null);}onChanged();
    },{confirmed:true});
  };
  return <section id="names" className={`tab${hidden?' hidden':''}`}>
    <div className="section-head"><div><h2>命名整理待办</h2><p>从历史或主动选择的本地目录查找疑似无意义名称、重名编号；未整理过的文件也支持。全部本机识别，不上传。</p></div><button className="btn-ghost" disabled={busy} onClick={()=>reload()}>刷新列表</button></div>
    {state.developerMode&&<div className="name-review-privacy panel"><strong>本地识别</strong><span>PDF、图片OCR、文本和Office文字预览；只有确认才改名。</span><label className="check"><input type="checkbox" checked={state.nameLearning===true} onChange={e=>onSavePreferences({nameLearning:e.target.checked})}/> 本地学习命名习惯</label></div>}
    {state.nameReviewEnabled===false&&<p role="status" className="recovery-warning">开发者配置已关闭内容预览；请启用后再识别。</p>}
-   <div className="panel name-review-privacy"><button disabled={busy||!enabled} onClick={()=>scan(false)}>选择本地文件夹</button><label className="check"><input type="checkbox" checked={recursive} disabled={busy||!enabled} onChange={e=>setRecursive(e.target.checked)}/> 包含子目录</label>{list?.scanInfo&&<><button disabled={busy||!enabled} onClick={()=>scan(true)}>重新扫描所选目录</button><span title={list.scanInfo.root}>{list.scanInfo.root} · {list.scanInfo.visited} 项{list.scanInfo.truncated?" · 达到扫描上限，结果不完整":""}{list.scanInfo.skipped?" · 跳过 "+list.scanInfo.skipped+" 项":""}</span></>}</div>
    {!hidden&&<details className="name-password-panel"><summary>受密码保护的 PDF（需要时展开）</summary><PdfPasswordPanel onMessage={onMessage}/></details>}
    <div className="name-review-grid">
     <article className="panel name-review-list">
-      <div className="rule-search-bar"><input aria-label="搜索待命名文件" type="search" placeholder="搜索文件名、路径或原因" disabled={busy} value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="命名候选范围" disabled={busy} value={mode} onChange={e=>setMode(e.target.value)}><option value="suggested">仅建议改名</option><option value="all">全部候选</option></select></div><label>候选来源<select aria-label="候选来源" disabled={busy} value={scope} onChange={e=>setScope(e.target.value)}><option value="history">整理历史</option><option value="selected">所选目录</option><option value="both">历史及所选目录</option></select></label>
+      <label>命名候选<select aria-label="命名候选范围" disabled={busy||scanning} value={mode} onChange={e=>setMode(e.target.value)}><option value="suggested">仅建议改名</option><option value="all">全部候选</option></select></label>
       <p role="status">{list?.total??'—'} 个符合条件的文件</p>{Boolean(list?.missingCount||list?.unknownCount)&&<p role="status">已隐藏 {list.missingCount||0} 个当前不存在的文件；{list.unknownCount||0} 个暂不可核实，仍保留记录。</p>}
       <div className="actions" hidden={!state.developerMode}><button aria-label="只读检查本页文件状态" disabled={busy||statusBusy||!list?.items?.length} onClick={checkStatus}>{statusBusy?'正在检查…':'查看本页规则状态'}</button></div>
       {recorded&&<p role="status">快照：{new Date(recorded.checkedAt).toLocaleTimeString()}。仅读取已记录的文件身份与规则历史；不读取正文，历史成功不代表当前内容已验收。</p>}
@@ -85,7 +86,7 @@ export function NameReviewTab({hidden,state,onSavePreferences,onMessage}){
       {list&&<div className="preview-pager"><button disabled={busy||offset<=0} onClick={()=>reload(Math.max(0,offset-30))}>上一页</button><span>{Math.floor(offset/30)+1} / {Math.max(1,Math.ceil(list.total/30))}</span><button disabled={busy||list.nextOffset==null} onClick={()=>reload(list.nextOffset)}>下一页</button></div>}
     </article>
     <article className="panel name-review-detail">
-      <div className="section-label"><div><h2>文件预览与改名</h2><p>识别不确定时手动输入文件名。</p></div>{selected&&<button disabled={busy} onClick={()=>backend.open(selected.file)}>定位文件</button>}</div>
+      <div className="section-label"><div><h2>文件预览与改名</h2><p>识别不确定时手动输入文件名。</p></div>{selected&&<div className="actions"><button disabled={busy} onClick={()=>onRelated(selected.file)}>查找相关版本</button><button disabled={busy} onClick={()=>backend.open(selected.file)}>定位文件</button></div>}</div>
       {!selected&&!busy&&<div className="empty workspace-empty">选择左侧一个文件开始本地预览</div>}
       {selected&&<strong className="name-review-current">{selected.name}</strong>}
       {busy&&<p role="status">本地识别或安全改名进行中；不上传文件。</p>}
@@ -107,7 +108,7 @@ export function NameReviewTab({hidden,state,onSavePreferences,onMessage}){
        {collision&&<section className="panel recovery-warning" aria-label="同名冲突">
         <h3>同目录已有同名文件</h3><p>当前：{collision.original}；同名：{collision.desired}。</p>
         <p>{collision.comparison?(collision.comparison.sameObject?'两个名称指向同一文件，不回收':collision.comparison.identical?'文件完整内容摘要一致，可选择留一份。':'两份内容不同，请核对后决定。'):(collision.reason||'无法核验内容，不覆盖。')}</p>
-        {collision.comparison?.differences?.available&&<details><summary>查看差异节选</summary><div className="version-compare-grid">{['removed','added'].map(side=><pre key={side} className="name-review-excerpt">{collision.comparison.differences[side+'Entries'].map(x=>x.text).join('\n')}</pre>)}</div></details>}
+        {collision.comparison?.detailsDeferred&&<button disabled={busy} onClick={collisionDetails}>查看文字差异（按需）</button>}{collision.comparison?.issues?.map((issue,i)=><small key={i}>{issue}</small>)}{collision.comparison?.differences?.available&&<details><summary>查看差异节选</summary><div className="version-compare-grid">{['removed','added'].map(side=><pre key={side} className="name-review-excerpt">{collision.comparison.differences[side+'Entries'].map(x=>x.text).join('\n')}</pre>)}</div></details>}
         <div className="actions">{collision.alternate&&<button disabled={busy} onClick={()=>{setDraft(collision.alternate);setCollision(null);}}>保留两份 · 使用 {collision.alternate}</button>}{collision.planId&&<><button disabled={busy} onClick={()=>resolveCollision('existing')}>保留同名件，回收当前件</button><button disabled={busy} onClick={()=>resolveCollision('current')}>保留当前件，回收同名件后改名</button></>}</div>
         <p>回收使用系统回收站；文件变化或核验失败即停止，不直接覆盖。</p>
        </section>}

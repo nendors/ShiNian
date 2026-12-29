@@ -221,7 +221,7 @@ class VersionReview{
   if(this.nameReview)for(const [id,h]of this.nameReview.scanned)if(pathKey(h.target)===pathKey(p.older.file))this.nameReview.scanned.delete(id);
   this.broadcast();return {record:row,warning:[keepWarning,cleanup?.complete===false?'已归档，恢复中心仍保留原件：'+cleanup.reason:''].filter(Boolean).join('；')};
  }
- async compare(a,b){
+ async compare(a,b,{deferDetails=false}={}){
   if(this.settings().versionReviewEnabled===false)throw Error('开发者设置已关闭版本整理');
   const one=this.item(a),two=this.item(b);if(pathKey(one.target)===pathKey(two.target))throw Error('请选择两个不同文件');
   const f1=one.target,f2=two.target;
@@ -234,16 +234,41 @@ class VersionReview{
   const sameObject=sameIdentity(s1,s2);
   const hash1=await checkStage('左侧完整内容核验',()=>this.fileSystem.fingerprint(f1)),hash2=await checkStage('右侧完整内容核验',()=>this.fileSystem.fingerprint(f2));
   if(!/^[a-f0-9]{64}$/i.test(hash1)||!/^[a-f0-9]{64}$/i.test(hash2))throw Error('无法核验内容摘要，不判断重复');
-  const identical=hash1===hash2;let differences=null,issues=[];
-  if(!identical&&this.settings().nameReviewEnabled!==false){
-   const preview=async file=>{try{return await this.recognizer.text(file,{preview:true,previewTextOnly:true});}catch(e){issues.push(e.message);return{}}};
-   const left=await preview(f1),right=await preview(f2);if(left.contentError)issues.push(left.contentError);if(right.contentError)issues.push(right.contentError);if(!left.contentError&&!right.contentError&&typeof left.text==='string'&&typeof right.text==='string')differences=textDifferences(left.text,right.text,{leftTruncated:left.textTruncated===true,rightTruncated:right.textTruncated===true});
-  }
+  const identical=hash1===hash2;
   await checkStage('左侧目录再次核验',()=>assertDirectoryChain(parents1,this.fileSystem));await checkStage('右侧目录再次核验',()=>assertDirectoryChain(parents2,this.fileSystem));
   if(this.item(a).target!==f1||this.item(b).target!==f2||signature(await this.fileSystem.lstat(f1))!==signature(s1)||signature(await this.fileSystem.lstat(f2))!==signature(s2))throw Error('比较期间有文件发生变化，请重新比较');
   const metadata=(h,stat)=>({file:h.target,name:path.basename(h.target),size:stat.size,modifiedAt:new Date(stat.mtimeMs).toISOString(),labels:familyHint(path.basename(h.target)).labels});
   const comparisonId=this.remember(this.comparisons,{left:{id:a,file:f1,revision:signature(s1),hash:hash1,parents:parents1},right:{id:b,file:f2,revision:signature(s2),hash:hash2,parents:parents2},sameObject,identical});
-  return{comparisonId,left:metadata(one,s1),right:metadata(two,s2),exactDuplicate:identical&&!sameObject,sameObject,identical,differences,issues,newer:s1.mtimeMs===s2.mtimeMs?null:s1.mtimeMs>s2.mtimeMs?'left':'right',advice:identical?(sameObject?'两个名称指向同一文件对象，不自动回收。':'内容核验一致；不要仅凭文件名删除。'):'内容不同，按疑似版本处理；时间与标签是参考，不代表权威最新版。'};
+  const result={comparisonId,left:metadata(one,s1),right:metadata(two,s2),exactDuplicate:identical&&!sameObject,sameObject,identical,differences:null,issues:[],detailsDeferred:!identical&&this.settings().nameReviewEnabled!==false,newer:s1.mtimeMs===s2.mtimeMs?null:s1.mtimeMs>s2.mtimeMs?'left':'right',advice:identical?(sameObject?'两个名称指向同一文件对象，不自动回收。':'内容核验一致；不要仅凭文件名删除。'):'内容不同，按疑似版本处理；时间与标签是参考，不代表权威最新版。'};
+  if(result.detailsDeferred&&!deferDetails)Object.assign(result,await this.compareDetails(comparisonId));
+  return result;
+ }
+ // The complete byte digest is computed once before showing either decision.
+ // Slow document parsing is explicitly requested and never authorizes recycling.
+ // Recheck the same observed revisions and parent identities around extraction;
+ // destructive keep still performs the original full digest checks.
+ async compareDetails(comparisonId){
+  if(this.settings().versionReviewEnabled===false||this.settings().nameReviewEnabled===false)throw Error('本地文字比较已关闭');
+  const c=this.comparisons.get(comparisonId);
+  if(!c||c.expires<=Date.now())throw Error('比较已过期，请重新比较');
+  if(c.identical)return {differences:null,issues:[],detailsDeferred:false};
+  const assertCurrent=async item=>{
+   if(this.settings().versionReviewEnabled===false||this.settings().nameReviewEnabled===false||this.comparisons.get(comparisonId)!==c||c.expires<=Date.now()||this.item(item.id).target!==item.file)throw Error('比较已变化或过期，请重新比较');
+   const roots=this.roots();
+   if(organizingExcluded(item.file)||this.privateRoots().some(root=>contains(root,item.file))||(pathPolicy(item.file,roots)&&pathPolicy(item.file,roots).kind!=='protected')||(await findOnlineOnly([item.file],{strictRoots:roots})).size)throw Error('文件状态未知或不再本地可用，未读取');
+   await assertDirectoryChain(item.parents,this.fileSystem);
+   const stat=await this.fileSystem.lstat(item.file);
+   if(!stat.isFile()||stat.isSymbolicLink()||signature(stat)!==item.revision)throw Error('比较期间文件变化，请重新比较');
+  };
+  const issues=[];let differences=null;
+  const preview=async item=>{await assertCurrent(item);try{return await this.recognizer.text(item.file,{preview:true,previewTextOnly:true});}catch(e){issues.push(e.message);return{}}};
+  await assertCurrent(c.left);await assertCurrent(c.right);
+  const left=await preview(c.left),right=await preview(c.right);
+  await assertCurrent(c.left);await assertCurrent(c.right);
+  if(left.contentError)issues.push(left.contentError);if(right.contentError)issues.push(right.contentError);
+  if(!left.contentError&&!right.contentError&&typeof left.text==='string'&&typeof right.text==='string')differences=textDifferences(left.text,right.text,{leftTruncated:left.textTruncated===true,rightTruncated:right.textTruncated===true});
+  return {differences,issues,detailsDeferred:false};
+
  }
 }
 module.exports={VersionReview,familyHint,groupsFromHistory,textDifferences};

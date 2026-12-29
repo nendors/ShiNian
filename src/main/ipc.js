@@ -170,7 +170,8 @@ function registerIpc({
     finally{installConfirmation=false;}
   });
   ipcMain.handle('versionReviewList',(_,options)=>versionReview.listLive(options));
-  ipcMain.handle('versionReviewCompare',(_,a,b)=>versionReview.compare(String(a),String(b)));
+  ipcMain.handle('versionReviewCompare',(_,a,b,deferDetails)=>versionReview.compare(String(a),String(b),{deferDetails:deferDetails===true}));
+  ipcMain.handle('versionReviewDetails',(_,id)=>versionReview.compareDetails(String(id)));
   ipcMain.handle('versionReviewKeepCompared',(_,comparisonId,side)=>{
     if(isQuitting()||configStore.recoveryBlocked)throw Error('当前禁止修改文件或历史记录');
     return fileTasks.run(()=>versionReview.keepCompared(String(comparisonId),String(side)),'保留选定比较件并回收另一件');
@@ -197,7 +198,7 @@ function registerIpc({
   });
   ipcMain.handle('nameReviewStatusPage',(_,ids)=>{if(isQuitting())throw Error('应用正在退出');return fileTasks.run(()=>nameReview.statusPage(ids),'只读检查本页文件状态');});
   ipcMain.handle('nameReviewChooseFolder',async(_,recursive)=>{
-    const result=await dialog.showOpenDialog({title:'选择待命名文件夹（仅查看元数据）',properties:['openDirectory']});
+    const result=await dialog.showOpenDialog({title:'选择待整理文件夹（仅查看元数据）',properties:['openDirectory']});
     return result.canceled?null:nameReview.scan(result.filePaths[0],recursive===true);
   });
   ipcMain.handle('nameReviewRescan',()=>nameReview.rescan());
@@ -207,7 +208,7 @@ function registerIpc({
     const info=await nameReview.checkTarget(String(token),name);
     if(!info.currentId||!info.existingId)return info;
     try{
-      const c=await versionReview.compare(info.currentId,info.existingId);
+      const c=await versionReview.compare(info.currentId,info.existingId,{deferDetails:true});
       await nameReview.assertPending(String(token));
       const plan=randomUUID(),now=Date.now();for(const [id,p]of nameConflicts)if(p.expires<=now)nameConflicts.delete(id);
       while(nameConflicts.size>=32)nameConflicts.delete(nameConflicts.keys().next().value);
