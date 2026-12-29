@@ -12,9 +12,10 @@ function features(text,salt){
  for(const run of normalized.match(/[\u3400-\u9fff]{2,}/g)||[])for(let i=0;i<run.length-1&&tokens.size<512;i++)tokens.add(run.slice(i,i+2));
  return [...tokens].map(t=>createHash('sha256').update(salt+'\0'+t).digest('hex').slice(0,24)).sort().slice(0,MAX_FEATURES);
 }
-function overlap(a,b){const set=new Set(a);let n=0;for(const x of b)if(set.has(x))n++;return n/Math.max(1,Math.sqrt(a.length*b.length));}
+function overlap(set,b){let n=0;for(const x of b)if(set.has(x))n++;return n/Math.max(1,Math.sqrt(set.size*b.length));}
 function predict(examples,vector,{threshold=.30,minExamples=3}={}){
- const hits=examples.map(e=>({style:e.style,similarity:overlap(vector,e.vector)})).filter(e=>e.similarity>=threshold).sort((a,b)=>b.similarity-a.similarity).slice(0,20);
+ const tokens=new Set(vector);
+ const hits=examples.map(e=>({style:e.style,similarity:overlap(tokens,e.vector)})).filter(e=>e.similarity>=threshold).sort((a,b)=>b.similarity-a.similarity).slice(0,20);
  const totals=new Map();for(const e of hits){const row=totals.get(e.style)||{style:e.style,count:0,weight:0};row.count++;row.weight+=e.similarity;totals.set(e.style,row);}
  const best=[...totals.values()].sort((a,b)=>b.weight-a.weight)[0],all=hits.reduce((s,x)=>s+x.similarity,0);
  if(!best||best.count<minExamples||best.weight/all<.70)return null;
@@ -60,7 +61,10 @@ class NameLearning {
  async prepare(text,options,id,legacyId=null){return this.enqueue(async()=>{
   const d=await this.load(),vector=features(text,d.salt),digest=value=>createHash('sha256').update(d.salt+'\0record\0'+String(value)).digest('hex');
   const legacyExampleId=legacyId===null?null:digest(legacyId),legacyAmbiguous=legacyExampleId!==null&&d.examples.some(e=>e.exampleId===legacyExampleId);
-  return{vector,generation:generation(d),exampleId:digest(id),legacyExampleId,legacyAmbiguous,prediction:vector.length>=3?predict(d.examples,vector,options):null,count:d.examples.length};
+  // The current identity is feedback, not independent evidence for itself.
+  // A rounded legacy identity is ambiguous, so exclude that bucket too.
+  const exampleId=digest(id),independent=d.examples.filter(e=>e.exampleId!==exampleId&&e.exampleId!==legacyExampleId);
+  return{vector,generation:generation(d),exampleId,legacyExampleId,legacyAmbiguous,prediction:vector.length>=3?predict(independent,vector,options):null,count:d.examples.length,independentCount:independent.length};
  });}
  async save(next){
   const parents=await checkedParent(this.file,true),tmp=this.file+'.'+randomUUID()+'.tmp',bytes=Buffer.from(JSON.stringify(next));

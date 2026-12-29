@@ -223,8 +223,8 @@ function registerIpc({
       await nameReview.assertPending(String(token));
       const plan=randomUUID(),now=Date.now();for(const [id,p]of nameConflicts)if(p.expires<=now)nameConflicts.delete(id);
       while(nameConflicts.size>=32)nameConflicts.delete(nameConflicts.keys().next().value);
-      if(!c.sameObject)nameConflicts.set(plan,{token:String(token),name:info.desired,comparisonId:c.comparisonId,expires:now+15*60000});
-      return {...info,comparison:c,planId:c.sameObject?null:plan};
+      if(!c.sameObject&&!c.keepUnavailableReason)nameConflicts.set(plan,{token:String(token),name:info.desired,comparisonId:c.comparisonId,expires:now+15*60000});
+      return {...info,comparison:c,planId:c.sameObject||c.keepUnavailableReason?null:plan};
     }catch(error){return {...info,reason:'无法完整核验同名件：'+error.message+'；不回收现存文件，可选不冲突名称'};}
   },'核验命名冲突'));
   ipcMain.handle('nameReviewResolveConflict',(_,planId,keep,learn)=>{

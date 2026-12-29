@@ -197,3 +197,9 @@ html dialog#recoveryDetailDialog[open]{display:flex;flex-direction:column;width:
 .review-workbench-filters .check{margin:0}
 
 .graph-relation-editor .graph-search input{flex:1;min-width:0}.graph-candidates{padding:0;list-style:none;max-height:260px;overflow:auto}.graph-candidates li{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--ui-border)}.graph-candidates span,.graph-selected{flex:1;min-width:0;overflow-wrap:anywhere}.graph-candidates button{flex-shrink:0}.graph-relation-summary{padding:10px;border:1px solid var(--ui-border);border-radius:8px}.graph-relation-summary p{margin:.4em 0}
+
+/* Compact, non-actionable version comparison guidance. */
+.version-advice{padding:9px 11px;border-inline-start:3px solid var(--ui-accent);background:var(--ui-soft);margin:8px 0;overflow-wrap:anywhere;min-width:0}
+.version-advice p{margin:4px 0 0;font-size:12px}
+
+.name-learned-label{font-size:11px;color:var(--ui-accent);font-weight:600;overflow-wrap:anywhere}

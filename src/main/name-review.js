@@ -137,16 +137,33 @@ class NameReview{
    suggestion.reason='发现可清理的末尾重复编号；确认前核对是否存在同名文件。'+suggestion.reason;
   }
   let learned=null,vector=[],exampleId=null,modelGeneration=null,legacyExampleId=null,modelWarning='';
-  // Learning is opt-in, and only confirmed names influence the local model.
-  if(this.settings().nameLearning===true)try{
-   const identity=learningIdentity(before);
-   if(!identity)modelWarning='文件精确身份不可用，不记录学习样本；仍可手动命名';
-   else{const m=await this.learner.prepare(view.text||'',{threshold:(this.settings().nameLearningThreshold||30)/100,minExamples:this.settings().nameLearningMinExamples||3},identity.id,identity.legacyId);learned=m.prediction;vector=m.vector;exampleId=m.exampleId;modelGeneration=m.generation;legacyExampleId=m.legacyExampleId;if(m.legacyAmbiguous)modelWarning='旧学习样本身份可能重叠，保留旧记录但不重复学习；仍可手动命名';}
-  }catch(e){modelWarning='本地学习记录不可读；仍可手动命名';}
-  if(learned&&suggestion.options.some(x=>x.style===learned.style))suggestion.options.sort((a,b)=>Number(b.style===learned.style)-Number(a.style===learned.style));
+  const prefs=this.settings(),required=prefs.nameLearningMinExamples||3;
+  // Only concrete, available content templates are learnable. The user can
+  // still choose a manual or numeric-suffix name without training the model.
+  let learning={state:'disabled',canLearn:false,samples:0,independentSamples:0,required};
+  if(prefs.nameLearning===true){
+   const templates=suggestion.options.filter(o=>o.style!=='clean-number-suffix');
+   learning={...learning,state:templates.length?'unavailable':'no-template'};
+   if(templates.length)try{
+    const identity=learningIdentity(before);
+    if(!identity)modelWarning='文件精确身份不可用，不记录学习样本；仍可手动命名';
+    else{
+     const m=await this.learner.prepare(view.text||'',{threshold:(prefs.nameLearningThreshold||30)/100,minExamples:required},identity.id,identity.legacyId);
+     vector=m.vector;exampleId=m.exampleId;modelGeneration=m.generation;legacyExampleId=m.legacyExampleId;
+     learning={...learning,samples:m.count,independentSamples:m.independentCount,canLearn:vector.length>=3&&!m.legacyAmbiguous};
+     if(m.legacyAmbiguous){learning.state='unavailable';modelWarning='旧学习样本身份可能重叠，保留旧记录但不重复学习；仍可手动命名';}
+     else if(vector.length<3)learning.state='insufficient-text';
+     else if(m.prediction&&templates.some(o=>o.style===m.prediction.style)){
+      learned=m.prediction;learning.state='recommended';
+      suggestion.options.sort((a,b)=>Number(b.style===learned.style)-Number(a.style===learned.style));
+     }else if(m.prediction)learning.state='style-unavailable';
+     else learning.state=m.independentCount<required?'insufficient-samples':'no-match';
+    }
+   }catch(e){learning.state='unavailable';learning.canLearn=false;modelWarning='本地学习记录不可读；仍可手动命名';}
+  }
   const now=Date.now();for(const [token,v] of this.tokens)if(v.expires<=now)this.tokens.delete(token);if(this.tokens.size>=32)this.tokens.delete(this.tokens.keys().next().value);
-  const token=randomUUID();this.tokens.set(token,{id,file,snapshot,parents,expires:now+15*60000,options:suggestion.options,vector,exampleId,modelGeneration,legacyExampleId});
-  return{token,file,localMetadata,localMetadataError,observed,recentRuleSuccess,originalName:path.basename(file),reason:suggestion.reason,options:suggestion.options,learned,modelWarning,excerpt:String(view.text||'').slice(0,4000),image:view.image||null,contentError:view.contentError||'',imageError:view.imageError||'',offline:true};
+  const token=randomUUID();this.tokens.set(token,{id,file,snapshot,parents,expires:now+15*60000,options:suggestion.options,vector,exampleId,modelGeneration,legacyExampleId,canLearn:learning.canLearn});
+  return{token,file,localMetadata,localMetadataError,observed,recentRuleSuccess,originalName:path.basename(file),reason:suggestion.reason,options:suggestion.options,learned,learning,modelWarning,excerpt:String(view.text||'').slice(0,4000),image:view.image||null,contentError:view.contentError||'',imageError:view.imageError||'',offline:true};
  }
  async assertPending(token){
   if(this.settings().nameReviewEnabled===false)throw Error('智能命名已关闭');
@@ -238,7 +255,7 @@ class NameReview{
   this.broadcast();
   const updatedRows=[updated];
   let learned=false,learningWarning='';
-  if(updatedRows.length&&learn&&this.settings().nameLearning===true){const style=pending.options.find(x=>x.name===clean)?.style;if(style&&style!=='clean-number-suffix')try{learned=await this.learner.add(pending.vector,style,pending.exampleId,pending.modelGeneration,pending.legacyExampleId);}catch(e){learningWarning='已改名，但本地学习保存失败';}}
+  if(updatedRows.length&&learn&&pending.canLearn&&this.settings().nameLearning===true){const style=pending.options.find(x=>x.name===clean)?.style;if(style&&style!=='clean-number-suffix')try{learned=await this.learner.add(pending.vector,style,pending.exampleId,pending.modelGeneration,pending.legacyExampleId);}catch(e){learningWarning='已改名，但本地学习保存失败';}}
   return{updated:updatedRows[0]||null,learned,learningWarning,cleanupWarning};
  }
 }

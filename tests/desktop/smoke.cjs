@@ -136,10 +136,19 @@ app.whenReady().then(async()=>{
         const returnSource=await control('.review-workbench-controls select[aria-label="候选来源"]');
         const picker=[...document.querySelectorAll('.review-workbench-controls button')].find(b=>b.textContent==='选择本地文件夹');
         const result=shared&&returnSource.value==='history'&&!!visible(picker)&&typeof api.nameReviewChooseFolder==='function'&&typeof api.nameReviewRescan==='function';
+        const initialLearning=(await api.state()).nameLearning===true;
+        const learning=await control('#names .name-review-privacy input[type=checkbox]');
+        learning.click();
+        let changed=false;for(let i=0;i<100;i++){if(((await api.state()).nameLearning===true)!==initialLearning){changed=true;break;}await tick();}
+        if(!changed)throw Error('Actual local learning switch did not persist preference');
+        (await control('#names .name-review-privacy input[type=checkbox]')).click();
+        let restored=false;for(let i=0;i<100;i++){if(((await api.state()).nameLearning===true)===initialLearning){restored=true;break;}await tick();}
+        if(!restored)throw Error('Actual local learning switch did not restore preference');
         (await control('[data-tab="overview"]')).click();return result;
       })()`);
       if(!scanUI)throw new Error('Explicit shared file scan picker/scope not available');
       console.log('REAL MERGED FILE REVIEW CONTEXT PASS');
+      console.log('REAL LOCAL LEARNING TOGGLE PERSISTENCE PASS');
       const fileStatus=await main.webContents.executeJavaScript(`(async()=>({page:await api.nameReviewStatusPage([${JSON.stringify(text.id)}]),forged:await api.nameReviewStatusPage(['forged-candidate']).then(()=>false,()=>true),button:!!document.querySelector('#names button[aria-label="只读检查本页文件状态"]')}))()`);
       if(!fileStatus.button||!fileStatus.forged||!fileStatus.page.readOnly||fileStatus.page.rows.length!==1||fileStatus.page.rows[0].status==='unknown')throw new Error('Read-only file status page and candidate denial failed: '+JSON.stringify(fileStatus));
       console.log('ACTUAL FILE STATUS PAGE READ ONLY AND FORGED CANDIDATE DENIAL PASS');

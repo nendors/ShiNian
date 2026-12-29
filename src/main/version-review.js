@@ -10,6 +10,7 @@ const {findOnlineOnly,syncRoots}=require('./cloud-files');
 const {checkedParent,finalizeVerifiedCopy}=require('./verified-copy');
 const {execute,availableTarget}=require('./organizer');
 const taskHistory=require('../shared/task-history');
+const {versionAdvice}=require('./version-advice');
 function familyHint(name){
  const {name:stem,ext}=path.parse(name);
  let base=stem,labels=[],match;
@@ -240,6 +241,15 @@ class VersionReview{
   const metadata=(h,stat)=>({file:h.target,name:path.basename(h.target),size:stat.size,modifiedAt:new Date(stat.mtimeMs).toISOString(),labels:familyHint(path.basename(h.target)).labels});
   const comparisonId=this.remember(this.comparisons,{left:{id:a,file:f1,revision:signature(s1),hash:hash1,parents:parents1},right:{id:b,file:f2,revision:signature(s2),hash:hash2,parents:parents2},sameObject,identical});
   const result={comparisonId,left:metadata(one,s1),right:metadata(two,s2),exactDuplicate:identical&&!sameObject,sameObject,identical,differences:null,issues:[],detailsDeferred:!identical&&this.settings().nameReviewEnabled!==false,newer:s1.mtimeMs===s2.mtimeMs?null:s1.mtimeMs>s2.mtimeMs?'left':'right',advice:identical?(sameObject?'两个名称指向同一文件对象，不自动回收。':'内容核验一致；不要仅凭文件名删除。'):'内容不同，按疑似版本处理；时间与标签是参考，不代表权威最新版。'};
+  // The advice is deliberately separate from the actual selection token.
+  // The same destructive guards remain authoritative at confirmation.
+  let keepUnavailableReason='';
+  if(sameObject)keepUnavailableReason='两个名称指向同一文件对象，不回收。';
+  else if(s1.nlink!==1||s2.nlink!==1||!hasExactIdentity(s1)||!hasExactIdentity(s2))keepUnavailableReason='至少一个版本不是可核验的独立普通文件，保留全部版本。';
+  else if(typeof this.trash!=='function')keepUnavailableReason='系统回收站当前不可用。';
+  else try{this.guardPath(f1);this.guardPath(f2);}catch(error){keepUnavailableReason=error.message;}
+  result.keepUnavailableReason=keepUnavailableReason;
+  result.recommendation=versionAdvice({left:f1,right:f2,leftHint:familyHint(path.basename(f1)),rightHint:familyHint(path.basename(f2)),identical,sameObject,newer:result.newer,keepUnavailableReason});
   if(result.detailsDeferred&&!deferDetails)Object.assign(result,await this.compareDetails(comparisonId));
   return result;
  }

@@ -196,3 +196,50 @@ test('when the normalized collision is a directory no destructive comparison is 
  assert.equal(check.status,'collision');assert.equal(check.existingId,undefined);assert.equal(check.currentId,undefined);
  assert.match(check.reason,/不是独立/);assert.equal(await fs.readFile(source,'utf8'),'标题：项目方案');assert.equal((await fs.stat(target)).isDirectory(),true);
 });
+
+test('learning evidence excludes the current file and ambiguous legacy identity from independent votes',async t=>{
+ const f=await fixture(t),m=new NameLearning(path.join(f.dir,'independent.json')),content='项目采购归档通知 资格审核 组织会议';
+ for(const id of ['first','second','third']){
+  const p=await m.prepare(content,{},id);assert.equal(await m.add(p.vector,'title',p.exampleId,p.generation),true);
+ }
+ const self=await m.prepare(content,{},'first');
+ assert.equal(self.count,3);assert.equal(self.independentCount,2);assert.equal(self.prediction,null);
+ const other=await m.prepare(content,{},'new');
+ assert.equal(other.independentCount,3);assert.equal(other.prediction.examples,3);
+ const legacy=await m.prepare(content,{},'exact','first');
+ assert.equal(legacy.legacyAmbiguous,true);assert.equal(legacy.independentCount,2);assert.equal(legacy.prediction,null);
+});
+
+test('preview only labels a recommendation if its actual template exists; abstains on no title and disabled learning',async t=>{
+ const f=await fixture(t),content='标题：项目采购归档通知\n资格审核 组织会议';
+ for(let i=0;i<3;i++){
+  const p=await f.review.learner.prepare(content+'\n2026年12月25日',{},'other-'+i);
+  assert.equal(await f.review.learner.add(p.vector,'date-title',p.exampleId,p.generation),true);
+ }
+ const dated=await f.add('dated','未命名日期.txt',content+'\n2026年12月25日');
+ const p=await f.review.prepare('dated');assert.equal(p.learning.state,'recommended');assert.equal(p.learning.canLearn,true);
+ assert.equal(p.learned.style,'date-title');assert.equal(p.options[0].name,'2026-12-25_项目采购归档通知.txt');assert.equal(p.learned.examples,3);
+ const nodate=await f.add('nodate','未命名无日期.txt',content);
+ const q=await f.review.prepare('nodate');assert.equal(q.learned,null);assert.equal(q.learning.state,'style-unavailable');assert.equal(q.options[0].style,'title');assert.equal(q.learning.canLearn,true);
+ assert.equal(await fs.readFile(nodate,'utf8'),content);assert.equal(f.saved(),0);
+ const unknown=await f.add('unknown','图片(1).txt','随意的正文内容无法生成标题');
+ const r=await f.review.prepare('unknown');assert.equal(r.learning.state,'no-template');assert.equal(r.learning.canLearn,false);assert.equal(r.learned,null);
+ assert.ok(r.options.some(x=>x.style==='clean-number-suffix'));
+ const before=await f.review.learner.status();
+ const done=await f.review.confirm(r.token,'图片.txt',true);assert.equal(done.learned,false);
+ assert.deepEqual(await f.review.learner.status(),before);
+ f.settings.nameLearning=false;
+ const off=await f.review.prepare('dated');assert.equal(off.learning.state,'disabled');assert.equal(off.learned,null);assert.equal(off.learning.canLearn,false);
+ assert.equal(off.options[0].style,'title');assert.equal(await fs.readFile(dated,'utf8'),content+'\n2026年12月25日');
+});
+
+test('explicit opt-out and non-template name never add feedback, even with enough text',async t=>{
+ const f=await fixture(t),content='标题：项目采购归档通知\n资格审核 组织会议';
+ await f.add('custom','未命名自定义.txt',content);
+ let p=await f.review.prepare('custom');assert.equal(p.learning.canLearn,true);assert.equal(p.learning.state,'insufficient-samples');
+ assert.equal((await f.review.confirm(p.token,'手工编辑名称.txt',true)).learned,false);
+ await f.add('optout','未命名拒绝.txt',content);
+ p=await f.review.prepare('optout');assert.equal(p.learning.canLearn,true);
+ assert.equal((await f.review.confirm(p.token,'项目采购归档通知.txt',false)).learned,false);
+ assert.equal((await f.review.learner.status()).examples,0);
+});
