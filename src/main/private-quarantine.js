@@ -52,7 +52,7 @@ async function isolate(source,target,sourceStat,checkParents,move=module.exports
  if(await optionalStat(fs,target))throw existsError(target);
  await checkParents();
  let warning=null,operationError=null;
- try{await move(source,target);}catch(e){operationError=e;}
+ try{await move(source,target,sourceStat);}catch(e){operationError=e;}
  const [saved,current]=await Promise.all([optionalStat(fs,target),optionalStat(fs,source)]);
  if(!sameContentRevision(sourceStat,saved)){
   // A replacement moved by a concurrent writer is never deleted or silently

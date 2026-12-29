@@ -40,7 +40,10 @@ async function executeNativeMove(item,sourceStat,validateSource,verifyCopy,{prot
  const guard=async()=>{await guardParents();if(!sameIdentity(rootStat,await optionalStat(fs,root)))throw changedError(root);await residentCheck([root]);};
  const checkFile=async(file,before)=>{
   await residentCheck([file]);const now=await optionalStat(fs,file);
-  if(!singleFile(now)||!sameContentRevision(before,now)||before.birthtimeNsExact!==now.birthtimeNsExact||await fs.fingerprint(file)!==fingerprint||!sameRevision(now,await optionalStat(fs,file)))throw changedError(file);
+  if(!singleFile(now)||!sameContentRevision(before,now))throw Object.assign(changedError(file),{nativeCheck:'identity-or-size-mtime'});
+  if(before.birthtimeNsExact!==now.birthtimeNsExact)throw Object.assign(changedError(file),{nativeCheck:'creation-time'});
+  if(await fs.fingerprint(file)!==fingerprint)throw Object.assign(changedError(file),{nativeCheck:'fingerprint'});
+  if(!sameRevision(now,await optionalStat(fs,file)))throw Object.assign(changedError(file),{nativeCheck:'changed-during-verification'});
   await guard();return now;
  };
  try{
@@ -79,7 +82,7 @@ async function executeNativeMove(item,sourceStat,validateSource,verifyCopy,{prot
   // The original may already be in the stage or destination. Never delete
   // or overwrite any candidate or automatically repeat an uncertain rename.
   delete item.undoFingerprint;
-  error.retainedTarget=root;error.code='SOURCE_CLEANUP_FAILED';error.message+='；原生移动未确认，保留原件、目标和已登记暂存供恢复中心核验';
+  error.retainedTarget=root;error.code='SOURCE_CLEANUP_FAILED';if(error.nativeCheck)error.message+='（核验阶段：'+error.nativeCheck+'）';error.message+='；原生移动未确认，保留原件、目标和已登记暂存供恢复中心核验';
   if(registration)await markRecovery(registration,'recovery-required',{note:error.message});
   throw error;
  }
