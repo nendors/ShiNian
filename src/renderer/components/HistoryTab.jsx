@@ -70,7 +70,7 @@ function HistoryItemCard({ h, presence, autoRetry, disposition, onUndo, onRename
       {h.trashWarning && <p>{h.trashWarning}</p>}
       {h.syncProtection?.sourceRetained && <p className="system-chip chip-paused">同步保护：来源保留 · 远端同步未核实</p>}
       {h.suffixCleanup && <p>末尾编号：{h.suffixCleanup.status==='cleaned'?'已安全清理':'保留以避免名称冲突'}；{h.suffixCleanup.reason}</p>}
-      {h.nativeIndexCompatibleMove ? <p>同卷原生移动，保留原文件身份；曾创建独立恢复副本以保障历史提交。</p> : h.fastMove && <p>同一磁盘分区，已直接移动，未复制数据</p>}
+      {h.nativeCrossVolumeMove ? <p>跨卷独立副本核验后原生发布；源卷原件在历史持久保存前保留。</p> : h.nativeIndexCompatibleMove ? <p>同卷原生移动，保留原文件身份；曾创建独立恢复副本以保障历史提交。</p> : h.fastMove && <p>同一磁盘分区，已直接移动，未复制数据</p>}
       {h.date && <p>{HistoryModel.archiveDateDescription(h)}</p>}
       {(canUndo || canRename || canDeleteRetry || (h.verificationPending && !h.resolvedAt) || (h.duplicates?.length > 0 && h.skipped && !h.resolvedAt)) && !renaming && (
         <div className="history-actions">

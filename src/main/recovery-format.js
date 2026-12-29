@@ -98,6 +98,7 @@ function validateRecord(record, expectedId) {
     ensure(!same(source,target)&&!contains(source,target)&&!contains(target,source)&&!contains(root,source)&&!contains(sourceRoot,target)&&!same(root,sourceRoot),'移动源目标路径重叠');
     ensure(same(record.journal,path.join(root,'RECOVERY.json'))&&same(staged,path.join(root,'incoming'))&&same(quarantined,path.join(sourceRoot,'original')),'移动暂存映射无效');
     ensure(validProof(record.sourceProof),'移动来源身份无效');
+    if(record.publication!==undefined)ensure(record.publication==='native-rename-v1'&&record.sourceProof.kind==='file'&&hasExactIdentity(record.sourceProof),'原生跨卷发布协议无效');
   } else if (record.operation === 'verified-copy') {
     const {root,source,target,staged}=record;
     ensure([root,source,target,staged].every(absolute),'普通复制恢复登记路径无效');
@@ -154,7 +155,7 @@ function journalMatches(record, manifest) {
   if (record.operation === 'rule-trash') return ['source','quarantined'].every(key=>same(record[key],manifest[key]));
   if (record.operation === 'retire-copy') return ['source','target','quarantined'].every(key=>same(record[key],manifest[key]))&&Boolean(record.recycle)===Boolean(manifest.recycle)&&(!record.recycle||record.witnessFingerprint===manifest.witnessFingerprint);
   if (record.operation === 'native-move') return ['source','target','quarantined'].every(key=>same(record[key],manifest[key]));
-  if (record.operation === 'verified-move') return ['source','target','staged','sourceRoot','quarantined'].every(key=>same(record[key],manifest[key]));
+  if (record.operation === 'verified-move') return ['source','target','staged','sourceRoot','quarantined'].every(key=>same(record[key],manifest[key]))&&record.publication===manifest.publication;
   if (record.operation === 'verified-copy') return ['source','target','staged'].every(key=>same(record[key],manifest[key]));
   if (record.operation === 'sync-archive') return ['source','target','staged','protectedRoot'].every(key=>same(record[key],manifest[key]));
   if (record.operation === 'recovery-copy') return manifest.sourceTransactionId === record.sourceTransactionId

@@ -173,7 +173,7 @@ export function RecoveryTab({ hidden }) {
       {result && !entries.length && !result.invalid?.length && <p className="empty">当前查询没有恢复事务。旧版本未登记的事务不在本页显示。</p>}
       {result?.invalid?.map(item => <p role="alert" key={item.id} className="recovery-warning">无效登记 {item.id}：{item.reason}。保持文件原状。</p>)}
       {entries.map(t => <article className="rule-card" key={t.id}>
-        <div className="row"><strong>{t.operation === 'overwrite' ? '覆盖归档' : t.operation === 'recovery-copy' ? '恢复副本另存' : t.operation === 'sync-archive' ? '同步安全归档' : t.operation === 'rule-trash' ? '规则回收安全隔离' : t.operation === 'retire-copy' ? (t.recycle ? '旧副本待安全回收' : '撤销副本安全隔离') : t.operation === 'verified-copy' ? (t.directory ? '目录安全复制' : '普通安全复制') : t.operation === 'verified-move' ? (t.directory ? '目录安全移动' : '普通安全移动') : t.operation === 'native-move' ? '独占原生移动' : '批量重命名'}</strong><span>{t.dismissed?'已移除 · 历史保留':labelStatus(t.status)}</span></div>
+        <div className="row"><strong>{t.operation === 'overwrite' ? '覆盖归档' : t.operation === 'recovery-copy' ? '恢复副本另存' : t.operation === 'sync-archive' ? '同步安全归档' : t.operation === 'rule-trash' ? '规则回收安全隔离' : t.operation === 'retire-copy' ? (t.recycle ? '旧副本待安全回收' : '撤销副本安全隔离') : t.operation === 'verified-copy' ? (t.directory ? '目录安全复制' : '普通安全复制') : t.operation === 'verified-move' ? (t.directory ? '目录安全移动' : t.nativePublication?'跨卷独占原生发布':'普通安全移动') : t.operation === 'native-move' ? '独占原生移动' : '批量重命名'}</strong><span>{t.dismissed?'已移除 · 历史保留':labelStatus(t.status)}</span></div>
         <p>{new Date(t.createdAt).toLocaleString()} · {t.id}</p>
         <p>{t.advice}</p>
         <div className="actions">

@@ -413,6 +413,8 @@ async function execute(item, validateSource = null, restoreDates = null, progres
   if(nativeMovePolicy&&process.platform==='win32'){
     const native=await require('./native-move').tryWindowsNativeMove(item,stat,validateSource,verifyCopy,{...nativeMovePolicy,progress});
     if(native)return native;
+    const cross=await require('./native-cross-volume').tryWindowsNativeCrossVolumeMove(item,stat,validateSource,restoreDates,progress,verifyCopy,nativeMovePolicy);
+    if(cross)return cross;
   }
   if(item.action==='move'&&item.allowFastMove!==false&&stat.isFile()&&await sameVolume(item.source,item.target)){
     try{return await executeVerifiedCopy(item,stat,validateSource,restoreDates,progress,verifyCopy,{fast:true});}

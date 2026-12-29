@@ -178,6 +178,7 @@ async function inspectRecord(root, record, { offset = 0, entryLimit = 100 } = {}
   } else if (['sync-archive','verified-copy','verified-move'].includes(record.operation)) {
     const [recoveryRoot,source,target,staged]=await Promise.all([observe(record.root),observe(record.source,record.sourceProof),observe(record.target),observe(record.staged)]);
     result.locations={recoveryRoot,source,target,staged};
+    if(record.publication==='native-rename-v1')result.nativePublication=true;
     result.directory=record.sourceProof?.kind==='directory';
     if(record.operation==='verified-move'){
       const [sourceRecoveryRoot,quarantined]=await Promise.all([observe(record.sourceRoot),observe(record.quarantined,record.sourceProof)]);
@@ -187,7 +188,7 @@ async function inspectRecord(root, record, { offset = 0, entryLimit = 100 } = {}
     else result.expectedStagedFingerprint=eventLog.valid?eventLog.events.find(e=>e.phase==='stage-verified')?.fingerprint||null:null;
     if(recoveryRoot.status==='missing'&&eventLog.phase==='completed')result.status='completed-recorded';
     else if(staged.status==='present')result.status='staging-preserved';
-    else if(result.directory&&result.locations.quarantined?.status==='present')result.status=target.status==='present'?'both-preserved':'backup-preserved';
+    else if((result.directory||result.nativePublication)&&result.locations.quarantined?.status==='present')result.status=target.status==='present'?'both-preserved':'backup-preserved';
     else result.status='manual-review';
     result.openAvailable=recoveryRoot.status==='present'&&recoveryRoot.kind==='directory';
     result.openFolder=result.openAvailable?record.root:null;
