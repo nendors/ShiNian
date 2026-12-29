@@ -120,8 +120,26 @@ app.whenReady().then(async()=>{
       const releaseUI=await main.webContents.executeJavaScript("(async()=>({version:(await api.publicReleaseInfo()).current,check:typeof api.publicReleaseCheck==='function',page:typeof api.publicReleasePage==='function',update:await api.publicUpdateStatus(),sidebar:document.querySelector('#sidebarAppVersion')?.textContent,text:document.querySelector('#releaseCheckPanel')?.textContent}))()");
       if(releaseUI.version!==app.getVersion()||!releaseUI.check||!releaseUI.page||!releaseUI.update||!releaseUI.sidebar?.includes(app.getVersion())||!releaseUI.text?.includes('不后台自动更新'))throw new Error('Manual release panel or exact local version unavailable');
       const forgedUpdate=await main.webContents.executeJavaScript("api.publicUpdateOpen('forged-install-token').then(()=>false,()=>true)");if(!forgedUpdate)throw Error('Unverified update token must not launch an installer');
-      const scanUI=await main.webContents.executeJavaScript("typeof api.nameReviewChooseFolder==='function'&&typeof api.nameReviewRescan==='function'&&!!document.querySelector('#names select[aria-label=\"候选来源\"]')");
-      if(!scanUI)throw new Error('Explicit name scan picker/scope not available');
+      const scanUI=await main.webContents.executeJavaScript(`(async()=>{
+        const tick=()=>new Promise(r=>setTimeout(r,25)),waitFor=async fn=>{const until=Date.now()+6000;do{const value=fn();if(value)return value;await tick();}while(Date.now()<until);throw Error('Shared file review control did not render');};
+        const visible=el=>el&&!el.disabled&&el.getClientRects().length,control=sel=>waitFor(()=>{const el=document.querySelector(sel);return visible(el)?el:null;});
+        (await control('[data-tab="manual"]')).click();
+        (await control('.manual-review-nav [data-tab="names"]')).click();
+        const source=await control('.review-workbench-controls select[aria-label="候选来源"]');
+        const selectValue=(el,value)=>{Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('change',{bubbles:true}));};
+        selectValue(source,'both');await waitFor(()=>source.value==='both');
+        (await control('[data-review-mode="versions"]')).click();
+        const versionSource=await control('.review-workbench-controls select[aria-label="版本候选来源"]');
+        const shared=versionSource.value==='both'&&document.querySelectorAll('.review-workbench-controls').length===1;
+        selectValue(versionSource,'history');await waitFor(()=>versionSource.value==='history');
+        (await control('[data-review-mode="names"]')).click();
+        const returnSource=await control('.review-workbench-controls select[aria-label="候选来源"]');
+        const picker=[...document.querySelectorAll('.review-workbench-controls button')].find(b=>b.textContent==='选择本地文件夹');
+        const result=shared&&returnSource.value==='history'&&!!visible(picker)&&typeof api.nameReviewChooseFolder==='function'&&typeof api.nameReviewRescan==='function';
+        (await control('[data-tab="overview"]')).click();return result;
+      })()`);
+      if(!scanUI)throw new Error('Explicit shared file scan picker/scope not available');
+      console.log('REAL MERGED FILE REVIEW CONTEXT PASS');
       const fileStatus=await main.webContents.executeJavaScript(`(async()=>({page:await api.nameReviewStatusPage([${JSON.stringify(text.id)}]),forged:await api.nameReviewStatusPage(['forged-candidate']).then(()=>false,()=>true),button:!!document.querySelector('#names button[aria-label="只读检查本页文件状态"]')}))()`);
       if(!fileStatus.button||!fileStatus.forged||!fileStatus.page.readOnly||fileStatus.page.rows.length!==1||fileStatus.page.rows[0].status==='unknown')throw new Error('Read-only file status page and candidate denial failed: '+JSON.stringify(fileStatus));
       console.log('ACTUAL FILE STATUS PAGE READ ONLY AND FORGED CANDIDATE DENIAL PASS');

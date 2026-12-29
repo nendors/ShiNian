@@ -33,7 +33,12 @@ test('existing monitor actual watcher event feeds graph hint without creating ad
  const g=new GraphDirtyTracker({delay:5});g.sync([{id:'one',root:folder,revision:1}]);t.after(()=>g.close());
  let reads=0,watches=0;const m=new SourceMonitor({inspect:async()=>{reads++;return {items:[],removed:[]}},watchDirectory:(r,o,cb)=>{watches++;return native.watch(r,o,cb)}});t.after(()=>m.close());m.subscribeHints(e=>g.hint(e));
  await m.poll([folder]);assert.equal(watches,1);assert.equal(reads,1);assert.equal(g.status('one').status,'unknown');
- await fs.writeFile(path.join(folder,'actual.txt'),'untouched fixture');for(let i=0;i<100&&g.status('one').status==='unknown';i++)await wait(15);
+ // Platform watchers may become ready after registration returns (notably
+ // macOS under loaded CI). Give the actual native watch repeated real writes
+ // to the same synthetic file at bounded intervals; never synthesize a hint.
+ const actual=path.join(folder,'actual.txt'),deadline=Date.now()+6000;
+ do{await fs.writeFile(actual,'untouched fixture');await wait(125);}while(g.status('one').status==='unknown'&&Date.now()<deadline);
+
  assert.equal(g.status('one').status,'dirty');assert.equal(watches,1);assert.equal(reads,1);assert.equal(await fs.readFile(path.join(folder,'actual.txt'),'utf8'),'untouched fixture');
  const checked=g.token('one');assert.equal(g.checked(checked),true);
  await m.poll([]);assert.equal(g.status('one').status,'uncertain');

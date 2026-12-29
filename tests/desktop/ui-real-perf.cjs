@@ -63,7 +63,7 @@ async function runRealUiPerf(main,fixture,artifactDir){
      for(let repeat=0;repeat<2;repeat++)for(const tab of tabs){
       const button=document.querySelector('[data-tab="'+tab+'"]'),panel=document.getElementById(tab);
       if(!button||!panel)throw Error('Missing actual view '+tab);
-      await measure('navigate:'+tab,()=>button.click(),()=>button.getAttribute('aria-current')==='page'&&!panel.classList.contains('hidden'));
+      await measure('navigate:'+tab,()=>button.click(),()=>(tab==='versions'?button.getAttribute('aria-pressed')==='true':button.getAttribute('aria-current')==='page')&&!panel.classList.contains('hidden'));
       if(document.documentElement.scrollWidth>innerWidth+1)throw Error('Horizontal overflow in '+tab+' at '+innerWidth+'x'+innerHeight);
      }
      const ruleNav=document.querySelector('[data-tab="rules"]');ruleNav.click();await settle();
