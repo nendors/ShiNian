@@ -11,7 +11,7 @@ require('node:fs').mkdirSync(folder,{recursive:true});
 const profile=path.join(folder,'profile');require('node:fs').mkdirSync(profile,{recursive:true});
 app.setPath('userData',profile);
 const retired=[];
-shell.trashItem=async file=>{const relative=path.relative(folder,file);if(relative.startsWith('..')||path.isAbsolute(relative))throw new Error('Smoke test cannot recycle files outside its fixture');const destination=path.join(folder,'test-trash',`${retired.length}-${path.basename(file)}`);await fs.mkdir(path.dirname(destination),{recursive:true});await fs.rename(file,destination);retired.push(file);};
+shell.trashItem=require('./fixture-trash.cjs').fixtureTrash(folder,retired);
 const errors=[];
 app.on('web-contents-created',(_,contents)=>{
   contents.on('preload-error',(_,file,error)=>errors.push(`${file}: ${error.message}`));
@@ -768,11 +768,13 @@ app.whenReady().then(async()=>{
       await main.webContents.executeJavaScript('api.graphOpen('+JSON.stringify(result.id)+')');if(opened!==target)throw Error('Graph opened unexpected destination');
       const replay=await main.webContents.executeJavaScript('api.graphConfirm('+JSON.stringify(p.token)+').then(()=>false,()=>true)');if(!replay)throw Error('Graph token replay');
       const noChange=await main.webContents.executeJavaScript('api.graphRefresh('+JSON.stringify(result.id)+')');if(!noChange.unchanged)throw Error('Unchanged graph wrote new revision');
-      const oldHtml=await fs.readFile(target,'utf8');await fs.writeFile(path.join(graphRoot,'新增 #.txt'),'original third content');
+      const oldHtml=await fs.readFile(target,'utf8'),retiredBeforeGraphRefresh=retired.length;await fs.writeFile(path.join(graphRoot,'新增 #.txt'),'original third content');
       const refresh=await main.webContents.executeJavaScript('api.graphRefresh('+JSON.stringify(result.id)+')');
       if(!refresh.refresh||refresh.delta.added!==1||await fs.readFile(target,'utf8')!==oldHtml)throw Error('Graph preview mutated output');
       const updated=await main.webContents.executeJavaScript('api.graphConfirm('+JSON.stringify(refresh.token)+')');
-      if(!updated.complete||!updated.refreshed||updated.id!==result.id||!(await fs.readFile(target,'utf8')).includes('新增 #.txt'))throw Error('Graph refresh did not complete');
+      const htmlUpdated=(await fs.readFile(target,'utf8')).includes('新增 #.txt');
+      if(!updated.complete||!updated.refreshed||updated.id!==result.id||!htmlUpdated)throw Error('Graph refresh did not complete: '+JSON.stringify({updated,htmlUpdated}));
+      if(retired.length!==retiredBeforeGraphRefresh+1||!retired[retiredBeforeGraphRefresh].includes('.shinian-overwrite-')||path.basename(retired[retiredBeforeGraphRefresh])!=='文件关系图.html'||await fs.readFile(path.join(folder,'test-trash',retiredBeforeGraphRefresh+'-文件关系图.html'),'utf8')!==oldHtml)throw Error('Graph prior revision did not reach the fixture recycle sink intact');
       const records=await main.webContents.executeJavaScript('api.graphList()');if(records.length!==1||records[0].revision!==2||records[0].fileCount!==3)throw Error('Graph refresh index revision mismatch');
       await main.webContents.executeJavaScript('api.graphOpen('+JSON.stringify(result.id)+')');if(opened!==target)throw Error('Refreshed graph verification failed');
       await main.webContents.executeJavaScript(`(async()=>{document.querySelector('[data-tab="graph"]').click();for(let n=0;n<150;n++){if(document.querySelector('#graph')?.textContent.includes('打开图谱'))return;await new Promise(r=>setTimeout(r,20));}throw Error('Graph actual renderer list missing');})()`);
