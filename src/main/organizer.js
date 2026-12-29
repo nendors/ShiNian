@@ -381,12 +381,16 @@ async function diagnose(source, config, extractText = null, ruleId = null) {
   return{source,directory:stat.isDirectory(),size:stat.size,dateInfo,winnerRuleId,winnerRuleName,winnerIndex,blocked,blockedByRuleId,blockedReason,capture:evaluated.evidence.capture,counter:evaluated.evidence.counter,rules:results};
 }
 
-async function execute(item, validateSource = null, restoreDates = null, progress = () => {}, verifyCopy = null, trash = null, skipOverwrite = false) {
+async function execute(item, validateSource = null, restoreDates = null, progress = () => {}, verifyCopy = null, trash = null, skipOverwrite = false, nativeMovePolicy = null) {
   if (item.skipped) return item;
   if(require('./cloud-files').macCloudProtected(item.source)||require('./cloud-files').macCloudProtected(item.target))throw Error('macOS系统云目录禁止自动读取或修改');
   if(item.inPlaceRename){
     const current=await fs.lstat(item.source);
     if(!current.isFile()||current.isSymbolicLink()||current.nlink!==1||!require('./safe-install').hasExactIdentity(current)||!samePath(path.dirname(item.source),path.dirname(item.target))||item.action!=='move'||item.conflictPolicy!=='skip'||item.syncProtection||await optionalStat(fs,item.target))throw Error('原地改名执行条件变化，保留原件');
+    if(nativeMovePolicy&&process.platform==='win32'){
+      const native=await require('./native-move').tryWindowsNativeMove(item,current,validateSource,verifyCopy,{...nativeMovePolicy,progress});
+      if(native)return native;
+    }
     return executeVerifiedCopy(item,current,validateSource,null,progress,verifyCopy,{fast:true});
   }
   if(item.syncProtection)return executeSyncArchive(item,validateSource,restoreDates,progress,verifyCopy);
@@ -406,6 +410,10 @@ async function execute(item, validateSource = null, restoreDates = null, progres
   // Same-volume fast movement shares the durable staged transaction; never
   // unlink the original public pathname. Unsupported linking may fall back
   // only if the source revision is unchanged and no destination exists.
+  if(nativeMovePolicy&&process.platform==='win32'){
+    const native=await require('./native-move').tryWindowsNativeMove(item,stat,validateSource,verifyCopy,{...nativeMovePolicy,progress});
+    if(native)return native;
+  }
   if(item.action==='move'&&item.allowFastMove!==false&&stat.isFile()&&await sameVolume(item.source,item.target)){
     try{return await executeVerifiedCopy(item,stat,validateSource,restoreDates,progress,verifyCopy,{fast:true});}
     catch(error){

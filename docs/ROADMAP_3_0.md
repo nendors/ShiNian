@@ -50,4 +50,4 @@
 见 [功能减法与兼容性取舍](PRODUCT_SIMPLIFICATION_3_0.md)；优先本地整理、关联与版本，复杂外部及系统能力归入低频兼容入口，现有配置和安全机制保留。
 
 ### Windows 实时索引兼容性（用户反馈，优先修复）
-[Everything 实时索引调查与原生移动验收范围](WINDOWS_INDEX_COMPATIBILITY_3_0.md)：实际用户强制重建后可找到移动文件；研究本地同卷原生无覆盖移动，不以反复重建索引或降级安全事务作为解决方案。
+[Everything 实时索引调查与原生移动验收范围](WINDOWS_INDEX_COMPATIBILITY_3_0.md)：实际用户强制重建后可找到移动文件；本地同卷独占原生移动候选已实现，等待Windows及真实Everything验收；不以反复重建索引或降级安全事务作为解决方案。

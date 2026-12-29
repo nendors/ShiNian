@@ -167,6 +167,14 @@ async function inspectRecord(root, record, { offset = 0, entryLimit = 100 } = {}
     else if(quarantined.status==='present')result.status=source.status==='present'?'both-preserved':'backup-preserved';
     else result.status='manual-review';
     result.openAvailable=recoveryRoot.status==='present'&&recoveryRoot.kind==='directory';result.openFolder=result.openAvailable?record.root:null;
+  } else if(record.operation==='native-move'){
+    const [recoveryRoot,source,target,quarantined]=await Promise.all([observe(record.root),observe(record.source,record.sourceProof),observe(record.target,record.sourceProof),observe(record.quarantined)]);
+    result.locations={recoveryRoot,source,target,quarantined};result.directory=false;result.action='move';
+    result.expectedStagedFingerprint=eventLog.valid?eventLog.events.find(e=>e.phase==='stage-verified')?.fingerprint||null:null;
+    if(recoveryRoot.status==='missing'&&eventLog.phase==='completed')result.status='completed-recorded';
+    else if(quarantined.status==='present')result.status=target.status==='present'?'both-preserved':'backup-preserved';
+    else result.status='manual-review';
+    result.openAvailable=recoveryRoot.status==='present'&&recoveryRoot.kind==='directory';result.openFolder=result.openAvailable?record.root:null;
   } else if (['sync-archive','verified-copy','verified-move'].includes(record.operation)) {
     const [recoveryRoot,source,target,staged]=await Promise.all([observe(record.root),observe(record.source,record.sourceProof),observe(record.target),observe(record.staged)]);
     result.locations={recoveryRoot,source,target,staged};
@@ -246,6 +254,9 @@ async function inspectRecord(root, record, { offset = 0, entryLimit = 100 } = {}
         if(record.rollbackNew)add('rollbackNew',result.locations.rollbackNew,'historical-fingerprint-required');
       }
     } else if(['retire-copy','rule-trash'].includes(record.operation)&&result.expectedStagedFingerprint){
+      add('quarantined',result.locations.quarantined,'historical-fingerprint-required');
+    } else if(record.operation==='native-move'&&result.expectedStagedFingerprint){
+      for(const role of ['source','target'])if(result.locations[role].comparison==='identity-and-metadata-same')add(role,result.locations[role],'historical-fingerprint-required');
       add('quarantined',result.locations.quarantined,'historical-fingerprint-required');
     } else if (['verified-copy','verified-move'].includes(record.operation) && result.expectedStagedFingerprint) {
       add('staged',result.locations.staged,'historical-fingerprint-required');

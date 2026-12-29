@@ -85,6 +85,11 @@ async function resolveCandidate(registryRoot, id, key) {
     file=record.quarantined;filename=path.basename(record.target);
     expectedFingerprint=events.events.find(event=>event.phase==='stage-verified')?.fingerprint;
     assert(validFingerprint(expectedFingerprint),'未找到待撤销副本的核验历史指纹');
+  } else if(record.operation==='native-move'){
+    allOriginalPaths=[record.source,record.quarantined,record.target];assert(['source','quarantined','target'].includes(key),'无效原生移动候选');
+    file=record[key];filename=path.basename(record.source);expectedProof=key==='quarantined'?null:record.sourceProof;
+    expectedFingerprint=events.events.find(event=>event.phase==='stage-verified')?.fingerprint;
+    assert(validFingerprint(expectedFingerprint),'未找到原生移动核验历史指纹');
   } else if (['verified-copy','verified-move'].includes(record.operation)) {
     const moving=record.operation==='verified-move';allOriginalPaths=[record.source,record.target,record.staged,...(moving?[record.quarantined]:[])];
     assert((moving?['staged','target','quarantined']:['staged','target']).includes(key),'无效普通事务恢复候选');

@@ -41,3 +41,20 @@ test('actual Windows .NET exclusive helper preserves existing files and director
  const d=path.join(root,'目录'),e=path.join(root,'现有目录');await fs.mkdir(d);await fs.mkdir(e);await fs.writeFile(path.join(d,'contents'),'directory');await assert.rejects(worker.move(d,e,true),{code:'EEXIST'});await worker.move(d,path.join(root,'新目录'),true);assert.equal(await fs.readFile(path.join(root,'新目录','contents'),'utf8'),'directory');
  assert.equal(worker.starts,1);console.log('REAL_WINDOWS_EXCLUSIVE_MOVES',JSON.stringify({operations:13,workerStarts:worker.starts,elapsedMs:Math.round(performance.now()-started)}));
 });
+test('strict native request is explicit and does not send a hidden fallback',async()=>{
+ const code=workerCode.replace("if(r.source==='hang')return;","if(r.strict){console.log(r.id+' ERR 17');return;} if(r.source==='hang')return;");
+ const worker=new ExclusiveMover({spawnWorker:()=>spawn(process.execPath,['-e',code],{stdio:['pipe','pipe','pipe'],windowsHide:true}),idleMs:30,timeoutMs:5000});
+ await assert.rejects(worker.move('中文','target',false,true),{code:'EXDEV'});
+ await assert.rejects(worker.move('directory','target',true,true),{code:'INVALID_PATH'});
+ await worker.move('中文','other',false);assert.equal(worker.starts,1);await idle(worker);
+});
+test('actual Windows strict MoveFileExW on NTFS keeps the sole inode, ADS and competing file',{skip:process.platform!=='win32'},async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-strict-native-'));t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:6,retryDelay:100}));
+ const actual=require('../../src/main/filesystem'),worker=new ExclusiveMover({idleMs:100,timeoutMs:15000});
+ const from=path.join(root,'来源 # % 中文.txt'),to=path.join(root,'目标 # %.txt');await fs.writeFile(from,'native bytes');await fs.writeFile(from+':shinian-test','named stream');
+ const before=await actual.lstat(from),fingerprint=await actual.fingerprint(from);
+ await fs.writeFile(to,'competitor');await worker.move(from,to,false,true,true);assert.equal(await fs.readFile(to,'utf8'),'competitor');assert.equal(await fs.readFile(from,'utf8'),'native bytes');await assert.rejects(worker.move(from,to,false,true),{code:'EEXIST'});assert.equal(await fs.readFile(to,'utf8'),'competitor');await fs.unlink(to);
+ await worker.move(from,to,false,true);const after=await actual.lstat(to);
+ assert.equal(after.inoExact,before.inoExact);assert.equal(after.devExact,before.devExact);assert.equal(after.nlink,1);assert.equal(await actual.fingerprint(to),fingerprint);assert.equal(await fs.readFile(to+':shinian-test','utf8'),'named stream');await assert.rejects(fs.access(from));await idle(worker);
+ console.log('REAL WINDOWS STRICT NATIVE NO LINK RENAME PASS');
+});

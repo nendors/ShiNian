@@ -261,7 +261,7 @@ async function recordResults({ configStore, results, rulesFor, automaticRetry, c
       retirementChanged=true;
     }
     for(const reverse of item.postMoveRecoveries||[])await finalizeVerifiedCopy(reverse);
-    if(item.copyRecovery?.id){const outcome=await finalizeVerifiedCopy(item);if(item.renameAttemptId)ruleState.finishRename(item,outcome?.complete===true);}
+    if(item.copyRecovery?.id){const outcome=await finalizeVerifiedCopy(item,{protectedRoots:()=>configStore.config.syncProtectedRoots||[]});if(item.renameAttemptId)ruleState.finishRename(item,outcome?.complete===true);}
     else if(item.renameAttemptId)ruleState.finishRename(item,false);
   }
   for(const item of recorded)if(item.renameAttemptId&&(item.error||item.skipped))ruleState.finishRename(item,false);
@@ -722,7 +722,7 @@ async function processBatchNow({
               bytesTotal: progress.bytesTotal,
             }),
             () => fingerprint(item.target, item.directory ? null : capture),
-            trash,
+            trash,false,{protectedRoots:()=>configStore.config.syncProtectedRoots||[]},
           ),
           time: new Date().toISOString(),
           id: randomUUID(),

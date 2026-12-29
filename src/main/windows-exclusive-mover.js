@@ -3,19 +3,19 @@
 // Requests contain only base64 UTF-8 JSON; no user path becomes PowerShell code.
 // We wait for process exit on timeout. Never repeat an uncertain request.
 const path=require('node:path'),{spawn}=require('node:child_process');
-const SCRIPT="$ErrorActionPreference='Stop';[Console]::WriteLine('READY');while($null -ne ($line=[Console]::ReadLine())){$id=0;try{$j=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json;$id=[long]$j.id;if([IO.File]::Exists([string]$j.target) -or [IO.Directory]::Exists([string]$j.target)){[Console]::WriteLine(\"$id ERR 183\");continue};if($j.directory){[IO.Directory]::Move([string]$j.source,[string]$j.target)}else{[IO.File]::Move([string]$j.source,[string]$j.target)};[Console]::WriteLine(\"$id OK\")}catch{[Console]::WriteLine(\"$id ERR $((($_.Exception.GetBaseException().HResult) -band 65535))\")}}";
+const SCRIPT='$ErrorActionPreference=\'Stop\'\n[Console]::WriteLine(\'READY\')\nwhile($null -ne ($line=[Console]::ReadLine())){\n $id=0\n try{\n  $j=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json\n  $id=[long]$j.id\n  if(-not $j.probe -and ([IO.File]::Exists([string]$j.target) -or [IO.Directory]::Exists([string]$j.target))){[Console]::WriteLine("$id ERR 183");continue}\n  if($j.strict){\n   if($j.directory){[Console]::WriteLine("$id ERR 87");continue}\n   if(-not (\'ShiNianStrictMove\' -as [type])){\n    Add-Type -TypeDefinition \'using System; using System.Runtime.InteropServices; public static class ShiNianStrictMove { [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true, ExactSpelling=true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool MoveFileExW(string source, string target, uint flags); [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)] private static extern uint GetDriveTypeW(string root); private static bool Local(string p){if(p.Length<3||!Char.IsLetter(p[0])||p[1]!=(char)58||p[2]!=(char)92)return false; uint t=GetDriveTypeW(p.Substring(0,3));return (t==2||t==3)&&new System.IO.DriveInfo(p.Substring(0,3)).DriveFormat.Equals("NTFS",StringComparison.OrdinalIgnoreCase);} public static bool Eligible(string source,string target){return Local(source)&&Local(target);} public static int Move(string source,string target){if(!Eligible(source,target))return 50; string prefix=new string((char)92,2)+"?"+(char)92;return MoveFileExW(prefix+source,prefix+target,0)?0:Marshal.GetLastWin32Error();} }\'\n   }\n   # No MOVEFILE_REPLACE_EXISTING, COPY_ALLOWED, or delayed operation.\n   if($j.probe){if([ShiNianStrictMove]::Eligible([string]$j.source,[string]$j.target)){[Console]::WriteLine("$id OK")}else{[Console]::WriteLine("$id ERR 50")};continue}\n   $code=[ShiNianStrictMove]::Move([string]$j.source,[string]$j.target)\n   if($code -ne 0){\n    [Console]::WriteLine("$id ERR $code");continue\n   }\n  }elseif($j.directory){[IO.Directory]::Move([string]$j.source,[string]$j.target)}\n  else{[IO.File]::Move([string]$j.source,[string]$j.target)}\n  [Console]::WriteLine("$id OK")\n }catch{[Console]::WriteLine("$id ERR $((($_.Exception.GetBaseException().HResult) -band 65535))")}\n}';
 function createWorker(){
  const command=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
  return spawn(command,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(SCRIPT,'utf16le').toString('base64')],{windowsHide:true,stdio:['pipe','pipe','pipe']});
 }
 const failure=(code,message)=>Object.assign(Error(message),{code});
-function nativeError(n){return failure(n===80||n===183?'EEXIST':n===32||n===33?'EBUSY':n===5?'EACCES':n===2||n===3?'ENOENT':'QUARANTINE_FAILED','Windows 来源隔离未确认（'+(n||'未知')+'）');}
+function nativeError(n){return failure(n===80||n===183?'EEXIST':n===17?'EXDEV':n===50?'ENOTSUP':n===32||n===33?'EBUSY':n===5?'EACCES':n===2||n===3?'ENOENT':'QUARANTINE_FAILED','Windows 来源隔离未确认（'+(n||'未知')+'）');}
 class ExclusiveMover{
  constructor({spawnWorker=createWorker,timeoutMs=15000,startupTimeoutMs=15000,idleMs=2500,maxPending=64}={}){Object.assign(this,{spawnWorker,timeoutMs,startupTimeoutMs,idleMs,maxPending});this.child=null;this.ready=false;this.active=null;this.serial=0;this.queue=[];this.starts=0;this.stopError=null;}
- move(source,target,directory){
-  if(typeof source!=='string'||typeof target!=='string'||typeof directory!=='boolean')return Promise.reject(failure('INVALID_PATH','无效隔离参数'));
+ move(source,target,directory,strict=false,probe=false){
+  if(typeof source!=='string'||typeof target!=='string'||typeof directory!=='boolean'||typeof strict!=='boolean'||typeof probe!=='boolean'||(strict&&directory)||(probe&&!strict))return Promise.reject(failure('INVALID_PATH','无效隔离参数'));
   if(this.queue.length>=this.maxPending)return Promise.reject(failure('EBUSY','来源隔离队列已满'));
-  return new Promise((resolve,reject)=>{this.queue.push({id:++this.serial,source,target,directory,resolve,reject});this.drain();});
+  return new Promise((resolve,reject)=>{this.queue.push({id:++this.serial,source,target,directory,strict,probe,resolve,reject});this.drain();});
  }
  start(){
   let child;try{child=this.spawnWorker();}catch(e){const r=this.queue.shift();r?.reject(e);queueMicrotask(()=>this.drain());return;}
@@ -52,7 +52,7 @@ class ExclusiveMover{
   }
   if(!this.child){this.start();return;}if(!this.ready)return;
   const r=this.active=this.queue.shift();r.timer=setTimeout(()=>this.stop(failure('FILE_TIMEOUT','Windows 来源隔离操作超时，必须复核实际路径')),this.timeoutMs);
-  const payload=Buffer.from(JSON.stringify({id:r.id,source:r.source,target:r.target,directory:r.directory}),'utf8').toString('base64')+'\n';
+  const payload=Buffer.from(JSON.stringify({id:r.id,source:r.source,target:r.target,directory:r.directory,...(r.strict?{strict:true}:{}),...(r.probe?{probe:true}:{})}),'utf8').toString('base64')+'\n';
   try{this.child.stdin.write(payload,e=>{if(e&&this.active===r)this.stop(e);});}catch(e){this.stop(e);}
  }
  stop(err){
@@ -61,4 +61,4 @@ class ExclusiveMover{
  }
 }
 const mover=new ExclusiveMover();
-module.exports={ExclusiveMover,moveWindowsExclusive:(...args)=>mover.move(...args)};
+module.exports={ExclusiveMover,moveWindowsExclusive:(...args)=>mover.move(...args),moveWindowsSameVolumeExclusive:(source,target)=>mover.move(source,target,false,true),probeWindowsSameVolumeExclusive:(source,target)=>mover.move(source,target,false,true,true)};

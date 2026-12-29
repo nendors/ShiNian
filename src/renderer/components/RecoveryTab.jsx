@@ -15,7 +15,7 @@ const STATUS = {
   'inspection-partial': '部分核验',
   'invalid-registration': '登记无效',
 };
-const LOCATION = { recoveryRoot: '恢复暂存目录', sourceRecoveryRoot:'来源隔离目录', quarantined:'隔离保留的原件', source: '来源', target: '目标', staged: '新副本暂存', previous: '旧目标备份', original: '原路径', staging: '暂存路径', destination: '计划新路径',rollbackNew:'回滚时隔离的新档' };
+const LOCATION = { recoveryRoot: '恢复暂存目录', sourceRecoveryRoot:'来源隔离目录', quarantined:'隔离保留的原件',independentBackup:'已保留的独立恢复副本', source: '来源', target: '目标', staged: '新副本暂存', previous: '旧目标备份', original: '原路径', staging: '暂存路径', destination: '计划新路径',rollbackNew:'回滚时隔离的新档' };
 const PHASE = { registered: '已登记', completed: '完成', 'rolled-back': '已回滚', unknown: '未知', 'stage-verified': '新副本已核验', 'old-preserved': '旧文件已保留', 'target-installed': '目标已安装', 'source-removed': '来源已清理', 'history-persisted': '历史已持久保存','history-saved':'历史已持久保存','old-target-staged':'旧目标已隔离','source-cleanup-started':'来源隔离开始','source-cleanup-finished':'来源已隔离','recovery-required':'需人工恢复','cleanup-pending':'待安全清理' };
 function labelStatus(value) { return STATUS[value] || value || '未知状态'; }
 const cleanupOperations=new Set(['verified-copy','verified-move','retire-copy','rule-trash']);
@@ -173,7 +173,7 @@ export function RecoveryTab({ hidden }) {
       {result && !entries.length && !result.invalid?.length && <p className="empty">当前查询没有恢复事务。旧版本未登记的事务不在本页显示。</p>}
       {result?.invalid?.map(item => <p role="alert" key={item.id} className="recovery-warning">无效登记 {item.id}：{item.reason}。保持文件原状。</p>)}
       {entries.map(t => <article className="rule-card" key={t.id}>
-        <div className="row"><strong>{t.operation === 'overwrite' ? '覆盖归档' : t.operation === 'recovery-copy' ? '恢复副本另存' : t.operation === 'sync-archive' ? '同步安全归档' : t.operation === 'rule-trash' ? '规则回收安全隔离' : t.operation === 'retire-copy' ? (t.recycle ? '旧副本待安全回收' : '撤销副本安全隔离') : t.operation === 'verified-copy' ? (t.directory ? '目录安全复制' : '普通安全复制') : t.operation === 'verified-move' ? (t.directory ? '目录安全移动' : '普通安全移动') : '批量重命名'}</strong><span>{t.dismissed?'已移除 · 历史保留':labelStatus(t.status)}</span></div>
+        <div className="row"><strong>{t.operation === 'overwrite' ? '覆盖归档' : t.operation === 'recovery-copy' ? '恢复副本另存' : t.operation === 'sync-archive' ? '同步安全归档' : t.operation === 'rule-trash' ? '规则回收安全隔离' : t.operation === 'retire-copy' ? (t.recycle ? '旧副本待安全回收' : '撤销副本安全隔离') : t.operation === 'verified-copy' ? (t.directory ? '目录安全复制' : '普通安全复制') : t.operation === 'verified-move' ? (t.directory ? '目录安全移动' : '普通安全移动') : t.operation === 'native-move' ? '独占原生移动' : '批量重命名'}</strong><span>{t.dismissed?'已移除 · 历史保留':labelStatus(t.status)}</span></div>
         <p>{new Date(t.createdAt).toLocaleString()} · {t.id}</p>
         <p>{t.advice}</p>
         <div className="actions">
@@ -195,7 +195,7 @@ export function RecoveryTab({ hidden }) {
         {selected.eventsError && <p role="alert">{selected.eventsError}</p>}
         <p>清单状态：{selected.journal?.status || '未知'}{selected.journal?.reason ? ' · ' + selected.journal.reason : ''}</p>
         {selected.journal?.path && <p className="path">{selected.journal.path}</p>}
-        {Object.entries(selected.locations || {}).map(([name,value]) => <Location key={name} name={name} value={value} />)}
+        {Object.entries(selected.locations || {}).map(([name,value]) => <Location key={name} name={selected.operation==='native-move'&&name==='quarantined'?'independentBackup':name} value={value} />)}
         {selected.entries?.map((entry,i) => <details key={i}><summary>第 {(selected.offset || 0)+i+1} 项 · {entry.status === 'candidate' ? '发现候选' : '存在冲突'}</summary>{Object.entries(entry.locations || {}).map(([name,value]) => <Location key={name} name={name} value={value}/>)}</details>)}
         {(selected.offset > 0 || selected.nextOffset != null) && <div className="preview-pager"><button disabled={busy || !selected.offset} onClick={() => inspect(selected.id, Math.max(0,(selected.offset || 0)-20))}>上一批</button><span>{(selected.offset || 0)+1}–{(selected.offset || 0)+(selected.checkedEntries || 0)} / {selected.totalEntries}</span><button disabled={busy || selected.nextOffset == null} onClick={() => inspect(selected.id, selected.nextOffset)}>下一批</button></div>}
         {selected.partialInspection && <p role="status">只显示 {selected.checkedEntries} / {selected.totalEntries} 项，不代表已核查全部文件。</p>}

@@ -83,6 +83,13 @@ function validateRecord(record, expectedId) {
     if(record.recycle)ensure(record.recycle===true&&validFingerprint(record.witnessFingerprint)&&record.previousProof?.kind==='file','回收见证凭据无效');
     ensure(!same(source,target)&&!contains(source,target)&&!contains(target,source)&&!contains(root,source),'见证副本和待撤销件重叠');
     ensure(validProof(record.sourceProof)&&validProof(record.previousProof)&&record.sourceProof.kind===record.previousProof.kind,'副本撤销身份无效');
+  } else if (record.operation === 'native-move') {
+    const {root,source,target,quarantined}=record;
+    ensure([root,source,target,quarantined].every(absolute),'原生移动恢复登记路径无效');
+    ensure(path.basename(root)==='.shinian-verified-move-native-'+record.id&&same(path.dirname(root),path.dirname(source)),'原生移动隔离位置无效');
+    ensure(same(record.journal,path.join(root,'RECOVERY.json'))&&same(quarantined,path.join(root,'original')),'原生移动暂存映射无效');
+    ensure(!same(source,target)&&!contains(source,target)&&!contains(target,source)&&!same(root,target)&&!contains(root,target)&&!same(source,root)&&!contains(root,source),'原生移动路径互相覆盖');
+    ensure(validProof(record.sourceProof)&&record.sourceProof.kind==='file'&&hasExactIdentity(record.sourceProof),'原生移动来源身份无效');
   } else if (record.operation === 'verified-move') {
     const {root,source,target,staged,sourceRoot,quarantined}=record;
     ensure([root,source,target,staged,sourceRoot,quarantined].every(absolute),'普通移动恢复登记路径无效');
@@ -146,6 +153,7 @@ function journalMatches(record, manifest) {
   }
   if (record.operation === 'rule-trash') return ['source','quarantined'].every(key=>same(record[key],manifest[key]));
   if (record.operation === 'retire-copy') return ['source','target','quarantined'].every(key=>same(record[key],manifest[key]))&&Boolean(record.recycle)===Boolean(manifest.recycle)&&(!record.recycle||record.witnessFingerprint===manifest.witnessFingerprint);
+  if (record.operation === 'native-move') return ['source','target','quarantined'].every(key=>same(record[key],manifest[key]));
   if (record.operation === 'verified-move') return ['source','target','staged','sourceRoot','quarantined'].every(key=>same(record[key],manifest[key]));
   if (record.operation === 'verified-copy') return ['source','target','staged'].every(key=>same(record[key],manifest[key]));
   if (record.operation === 'sync-archive') return ['source','target','staged','protectedRoot'].every(key=>same(record[key],manifest[key]));

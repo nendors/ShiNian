@@ -146,8 +146,9 @@ async function cleanupIsolated(info,item,proof){
  await fs.unlink(info.quarantined);await fs.rmdir(info.sourceRoot);
 }
 function matchesProof(st,proof){return !!st&&!!proof&&sameIdentity(st,proof)&&!st.isSymbolicLink();}
-async function finalizeVerifiedCopy(item){
+async function finalizeVerifiedCopy(item,options){
  const data=item.copyRecovery;if(!data?.id||!data.root)return;
+ if(data.nativeMove)return require('./native-move').finalizeNativeMove(item,options);
  if(data.directory)return require('./verified-directory').finalizeVerifiedDirectory(item);
  const recorded=await markRecovery(data.id,'history-saved');
  if(data.sourceRoot&&!recorded)return {complete:false,reason:'历史阶段登记失败，原件保留'};

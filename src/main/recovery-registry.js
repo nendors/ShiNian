@@ -161,4 +161,4 @@ function confirmRecoveryCopy(token) {
 function dismissAbsentRecovery(id,protectedRoots){if(!configured)throw Error('恢复登记尚未初始化');return configured.dismissAbsent(id,protectedRoots);}
 function previewEmptyRecovery(id,protectedRoots){if(!configured)throw Error('恢复登记尚未初始化');return configured.previewEmpty(id,protectedRoots);}
 function cleanupEmptyRecovery(id,protectedRoots){if(!configured)throw Error('恢复登记尚未初始化');return configured.cleanupEmpty(id,protectedRoots);}
-module.exports = { dismissAbsentRecovery,previewEmptyRecovery, cleanupEmptyRecovery, RecoveryRegistry, configureRecoveryRegistry, registerRecovery, markRecovery, listRecoveryTransactions, inspectRecoveryTransaction, resolveRecoveryFolder, prepareRecoveryCopy, confirmRecoveryCopy };
+module.exports = { isRecoveryRegistryConfigured:()=>configured!==null,dismissAbsentRecovery,previewEmptyRecovery, cleanupEmptyRecovery, RecoveryRegistry, configureRecoveryRegistry, registerRecovery, markRecovery, listRecoveryTransactions, inspectRecoveryTransaction, resolveRecoveryFolder, prepareRecoveryCopy, confirmRecoveryCopy };
