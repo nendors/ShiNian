@@ -229,6 +229,30 @@ app.whenReady().then(async()=>{
       if((await fs.stat(ignoredFile)).birthtimeMs!==ignoredBirth||await fs.readFile(path.join(ignoredFolder,'nested.txt'),'utf8')!=='folder excluded')throw new Error('Excluded files and folders must remain untouched');
       if(await fs.readFile(changing,'utf8')!=='shared')throw new Error('Unverified source must remain untouched');
     }finally{DuplicateIndex.prototype.check=originalCheck;}
+    // Verify with real original IPC handlers and real file metadata. Simply
+    // opening the manual landing page must not schedule both full list scans;
+    // the optional count check still reaches exactly one of each.
+    const {NameReview}=fromApp('name-review'),{VersionReview}=fromApp('version-review');
+    const nameList=NameReview.prototype.listLive,versionList=VersionReview.prototype.listLive;let nameReads=0,versionReads=0;
+    NameReview.prototype.listLive=async function(...args){nameReads++;return nameList.apply(this,args);};
+    VersionReview.prototype.listLive=async function(...args){versionReads++;return versionList.apply(this,args);};
+    try{
+      await main.webContents.executeJavaScript(`(async()=>{
+        const tick=()=>new Promise(r=>setTimeout(r,25)),wait=async fn=>{const end=Date.now()+8000;do{const v=fn();if(v)return v;await tick();}while(Date.now()<end);throw Error('manual count view missing');};
+        document.querySelector('aside [data-tab="history"]').click();await wait(()=>!document.getElementById('history').classList.contains('hidden'));
+        document.querySelector('aside [data-tab="manual"]').click();await wait(()=>!document.getElementById('manual').classList.contains('hidden'));
+        if(!document.getElementById('manual').textContent.includes('无需先核验数量'))throw Error('manual route must describe fresh destination read');
+        await new Promise(r=>setTimeout(r,250));
+      })()`);
+      if(nameReads||versionReads)throw Error('Landing page automatically scanned candidates '+nameReads+'/'+versionReads);
+      await main.webContents.executeJavaScript(`(async()=>{
+        const panel=document.getElementById('manual'),button=[...panel.querySelectorAll('button')].find(b=>b.textContent==='按需核验数量');
+        if(!button)throw Error('optional summary check absent');button.click();
+        const end=Date.now()+12000;while(Date.now()<end){if(panel.textContent.includes('的核验快照'))return true;await new Promise(r=>setTimeout(r,25));}throw Error('manual optional count not acknowledged');
+      })()`);
+      if(nameReads!==1||versionReads!==1)throw Error('Optional summary repeated or omitted candidate reads '+nameReads+'/'+versionReads);
+      console.log('REAL MANUAL OVERVIEW NO IMPLICIT SCANS PASS');
+    }finally{NameReview.prototype.listLive=nameList;VersionReview.prototype.listLive=versionList;}
     const pendingUi=await main.webContents.executeJavaScript(`(async()=>{
       const tick=()=>new Promise(r=>setTimeout(r,25)),wait=async fn=>{const end=Date.now()+6000;do{const v=fn();if(v)return v;await tick();}while(Date.now()<end);throw Error('pending workbench state missing');};
       document.querySelector('aside [data-tab="manual"]').click();

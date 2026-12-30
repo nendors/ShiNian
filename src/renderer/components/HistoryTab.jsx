@@ -172,7 +172,7 @@ function HistoryItemCard({ h, presence, autoRetry, disposition, onUndo, onRename
   );
 }
 
-function TaskHistoryGroup({ task, query, expandAll, autoRetry, dispositions, onUndo, onUndoTask, onRename, onBatchRename, onRetryVerification, onDeleteExhaustedRetry, onReview }) {
+function TaskHistoryGroup({ task, visible=true, query, expandAll, autoRetry, dispositions, onUndo, onUndoTask, onRename, onBatchRename, onRetryVerification, onDeleteExhaustedRetry, onReview }) {
   const backend=useBackend();
   const [presence,setPresence]=useState({}),[hideMissing,setHideMissing]=useState(true);
   const [expanded, setExpanded] = useState(Boolean(query || expandAll));
@@ -182,10 +182,10 @@ function TaskHistoryGroup({ task, query, expandAll, autoRetry, dispositions, onU
   useEffect(()=>setDetailPage(0),[query,task.id]);
   const pageRows=useMemo(()=>task.visible.slice(safeDetail*50,(safeDetail+1)*50),[task.visible,safeDetail]);
   useEffect(()=>{
-    let active=true;setPresence({});const ids=pageRows.map(h=>h.id).filter(Boolean);
-    if(expanded&&ids.length&&backend.historyPresence)backend.historyPresence(ids).then(r=>{if(active)setPresence(r);}).catch(()=>{});
+    let active=true;setPresence(prev=>Object.keys(prev).length?{}:prev);
+    if(visible&&expanded&&backend.historyPresence){const ids=pageRows.map(h=>h.id).filter(Boolean);if(ids.length)backend.historyPresence(ids).then(r=>{if(active)setPresence(r);}).catch(()=>{});}
     return()=>{active=false;};
-  },[expanded,pageRows,backend]);
+  },[visible,expanded,pageRows,backend]);
   const missingCount=pageRows.filter(h=>presence[h.id]==='missing'&&!h.trashed&&!h.pendingTrash).length;
 
   useEffect(() => {
@@ -255,6 +255,7 @@ function TaskHistoryGroup({ task, query, expandAll, autoRetry, dispositions, onU
 export function HistoryTab({
   state,
   manualMode=false,
+  visible=true,
   onOpenHistory,
   onOpenRecovery,
   pendingStatus,
@@ -294,10 +295,10 @@ export function HistoryTab({
   const [, setTick] = useState(0);
 
   useEffect(() => {
-    if (!taskState?.busy) return;
+    if (!visible||!taskState?.busy) return;
     const timer = setInterval(() => setTick(t => t + 1), 1000);
     return () => clearInterval(timer);
-  }, [taskState?.busy]);
+  }, [visible,taskState?.busy]);
 
   const [historyPage,setHistoryPage]=useState(0);
   const historyLimit = Math.max(50,Math.min(2000,Number(state.historyLimit)||300));
@@ -446,6 +447,7 @@ export function HistoryTab({
             <TaskHistoryGroup
               key={task.id}
               task={task}
+              visible={visible}
               query={trimmedQuery}
               expandAll={expandAll}
               autoRetry={state.autoRetry}

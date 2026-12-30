@@ -6,7 +6,7 @@ import {createLatestReviewReadQueue} from '../../shared/latest-review-read.mjs';
 
 // Keep both existing transactions intact; only their browsing context is shared.
 // Changing mode, scope, filter or scan revision invalidates the child preview.
-export function ReviewWorkbench({tab,state,onNavigate,onSavePreferences,onMessage}){
+function ReviewWorkbenchContent({tab,state,onNavigate,onSavePreferences,onMessage}){
  const backend=useBackend(),[mode,setMode]=useState('suggested'),[query,setQuery]=useState(''),[scope,setScope]=useState('history'),[recursive,setRecursive]=useState(true),[scanInfo,setScanInfo]=useState(null),[scanning,setScanning]=useState(false),[revision,setRevision]=useState(0),[nameBusy,setNameBusy]=useState(false),[versionBusy,setVersionBusy]=useState(false),[error,setError]=useState('');
  const reads=useRef(null);if(!reads.current)reads.current=createLatestReviewReadQueue();
  const active=tab==='names'||tab==='versions',enabled=tab==='versions'?state.versionReviewEnabled!==false:state.nameReviewEnabled!==false,busy=scanning||nameBusy||versionBusy;
@@ -39,3 +39,6 @@ export function ReviewWorkbench({tab,state,onNavigate,onSavePreferences,onMessag
   <VersionReviewTab hidden={tab!=='versions'} state={state} shared={{...shared,onBusy:setVersionBusy}} onRename={file=>related(file,'names')}/>
  </>;
 }
+
+// Normalize inactive tabs in App; preserve browsing state without re-rendering on unrelated navigation.
+export const ReviewWorkbench=React.memo(ReviewWorkbenchContent);

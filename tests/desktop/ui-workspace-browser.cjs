@@ -49,6 +49,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
    await page.evaluate(()=>window.__addAutoWait());
    await page.locator('aside [data-tab="manual"]').click();await page.getByText('自动处理中：1 个待办来源',{exact:true}).waitFor();
    assert.equal(await page.locator('.nav-count').count(),0); // waiting automatic jobs are not manual alerts
+   await page.evaluate(()=>window.__reviewListQueries=[]);
+   await page.locator('aside [data-tab="history"]').click();
+   await page.locator('aside [data-tab="manual"]').click();
+   await page.getByText(/无需先核验数量/).waitFor();
+   await page.waitForTimeout(250);
+   assert.deepEqual(await page.evaluate(()=>window.__reviewListQueries),[]);
+   await page.getByRole('button',{name:'按需核验数量',exact:true}).click();
+   await page.getByText(/的核验快照/).waitFor();
+   assert.deepEqual(await page.evaluate(()=>window.__reviewListQueries),[['names',''],['versions','']]);
+
    // Current workbench groups retry history by source, while preserving actual
    // recovery-only restrictions and the independent complete Activity history.
    await page.evaluate(()=>{window.__addPendingGroup();});

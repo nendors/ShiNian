@@ -36,10 +36,12 @@ export function RulesTab({
   const [filter,setFilter]=useState('all');
   const [page,setPage]=useState(0);
   const pageSize=12;
-  const visibleRules=useMemo(()=>state.rules.map((rule,index)=>({rule,index})).filter(({rule})=>(filter==='all'||(filter==='enabled'&&rule.enabled)||(filter==='disabled'&&!rule.enabled)||(filter==='missing'&&!rule.sources?.length))&&[rule.name,rule.destination,...(rule.sources||[])].join(' ').toLowerCase().includes(query.trim().toLowerCase())),[state.rules,filter,query]);
+  const visibleRules=useMemo(()=>{const needle=query.trim().toLowerCase();return state.rules.map((rule,index)=>({rule,index})).filter(({rule})=>(filter==='all'||(filter==='enabled'&&rule.enabled)||(filter==='disabled'&&!rule.enabled)||(filter==='missing'&&!rule.sources?.length))&&(!needle||[rule.name,rule.destination,...(rule.sources||[])].join(' ').toLowerCase().includes(needle)));},[state.rules,filter,query]);
   const pages=Math.max(1,Math.ceil(visibleRules.length/pageSize));
   const safePage=Math.min(page,pages-1);
-  useEffect(()=>setPage(0),[query,filter]);
+  // Commit the filter and its page reset in one user event, not a second render.
+  const changeQuery=value=>{setQuery(value);setPage(0);};
+  const changeFilter=value=>{setFilter(value);setPage(0);};
   const [scheduleMode, setScheduleMode] = useState(state.schedule?.mode || 'realtime');
   const [scheduleMinutes, setScheduleMinutes] = useState(state.schedule?.minutes || 30);
   const [scheduleTime, setScheduleTime] = useState(state.schedule?.time || '09:00');
@@ -88,8 +90,8 @@ export function RulesTab({
       </article>
 
       <div className="rule-search-bar">
-        <input type="search" aria-label="搜索规则" placeholder="搜索规则名称、来源或去向" value={query} onChange={e=>setQuery(e.target.value)}/>
-        <select aria-label="筛选规则状态" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">全部状态</option><option value="enabled">启用</option><option value="disabled">停用</option><option value="missing">未设置来源</option></select>
+        <input type="search" aria-label="搜索规则" placeholder="搜索规则名称、来源或去向" value={query} onChange={e=>changeQuery(e.target.value)}/>
+        <select aria-label="筛选规则状态" value={filter} onChange={e=>changeFilter(e.target.value)}><option value="all">全部状态</option><option value="enabled">启用</option><option value="disabled">停用</option><option value="missing">未设置来源</option></select>
         <span role="status">{visibleRules.length} / {state.rules.length} 条</span>
       </div>
       <div id="ruleList">

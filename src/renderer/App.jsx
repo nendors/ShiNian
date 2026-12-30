@@ -248,7 +248,7 @@ export function App() {
   };
 
   const manualActive=MANUAL_TABS.includes(tab);
-  const manualNavigate=id=>{if(id==='manual-pending'){setActivityDay('');setHistoryView(v=>({filter:'todo',request:v.request+1}));}setTab(id);};
+  const manualNavigate=useCallback(id=>{if(id==='manual-pending'){setActivityDay('');setHistoryView(v=>({filter:'todo',request:v.request+1}));}setTab(id);},[]);
   const [pageTitle, pageDescription] = PAGES[tab] || PAGES.overview;
   const pendingStatus=useMemo(()=>HistoryModel.pendingOverview(state.history,{autoRetry:state.autoRetry,paused:state.paused}),[state.history,state.autoRetry,state.paused]);
   const pendingCount=pendingStatus.total,manualCount=pendingStatus.manual+pendingStatus.recovery;
@@ -285,10 +285,11 @@ export function App() {
           onTogglePause={()=>act(()=>saveState({paused:!state.paused}))}
         />
   ), [state, taskState, message, activityDay, selectActivityDay, act, backend, handleResults, saveState, handlePreview, previewPending, todayKey]);
+  const rulesVisible=tab==='rules';
   const rulesContent = useMemo(() => (
         <RulesTab
           state={state}
-          visible={tab==='rules'}
+          visible={rulesVisible}
           previewPending={previewPending}
           onNewRule={() => setEditingRule({
             id: crypto.randomUUID(),
@@ -360,12 +361,15 @@ export function App() {
           onPreviewRule={ruleId => handlePreview(ruleId)}
           onRunNow={() => act(async () => handleResults(await backend.scan(false)))}
         />
-  ), [state, tab, previewPending, act, backend, handleResults, saveState, handlePreview]);
-  const pendingView=tab==='manual-pending';
+  ), [state, rulesVisible, previewPending, act, backend, handleResults, saveState, handlePreview]);
+  const pendingView=tab==='manual-pending',historyVisible=tab==='history'||pendingView;
+  const reviewTab=tab==='names'||tab==='versions'?tab:null;
+  const reviewState=useMemo(()=>({nameReviewEnabled:state.nameReviewEnabled,versionReviewEnabled:state.versionReviewEnabled,nameLearning:state.nameLearning,developerMode:state.developerMode}),[state.nameReviewEnabled,state.versionReviewEnabled,state.nameLearning,state.developerMode]);
   const historyContent = useMemo(() => (
         <HistoryTab
           state={state}
           manualMode={pendingView}
+          visible={historyVisible}
           pendingStatus={pendingStatus}
           onOpenRecovery={()=>setTab('recovery')}
           onOpenHistory={()=>{setActivityDay('');setHistoryView(v=>({filter:'todo',request:v.request+1}));setTab('history');}}
@@ -433,7 +437,7 @@ export function App() {
             });
           }}
         />
-  ), [state, pendingView, pendingStatus, taskState, recognition, activityDay, historyView, retryPendingBusy, act, backend, handleResults, todayKey]);
+  ), [state, pendingView, historyVisible, pendingStatus, taskState, recognition, activityDay, historyView, retryPendingBusy, act, backend, handleResults, todayKey]);
   const settingsContent = useMemo(() => (
         <SettingsTab
           state={state}
@@ -534,7 +538,7 @@ export function App() {
           />
         )}
 
-        <ReviewWorkbench tab={tab} state={state} onNavigate={manualNavigate} onSavePreferences={savePreferences} onMessage={setMessage}/>
+        <ReviewWorkbench tab={reviewTab} state={reviewState} onNavigate={manualNavigate} onSavePreferences={savePreferences} onMessage={setMessage}/>
         <RecoveryTab hidden={tab !== 'recovery'} />
 
         <footer className="workspace-footer">
