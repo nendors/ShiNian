@@ -1,12 +1,14 @@
-import React,{useState} from 'react';
+import React,{useRef,useState} from 'react';
 import {useBackend} from '../backend.jsx';
 import {VersionReviewTab} from './VersionReviewTab.jsx';
 import {NameReviewTab} from './NameReviewTab.jsx';
+import {createLatestReviewReadQueue} from '../../shared/latest-review-read.mjs';
 
 // Keep both existing transactions intact; only their browsing context is shared.
 // Changing mode, scope, filter or scan revision invalidates the child preview.
 export function ReviewWorkbench({tab,state,onNavigate,onSavePreferences,onMessage}){
  const backend=useBackend(),[mode,setMode]=useState('suggested'),[query,setQuery]=useState(''),[scope,setScope]=useState('history'),[recursive,setRecursive]=useState(true),[scanInfo,setScanInfo]=useState(null),[scanning,setScanning]=useState(false),[revision,setRevision]=useState(0),[nameBusy,setNameBusy]=useState(false),[versionBusy,setVersionBusy]=useState(false),[error,setError]=useState('');
+ const reads=useRef(null);if(!reads.current)reads.current=createLatestReviewReadQueue();
  const active=tab==='names'||tab==='versions',enabled=tab==='versions'?state.versionReviewEnabled!==false:state.nameReviewEnabled!==false,busy=scanning||nameBusy||versionBusy;
  async function scan(refresh){
   if(busy||!enabled||!active)return;
@@ -16,7 +18,7 @@ export function ReviewWorkbench({tab,state,onNavigate,onSavePreferences,onMessag
   finally{setScanning(false);}
  }
  function related(file,targetMode){if(targetMode==='names')setMode('all');setQuery(file);onNavigate(targetMode);}
- const shared={query,scope,revision,scanning,mode,setMode,onScanInfo:setScanInfo,onChanged:()=>setRevision(n=>n+1)};
+ const shared={query,scope,revision,reads:reads.current,scanning,mode,setMode,onScanInfo:setScanInfo,onChanged:()=>setRevision(n=>n+1)};
  return <>
   {active&&<div className="panel review-workbench-controls">
    <div className="review-workbench-modes" aria-label="文件整理方式">

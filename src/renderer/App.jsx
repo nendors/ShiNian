@@ -361,9 +361,14 @@ export function App() {
           onRunNow={() => act(async () => handleResults(await backend.scan(false)))}
         />
   ), [state, tab, previewPending, act, backend, handleResults, saveState, handlePreview]);
+  const pendingView=tab==='manual-pending';
   const historyContent = useMemo(() => (
         <HistoryTab
           state={state}
+          manualMode={pendingView}
+          pendingStatus={pendingStatus}
+          onOpenRecovery={()=>setTab('recovery')}
+          onOpenHistory={()=>{setActivityDay('');setHistoryView(v=>({filter:'todo',request:v.request+1}));setTab('history');}}
           taskState={taskState}
           recognition={recognition}
           activityDay={activityDay}
@@ -428,7 +433,7 @@ export function App() {
             });
           }}
         />
-  ), [state, taskState, recognition, activityDay, historyView, retryPendingBusy, act, backend, handleResults, todayKey]);
+  ), [state, pendingView, pendingStatus, taskState, recognition, activityDay, historyView, retryPendingBusy, act, backend, handleResults, todayKey]);
   const settingsContent = useMemo(() => (
         <SettingsTab
           state={state}

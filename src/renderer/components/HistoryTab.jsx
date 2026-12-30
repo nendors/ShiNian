@@ -3,6 +3,7 @@ import { useBackend } from '../backend.jsx';
 import { RuleEvidence } from './RuleEvidence.jsx';
 import HistoryModel from '../../shared/task-history.js';
 import RenameCandidates from '../../shared/rename-candidates.js';
+const PendingSources=React.lazy(()=>import('./PendingSources.jsx').then(m=>({default:m.PendingSources})));
 
 function HistoryItemCard({ h, presence, autoRetry, disposition, onUndo, onRename, onRetryVerification, onDeleteExhaustedRetry, onReview }) {
   const backend = useBackend();
@@ -253,6 +254,10 @@ function TaskHistoryGroup({ task, query, expandAll, autoRetry, dispositions, onU
 
 export function HistoryTab({
   state,
+  manualMode=false,
+  onOpenHistory,
+  onOpenRecovery,
+  pendingStatus,
   taskState,
   recognition,
   activityDay,
@@ -297,12 +302,11 @@ export function HistoryTab({
   const [historyPage,setHistoryPage]=useState(0);
   const historyLimit = Math.max(50,Math.min(2000,Number(state.historyLimit)||300));
   useEffect(()=>setHistoryPage(0),[filter,query,activityDay,historyLimit]);
-  const repeatedCount=useMemo(()=>{const seen=new Set();return state.history.filter(h=>HistoryModel.isPending(h)&&h.source&&!seen.has(h.source)&&seen.add(h.source)).filter(h=>Number(h.retryAttempts||0)>=3).length;},[state.history]);
-  const pendingStatus=useMemo(()=>HistoryModel.pendingOverview(state.history,{autoRetry:state.autoRetry,paused:state.paused}),[state.history,state.autoRetry,state.paused]);
+  const repeatedCount=useMemo(()=>pendingStatus.sources.filter(row=>row.phase!=='recovery'&&Number(row.latest.retryAttempts||0)>=3).length,[pendingStatus]);
   const pendingCount=pendingStatus.total;
   const retryActive = retryPendingBusy || Boolean(taskState?.tasks?.some(t => t.label === '重新处理待办'));
   const trimmedQuery = query.trim();
-  const tasks = useMemo(()=>HistoryModel.group(state.history, filter, trimmedQuery, activityDay),[state.history,filter,trimmedQuery,activityDay]);
+  const tasks = useMemo(()=>manualMode?[]:HistoryModel.group(state.history, filter, trimmedQuery, activityDay),[manualMode,state.history,filter,trimmedQuery,activityDay]);
   const pageSize=Math.min(100,historyLimit);
   const pageCount=Math.max(1,Math.ceil(tasks.length/pageSize));
   const safePage=Math.min(historyPage,pageCount-1);
@@ -368,8 +372,8 @@ export function HistoryTab({
 
       <div className="section-head">
         <div>
-          <h2>整理结果与待办</h2>
-          <p>{`按任务汇总，展开查看文件明细；长期保留全部已保存历史；按任务与文件分页展示。`}</p>
+          <h2>{manualMode?'处理当前待办':'整理结果与待办'}</h2>
+          <p>{manualMode?'按来源汇总当前未处理状态，批量操作保留文件与历史；未确认恢复事务不会被关闭。':'按任务汇总，展开查看文件明细；长期保留全部已保存历史；按任务与文件分页展示。'}</p>
         </div>
         <div className="actions pending-batch-actions"><button disabled={closingAll||closingMissing||closingRepeated||retryActive||!pendingStatus.closable} onClick={closeAll}>{closingAll?'正在关闭…':'一键关闭全部待办'}</button>
         <button disabled={closingAll||closingMissing||closingRepeated||retryActive||!pendingStatus.closable} onClick={closeMissing}>{closingMissing?'核验中…':'仅清理失效待办'}</button>{state.developerMode&&<button disabled={closingAll||closingMissing||closingRepeated||retryActive||!repeatedCount} onClick={closeRepeated}>{closingRepeated?'关闭中…':'仅关闭三次失败（'+repeatedCount+'）'}</button>}</div>
@@ -380,6 +384,7 @@ export function HistoryTab({
 
       <p className="muted" role="status">自动等待 {pendingStatus.automatic} · 需人工 {pendingStatus.manual} · 需恢复核验 {pendingStatus.recovery}。有文件修订证据、已明确关闭且未变化的待办不会重复进入自动整理。</p>
       {missingNotice&&<p role="status">{missingNotice}</p>}
+      {manualMode?<React.Suspense fallback={<p role="status">正在打开当前待办…</p>}><PendingSources summary={pendingStatus} paused={state.paused} disabled={closingAll||closingMissing||closingRepeated||retryActive||!!taskState?.busy} onRetry={onRetryVerification} onClose={onDeleteExhaustedRetry} onReview={onReview} onRecovery={onOpenRecovery} onHistory={onOpenHistory}/></React.Suspense>:<>
       <div className="history-toolbar">
         <div className="filter-pills" role="tablist" aria-label="快捷状态筛选">
           {[
@@ -457,6 +462,7 @@ export function HistoryTab({
         )}
       </div>
       {pageCount>1 && <div className="preview-pager"><button disabled={safePage===0} onClick={()=>setHistoryPage(safePage-1)}>上一页</button><span>{safePage+1} / {pageCount} · {tasks.length} 个任务</span><button disabled={safePage+1>=pageCount} onClick={()=>setHistoryPage(safePage+1)}>下一页</button></div>}
+      </>}
     </>
   );
 }

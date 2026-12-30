@@ -8,12 +8,21 @@
   function pendingOverview(history,{autoRetry=true,paused=false,key=pendingKey}={}){
     const grouped=new Map();
     for(const item of history)if(item.source&&(isPending(item)||openRecovery(item))){const k=key(item.source);if(!grouped.has(k))grouped.set(k,[]);grouped.get(k).push(item);}
-    const result={total:grouped.size,automatic:0,manual:0,recovery:0,retryable:0,closable:0,dispositions:new Map()};
+    const result={total:grouped.size,automatic:0,manual:0,recovery:0,retryable:0,closable:0,dispositions:new Map(),sources:[]};
     for(const [k,rows] of grouped){const h=rows[0];let phase;
       if(rows.some(openRecovery))phase='recovery';
       else if(autoRetry!==false&&h.verificationPending&&!h.retryExhausted&&Number.isFinite(h.retryAfter))phase='automatic';
       else phase='manual';
       result[phase]++;result.dispositions.set(k,phase);
+      // One current task per source; any older unresolved recovery overrides
+      // a newer retry. Keep historical rows available in Activity History.
+      const representative=phase==='recovery'?rows.find(openRecovery):h;
+      result.sources.push({key:k,phase,latest:h,representative,recordCount:rows.length,
+        recoveryCount:rows.filter(openRecovery).length,
+        retryable:phase!=='recovery'&&Boolean(h.verificationPending),
+        batchRetryable:phase!=='recovery'&&Boolean(h.verificationPending)&&Number(h.retryAttempts||0)<3,
+        canClose:phase!=='recovery'&&canDeleteRetry(h),
+        duplicateReview:phase!=='recovery'&&Boolean(h.duplicates?.length&&h.skipped&&!h.resolvedAt)});
       if(phase!=='recovery'){result.closable++;if(h.verificationPending&&Number(h.retryAttempts||0)<3)result.retryable++;}
     }
     return result;

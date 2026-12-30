@@ -3,19 +3,19 @@ import {useBackend} from '../backend.jsx';
 import {PdfPasswordPanel} from './PdfPasswordPanel.jsx';
 
 export function NameReviewTab({hidden,state,onSavePreferences,onMessage,shared,onRelated}){
- const {query,scope,revision,scanning,onScanInfo,onBusy,mode,setMode,onChanged}=shared; const backend=useBackend(),[offset,setOffset]=useState(0),[list,setList]=useState(null),[selected,setSelected]=useState(null),[preview,setPreview]=useState(null),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[learn,setLearn]=useState(true),[recorded,setRecorded]=useState(null),[statusBusy,setStatusBusy]=useState(false),[collision,setCollision]=useState(null),[learningSaving,setLearningSaving]=useState(false);
+ const {query,scope,revision,reads,scanning,onScanInfo,onBusy,mode,setMode,onChanged}=shared; const backend=useBackend(),[offset,setOffset]=useState(0),[list,setList]=useState(null),[selected,setSelected]=useState(null),[preview,setPreview]=useState(null),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[learn,setLearn]=useState(true),[recorded,setRecorded]=useState(null),[statusBusy,setStatusBusy]=useState(false),[collision,setCollision]=useState(null),[learningSaving,setLearningSaving]=useState(false);
  const listSeq=useRef(0),context=useRef(0),opBusy=useRef(false),statusSeq=useRef(0);
  const enabled=state.nameReviewEnabled!==false;
  function invalidate(){context.current++;statusSeq.current++;setSelected(null);setPreview(null);setCollision(null);setDraft('');setRecorded(null);setStatusBusy(false);setError('');}
  const load=async(off=offset,q=query,m=mode,s=scope)=>{
    const seq=++listSeq.current,epoch=context.current;statusSeq.current++;setRecorded(null);setStatusBusy(false);
-   try{const r=await backend.nameReviewList({query:q,mode:m,scope:s,offset:off,limit:30});if(seq===listSeq.current&&epoch===context.current){setList(r);setOffset(r.offset??off);onScanInfo(r.scanInfo||null);}}
+   try{const current=()=>seq===listSeq.current&&epoch===context.current;const r=await reads.submit(()=>backend.nameReviewList({query:q,mode:m,scope:s,offset:off,limit:30}),current);if(r&&current()){setList(r);setOffset(r.offset??off);onScanInfo(r.scanInfo||null);}}
    catch(e){if(seq===listSeq.current&&epoch===context.current)setError(e.message);}
  };
  // Do not let a stale candidate or token survive a new list context, a
  // disabled feature or leaving the review. Keep the actual confirmed
  // transaction running; never retry it implicitly.
- useLayoutEffect(()=>{listSeq.current++;invalidate();setList(null);setOffset(0);if(!hidden&&!scanning)load(0,query,mode,scope);return()=>{listSeq.current++;context.current++;statusSeq.current++;};},[hidden,query,mode,scope,enabled,state.nameLearning,backend,revision,scanning]);
+ useLayoutEffect(()=>{listSeq.current++;invalidate();setList(null);setOffset(0);const timer=!hidden&&!scanning?setTimeout(()=>load(0,query,mode,scope),180):null;return()=>{clearTimeout(timer);listSeq.current++;context.current++;statusSeq.current++;};},[hidden,query,mode,scope,enabled,state.nameLearning,backend,revision,scanning]);
  useLayoutEffect(()=>{onBusy(busy||statusBusy);},[busy,statusBusy,onBusy]);
  const reload=(off=offset)=>{if(hidden||opBusy.current)return;invalidate();setList(null);setOffset(off);return load(off);};
  async function operation(task,apply,{confirmed=false}={}){
@@ -82,7 +82,7 @@ export function NameReviewTab({hidden,state,onSavePreferences,onMessage,shared,o
       <p role="status">{list?.total??'—'} 个符合条件的文件</p>{Boolean(list?.missingCount||list?.unknownCount)&&<p role="status">已隐藏 {list.missingCount||0} 个当前不存在的文件；{list.unknownCount||0} 个暂不可核实，仍保留记录。</p>}
       <div className="actions" hidden={!state.developerMode}><button aria-label="只读检查本页文件状态" disabled={busy||statusBusy||!list?.items?.length} onClick={checkStatus}>{statusBusy?'正在检查…':'查看本页规则状态'}</button></div>
       {recorded&&<p role="status">快照：{new Date(recorded.checkedAt).toLocaleTimeString()}。仅读取已记录的文件身份与规则历史；不读取正文，历史成功不代表当前内容已验收。</p>}
-      {!list?.items?.length&&<p className="empty">暂无符合条件的文件；可选择本地目录进行扫描。</p>}
+      {!list&&!error&&<p role="status" className="empty">正在核验候选列表（仅文件状态）…</p>}{list&&!list.items?.length&&<p className="empty">暂无符合条件的文件；可选择本地目录进行扫描。</p>}
       {list?.items?.map(item=>{const r=recorded?.rows?.find(x=>x.id===item.id),last=r?.successes?.[0],label={unknown:'状态未知',blocked:'有未完成事务',observed:'已观察，尚无成功记录','no-record':'无该身份记录','historical-success':'历史成功记录'}[r?.status];return <div key={item.id}><button type="button" className={`name-candidate ${selected?.id===item.id?'selected':''}`} disabled={busy||statusBusy||state.nameReviewEnabled===false||item.directory} onClick={()=>select(item)}><strong>{item.name}</strong><span>{item.reason}{item.scan?' · 未归档文件':''}{item.directory?' · 文件夹请使用批量改名':''}</span><small title={item.file}>{item.file}</small>{r&&<small>{label}{r.reason?' · '+r.reason:''}{last?' · '+(last.rule_name||last.rule_id)+' '+new Date(last.last_success).toLocaleString():''}{r.observed?' · 首次观察 '+new Date(r.observed.first_seen).toLocaleString():''}</small>}</button>{r?.status==='blocked'&&<div className="recovery-warning" role="status">{r.pending.map(x=><div key={x.id}>{x.kind==='copy'?'复制':'改名'} · {x.phase==='failed'?'失败待核验':'登记未完成'} · {new Date(x.updated_at).toLocaleString()}</div>)}{r.pendingTruncated&&<small>另有登记，请查看恢复中心。</small>}</div>}</div>})}
       {list&&<div className="preview-pager"><button disabled={busy||offset<=0} onClick={()=>reload(Math.max(0,offset-30))}>上一页</button><span>{Math.floor(offset/30)+1} / {Math.max(1,Math.ceil(list.total/30))}</span><button disabled={busy||list.nextOffset==null} onClick={()=>reload(list.nextOffset)}>下一页</button></div>}
     </article>

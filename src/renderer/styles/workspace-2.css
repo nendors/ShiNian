@@ -203,3 +203,10 @@ html dialog#recoveryDetailDialog[open]{display:flex;flex-direction:column;width:
 .version-advice p{margin:4px 0 0;font-size:12px}
 
 .name-learned-label{font-size:11px;color:var(--ui-accent);font-weight:600;overflow-wrap:anywhere}
+
+.pending-sources{min-width:0;display:grid;gap:8px}
+.pending-source-card{min-width:0;border-top:1px solid var(--border);padding:10px 0;overflow-wrap:anywhere}
+.pending-source-card .row{flex-wrap:wrap;gap:8px}
+.pending-source-card strong{min-width:0;overflow-wrap:anywhere}
+.pending-source-card p,.pending-source-card small{overflow-wrap:anywhere}
+.pending-sources .filter-pills{flex-wrap:wrap}

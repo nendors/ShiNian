@@ -2,13 +2,13 @@ import React,{useState,useLayoutEffect,useRef} from 'react';
 import {useBackend} from '../backend.jsx';
 const size=n=>n>=1048576?(n/1048576).toFixed(2)+' MB':Math.round(n/1024)+' KB';
 function VersionReviewTabContent({hidden,state,shared,onRename}){
- const {query,scope,revision,scanning,onScanInfo,onBusy,onChanged}=shared; const backend=useBackend(),[crossDirectory,setCrossDirectory]=useState(false),[notice,setNotice]=useState(''),[list,setList]=useState(null),[selected,setSelected]=useState(null),[ids,setIds]=useState([]),[result,setResult]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const {query,scope,revision,reads,scanning,onScanInfo,onBusy,onChanged}=shared; const backend=useBackend(),[crossDirectory,setCrossDirectory]=useState(false),[notice,setNotice]=useState(''),[list,setList]=useState(null),[selected,setSelected]=useState(null),[ids,setIds]=useState([]),[result,setResult]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const seq=useRef(0),context=useRef(0),operationBusy=useRef(false);
  const enabled=state.versionReviewEnabled!==false;
  function clearSelection(){context.current++;setSelected(null);setIds([]);setResult(null);setError('');}
  async function load(offset=0,s=scope,c=crossDirectory){
   const id=++seq.current,epoch=context.current;
-  try{const r=await backend.versionReviewList({query,offset,limit:20,scope:s,crossDirectory:c});if(id===seq.current&&epoch===context.current){setList(r);onScanInfo(r.scanInfo||null);}}
+  try{const current=()=>id===seq.current&&epoch===context.current;const r=await reads.submit(()=>backend.versionReviewList({query,offset,limit:20,scope:s,crossDirectory:c}),current);if(r&&current()){setList(r);onScanInfo(r.scanInfo||null);}}
   catch(e){if(id===seq.current&&epoch===context.current)setError(e.message);}
  }
  function reload(offset=0){if(hidden||operationBusy.current||!enabled)return;clearSelection();setList(null);return load(offset);}
@@ -16,8 +16,8 @@ function VersionReviewTabContent({hidden,state,shared,onRename}){
  // next paint; a late compare/plan must never reappear in a different review.
  useLayoutEffect(()=>{
   seq.current++;clearSelection();setList(null);
-  if(!hidden&&enabled&&!scanning)load(0);
-  return ()=>{seq.current++;context.current++;};
+  const timer=!hidden&&enabled&&!scanning?setTimeout(()=>load(0),180):null;
+  return ()=>{clearTimeout(timer);seq.current++;context.current++;};
  },[hidden,query,scope,crossDirectory,enabled,backend,revision,scanning]);
  useLayoutEffect(()=>{onBusy(busy);},[busy,onBusy]);
  const pick=group=>{if(hidden||operationBusy.current||!enabled)return;context.current++;setSelected(group);setIds(group.items.slice(0,2).map(x=>x.id));setResult(null);setError('');};
@@ -54,7 +54,7 @@ function VersionReviewTabContent({hidden,state,shared,onRename}){
   {notice&&<p role="status">{notice}</p>}
   <div className="name-review-grid"><article className="panel version-review-list">
     <label className="check"><input type="checkbox" checked={crossDirectory} disabled={busy||scanning||!enabled} onChange={e=>setCrossDirectory(e.target.checked)}/> 跨目录同基名版本线索</label><p role="status">{list?.total??'—'} 组{crossDirectory?'跨目录':'同目录'}疑似版本</p>{Boolean(list?.missingCount||list?.unknownCount)&&<p role="status">已排除 {list.missingCount||0} 个当前不存在的文件；{list.unknownCount||0} 个暂不可核实，仍保留记录。</p>}
-    {!list?.groups?.length&&<p className="empty">暂无疑似版本组；命名线索并不等于同一内容。</p>}
+    {!list&&!error&&enabled&&<p role="status" className="empty">正在核验候选列表（仅文件状态）…</p>}{list&&!list.groups?.length&&<p className="empty">暂无疑似版本组；命名线索并不等于同一内容。</p>}
     {list?.groups?.map(g=><button type="button" key={g.key} disabled={busy||!enabled} className={`name-candidate ${selected?.key===g.key?'selected':''}`} onClick={()=>pick(g)}><strong>{g.baseName} · {g.candidateCount||g.items.length} 个候选</strong><small>{g.folder}</small></button>)}
     {list&&<div className="preview-pager"><button disabled={!list.offset||busy||!enabled} onClick={()=>reload(Math.max(0,list.offset-20))}>上一页</button><button disabled={list.nextOffset==null||busy||!enabled} onClick={()=>reload(list.nextOffset)}>下一页</button></div>}
    </article><article className="panel">

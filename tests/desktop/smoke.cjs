@@ -229,6 +229,22 @@ app.whenReady().then(async()=>{
       if((await fs.stat(ignoredFile)).birthtimeMs!==ignoredBirth||await fs.readFile(path.join(ignoredFolder,'nested.txt'),'utf8')!=='folder excluded')throw new Error('Excluded files and folders must remain untouched');
       if(await fs.readFile(changing,'utf8')!=='shared')throw new Error('Unverified source must remain untouched');
     }finally{DuplicateIndex.prototype.check=originalCheck;}
+    const pendingUi=await main.webContents.executeJavaScript(`(async()=>{
+      const tick=()=>new Promise(r=>setTimeout(r,25)),wait=async fn=>{const end=Date.now()+6000;do{const v=fn();if(v)return v;await tick();}while(Date.now()<end);throw Error('pending workbench state missing');};
+      document.querySelector('aside [data-tab="manual"]').click();
+      (await wait(()=>document.querySelector('.manual-review-nav [data-tab="manual-pending"]'))).click();
+      const panel=await wait(()=>document.querySelector('.pending-sources'));
+      const all=[...panel.querySelectorAll('.filter-pills button')].find(b=>b.textContent.startsWith('全部'));
+      if(!all)throw Error('current source filters absent');all.click();
+      const source=${JSON.stringify(changing)};
+      await wait(()=>[...panel.querySelectorAll('.pending-source-card small[title]')].some(x=>x.title===source));
+      const matching=[...panel.querySelectorAll('.pending-source-card')].filter(card=>card.querySelector('small[title]')?.title===source);
+      if(matching.length!==1)throw Error('pending source duplicated');
+      const history=[...panel.querySelectorAll('button')].find(b=>b.textContent==='查看完整历史');history.click();await wait(()=>document.querySelector('#historyList')?.getClientRects().length);
+      return true;
+    })()`);
+    if(!pendingUi)throw Error('Real pending source view failed');
+    console.log('REAL PENDING SOURCE WORKBENCH PASS');
     const checkBeforeRetry=DuplicateIndex.prototype.check;let releaseRetry;const retryGate=new Promise(resolve=>{releaseRetry=resolve;});let retryChecks=0;
     DuplicateIndex.prototype.check=async function(...args){retryChecks++;await retryGate;return checkBeforeRetry.apply(this,args);};
     try{

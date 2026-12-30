@@ -51,3 +51,26 @@ test('pending overview separates waiting automatic jobs from genuinely manual an
  assert.equal(h.matches(rows[3],'todo'),true);assert.equal(h.matches(rows[4],'todo'),true);
  assert.equal(h.matches(rows[5],'todo'),false);
 });
+
+test('one current source card preserves latest evidence and prioritizes older unresolved recovery over ordinary retry',()=>{
+ const h=require('../../src/shared/task-history');
+ const rows=[
+  {id:'new',source:'C:/Inbox/A.txt',verificationPending:true,retryAfter:1,retryAttempts:1},
+  {id:'older',source:'c:\\inbox\\a.txt',verificationPending:true,retryExhausted:true,retryAttempts:5},
+  {id:'recovery',source:'C:/Inbox/A.txt',pendingRecycle:['original']},
+  {id:'manual',source:'C:/Inbox/B.txt',verificationPending:true,retryExhausted:true,retryAttempts:5},
+  {id:'dup',source:'C:/Inbox/C.txt',duplicates:[{}],skipped:'重复'},
+  {id:'waiting',source:'C:/Inbox/D.txt',verificationPending:true,retryAfter:1},
+  {id:'resolved',source:'C:/Inbox/E.txt',verificationPending:true,resolvedAt:'closed'}
+ ];
+ const before=structuredClone(rows),s=h.pendingOverview(rows);
+ assert.equal(s.sources.length,4);
+ const [r,m,d,w]=s.sources;
+ assert.equal(r.phase,'recovery');assert.equal(r.latest.id,'new');assert.equal(r.representative.id,'recovery');assert.equal(r.recordCount,3);assert.equal(r.recoveryCount,1);
+ assert.equal(r.retryable,false);assert.equal(r.batchRetryable,false);assert.equal(r.canClose,false);assert.equal(r.duplicateReview,false);
+ assert.equal(m.phase,'manual');assert.equal(m.canClose,true);assert.equal(m.retryable,true);assert.equal(m.batchRetryable,false);
+ assert.equal(d.duplicateReview,true);assert.equal(d.retryable,false);
+ assert.equal(w.phase,'automatic');assert.equal(w.batchRetryable,true);
+ assert.equal(h.pendingOverview(rows,{autoRetry:false}).sources[3].phase,'manual');
+ assert.deepEqual(rows,before);assert.equal(h.group(rows,'all')[0].visible.length,7);
+});
