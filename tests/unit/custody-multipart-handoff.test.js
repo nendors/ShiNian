@@ -155,3 +155,48 @@ test('recovery UI offers multipart roles in order and requires separate total co
  assert.equal((await f.registry.previewEmpty(f.id)).eligible,true);
  const cleaned=await f.registry.cleanupEmpty(f.id);assert.equal(cleaned.removed.length,2);assert.equal(await read(c.file),'original historical bytes');assert.equal(await read(q.file),'changed current original');assert.equal(await read(f.target),'original historical bytes');assert.equal(reservation(f),0);
 });
+
+// Actual production v1/v3, no synthetic native mock. Windows requires a
+// genuinely distinct writable existing volume; never mount a test disk.
+function secondWindowsVolume(){
+ if(process.platform!=='win32')return null;
+ try{const F=require('node:fs'),a=F.statSync(os.tmpdir(),{bigint:true}),b=F.statSync(process.cwd(),{bigint:true});return a.dev!==b.dev&&b.isDirectory()?process.cwd():null;}catch{return null;}
+}
+const crossProduction=process.env.HAZEL_CROSS_VOLUME_TEST_ROOT||secondWindowsVolume();
+async function productionMultipart(t){
+ const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'shinian-multipart-production-'))),out=crossProduction?await fs.mkdtemp(path.join(crossProduction,'shinian-multipart-production-')):path.join(root,'output');
+ t.after(async()=>{await fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});if(crossProduction)await fs.rm(out,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
+ const source=path.join(root,'input','source.txt'),target=path.join(out,'target.txt'),directory=path.join(root,'retention'),registryDir=path.join(root,'registry');
+ for(const folder of [path.dirname(source),out,directory])await fs.mkdir(folder,{recursive:true});
+ await fs.writeFile(source,'historical fixture');const registry=configureRecoveryRegistry(registryDir);
+ const item=await execute({source,target,action:'move',conflictPolicy:'skip',...(process.platform==='win32'?{}:{allowFastMove:false})},null,null,()=>{},null,null,false,{protectedRoots:()=>[]});
+ const d=item.copyRecovery;assert.equal(d.custodyVersion||d.custodyMove,process.platform==='win32'?3:1);assert.ok(d.multipartBinding);
+ const h=await fs.open(path.join(root,'history.json'),'wx');try{await h.writeFile(JSON.stringify(item));await h.sync();}finally{await h.close();}
+ assert.equal((await finalizeVerifiedCopy(item)).custodyRetained,true);
+ return {root,source,target,directory,registryDir,registry,item,id:d.id,custody:d.custody,quarantined:d.quarantined};
+}
+const nativeMultipart={skip:!['linux','darwin','win32'].includes(process.platform)||process.platform==='win32'&&!crossProduction};
+test('actual production platform multipart two explicit roles and total receipt retain independent history/current bytes, capacity only released at total',nativeMultipart,async t=>{
+ const f=await productionMultipart(t),actionC={kind:'part',role:'custody'},actionQ={kind:'part',role:'quarantined'},actionTotal={kind:'total'};
+ assert.equal(reservation(f),1);await assert.rejects(f.registry.prepareCustodyAction(f.id,f.directory,actionQ));
+ const oldC=await fs.stat(f.custody,{bigint:true}),p=await f.registry.prepareCustodyAction(f.id,f.directory,actionC);
+ assert.equal(p.historicalStatus,'historical-content-matches');await assert.rejects(f.registry.confirmCustodyAction(p.token,actionC,false,p.historicalStatus));
+ const next=await f.registry.prepareCustodyAction(f.id,f.directory,actionC),c=await f.registry.confirmCustodyAction(next.token,actionC,true,next.historicalStatus);
+ assert.equal(c.capacityReleased,false);assert.equal(reservation(f),1);assert.equal((await fs.stat(c.file,{bigint:true})).ino,oldC.ino);assert.equal(await read(c.file),'historical fixture');
+ await fs.writeFile(f.quarantined,'current isolated fixture');const oldQ=await fs.stat(f.quarantined,{bigint:true}),qPlan=await f.registry.prepareCustodyAction(f.id,f.directory,actionQ);
+ assert.equal(qPlan.historicalStatus,'current-bytes-only');const q=await f.registry.confirmCustodyAction(qPlan.token,actionQ,true,qPlan.historicalStatus);
+ assert.equal(q.capacityReleased,false);assert.equal(reservation(f),1);assert.equal((await fs.stat(q.file,{bigint:true})).ino,oldQ.ino);
+ const combined=await f.registry.prepareCustodyAction(f.id,f.directory,actionTotal);assert.equal(combined.noMove,true);assert.equal(combined.noDelete,true);
+ const total=await f.registry.confirmCustodyAction(combined.token,actionTotal,true,statusMap(combined));assert.equal(total.capacityReleased,true);assert.equal(reservation(f),0);assert.equal(total.completeCleanup,false);
+ assert.notEqual((await fs.stat(c.file,{bigint:true})).ino,(await fs.stat(q.file,{bigint:true})).ino);assert.equal(await read(c.file),'historical fixture');assert.equal(await read(q.file),'current isolated fixture');assert.equal(await read(f.target),'historical fixture');await assert.rejects(fs.access(f.custody));await assert.rejects(fs.access(f.quarantined));
+ await assert.rejects(f.registry.confirmCustodyAction(combined.token,actionTotal,true,statusMap(combined)));
+});
+test('actual Windows multipart total marker acknowledgment loss yields only receipt confirmation, never re-moves or releases twice',{skip:process.platform!=='win32'||!crossProduction},async t=>{
+ const f=await productionMultipart(t),c=await movePart(f,'custody'),q=await movePart(f,'quarantined'),parts=require('../../src/main/custody-multipart-handoff'),windows=require('../../src/main/windows-retained-io'),write=windows.writeMarker;
+ const p=await parts.prepareTotal(f.registryDir,{id:f.id,directory:f.directory});
+ t.mock.method(windows,'writeMarker',async(file,...args)=>{await write(file,...args);if(file.endsWith('.handoff-total-receipt.json'))throw Error('lost total marker response');});
+ await assert.rejects(parts.confirmTotal(f.registryDir,p),/lost total marker response/);t.mock.restoreAll();
+ const receipt=path.join(f.registryDir,f.id+'.handoff-total-receipt.json'),body=await read(receipt),before=await fs.stat(receipt,{bigint:true});assert.equal(reservation(f),1);
+ const reopened=configureRecoveryRegistry(f.registryDir),next=await reopened.prepareCustodyTotal(f.id,f.directory),done=await reopened.confirmCustodyTotal(next.token,true,statusMap(next));
+ assert.equal(done.capacityReleased,true);assert.equal(reservation(f),0);assert.equal(await read(receipt),body);assert.equal((await fs.stat(receipt,{bigint:true})).ino,before.ino);assert.equal(await read(c.file),'historical fixture');assert.equal(await read(q.file),'historical fixture');assert.equal(await read(f.target),'historical fixture');
+});

@@ -86,3 +86,15 @@ test('actual Windows regular-file handoff refuses replaced source and target par
   await assert.rejects(fs.access(target));
  }
 });
+
+test('production Windows native organizer adapter converts exact checkedParent stats without replacing the original ancestor identity',()=>{
+ const {windowsBoundPlan}=require('../../src/main/native-move');
+ for(let i=0;i<24;i++){
+  const f=fixturePayload(i),raw=(p,kind)=>({dev:Number(p.devExact),ino:Number(p.inoExact),size:12,mtimeMs:123,ctimeMs:123,devExact:p.devExact,inoExact:p.inoExact,sizeExact:'12',mtimeNsExact:p.birthtimeNsExact,ctimeNsExact:p.birthtimeNsExact,birthtimeNsExact:p.birthtimeNsExact,isDirectory:()=>kind==='directory',isFile:()=>kind==='file',isSymbolicLink:()=>false});
+  const a=f.sourceAncestorChain.map(x=>({dir:x.dir,st:raw(x.st,'directory')})),b=f.targetAncestorChain.map(x=>({dir:x.dir,st:raw(x.st,'directory')})),source=raw(f.rootProof,'file');
+  const plan=windowsBoundPlan(f.source,f.target,a,b,source),payload=native.movePayload(plan,false,'file');
+  assert.equal(payload.object.kind,'file');assert.equal(payload.object.ino,source.inoExact);
+  assert.deepEqual(payload.sourceChain.map(x=>x.ino),a.map(x=>x.st.inoExact));assert.deepEqual(payload.targetChain.map(x=>x.ino),b.map(x=>x.st.inoExact));
+  assert.equal(plan.sourceAncestorChain.at(-1).st.birthtimeNsExact,a.at(-1).st.birthtimeNsExact);
+ }
+});

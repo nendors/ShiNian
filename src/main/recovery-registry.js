@@ -140,7 +140,7 @@ class RecoveryRegistry {
   }
   async prepareCustodyHandoff(id,directory,protectedRoots=[]){
     if(!UUID.test(id)||!absolute(directory))throw Error('无效保管移交请求');
-    const plan=await runReader(this.folder,{type:'handoff-prepare',id,directory,protectedRoots},{inactivityMs:30000,totalMs:10*60*1000}),token=randomUUID(),now=Date.now();
+    const plan=await runReader(this.folder,{type:'handoff-prepare',id,directory,protectedRoots},{inactivityMs:process.platform==='win32'?120000:30000,totalMs:10*60*1000}),token=randomUUID(),now=Date.now();
     for(const [k,v] of this.pendingHandoffs)if(v.expires<=now)this.pendingHandoffs.delete(k);
     if(this.pendingHandoffs.size>=16)this.pendingHandoffs.delete(this.pendingHandoffs.keys().next().value);
     this.pendingHandoffs.set(token,{kind:'initial',plan,expires:now+5*60*1000});
@@ -150,11 +150,11 @@ class RecoveryRegistry {
     if(!UUID.test(token)||confirmed!==true)throw Error('必须明确确认独立保管移交，不删除文件');
     const pending=this.pendingHandoffs.get(token);this.pendingHandoffs.delete(token);
     if(!pending||pending.kind!=='initial'||pending.expires<=Date.now())throw Error('保管移交预检已失效，禁止重复执行');
-    return runReader(this.folder,{type:'handoff-confirm',plan:pending.plan,protectedRoots:[...pending.plan.protectedRoots,...protectedRoots]},{inactivityMs:30000,totalMs:10*60*1000});
+    return runReader(this.folder,{type:'handoff-confirm',plan:pending.plan,protectedRoots:[...pending.plan.protectedRoots,...protectedRoots]},{inactivityMs:process.platform==='win32'?120000:30000,totalMs:10*60*1000});
   }
   async prepareCustodyHandoffResume(id,directory,protectedRoots=[]){
     if(!UUID.test(id)||!absolute(directory))throw Error('无效保管续办请求');
-    const plan=await runReader(this.folder,{type:'handoff-resume-prepare',id,directory,protectedRoots},{inactivityMs:30000,totalMs:10*60*1000}),token=randomUUID(),now=Date.now();
+    const plan=await runReader(this.folder,{type:'handoff-resume-prepare',id,directory,protectedRoots},{inactivityMs:process.platform==='win32'?120000:30000,totalMs:10*60*1000}),token=randomUUID(),now=Date.now();
     for(const [k,v] of this.pendingHandoffs)if(v.expires<=now)this.pendingHandoffs.delete(k);
     if(this.pendingHandoffs.size>=16)this.pendingHandoffs.delete(this.pendingHandoffs.keys().next().value);
     this.pendingHandoffs.set(token,{kind:'resume',plan,expires:now+5*60*1000});
@@ -164,11 +164,11 @@ class RecoveryRegistry {
     if(!UUID.test(token)||confirmed!==true)throw Error('必须明确确认仅续办保管回执，不移动或删除文件');
     const pending=this.pendingHandoffs.get(token);this.pendingHandoffs.delete(token);
     if(!pending||pending.kind!=='resume'||pending.expires<=Date.now())throw Error('保管续办预检已失效，禁止重复执行');
-    return runReader(this.folder,{type:'handoff-resume-confirm',plan:pending.plan,protectedRoots:[...pending.plan.protectedRoots,...protectedRoots]},{inactivityMs:30000,totalMs:10*60*1000});
+    return runReader(this.folder,{type:'handoff-resume-confirm',plan:pending.plan,protectedRoots:[...pending.plan.protectedRoots,...protectedRoots]},{inactivityMs:process.platform==='win32'?120000:30000,totalMs:10*60*1000});
   }
   async prepareCustodyPart(id,directory,role,resume=false,protectedRoots=[],custodyVersion){
     if(!UUID.test(id)||!absolute(directory)||!['custody','quarantined'].includes(role)||typeof resume!=='boolean'||custodyVersion!==undefined&&custodyVersion!==4)throw Error('无效多件保管请求');
-    const plan=await runReader(this.folder,{type:resume?'part-resume-prepare':'part-prepare',id,directory,role,protectedRoots,custodyVersion},{inactivityMs:30000,totalMs:10*60*1000}),token=randomUUID(),now=Date.now();
+    const plan=await runReader(this.folder,{type:resume?'part-resume-prepare':'part-prepare',id,directory,role,protectedRoots,custodyVersion},{inactivityMs:process.platform==='win32'?120000:30000,totalMs:10*60*1000}),token=randomUUID(),now=Date.now();
     for(const [k,v] of this.pendingHandoffs)if(v.expires<=now)this.pendingHandoffs.delete(k);
     if(this.pendingHandoffs.size>=16)this.pendingHandoffs.delete(this.pendingHandoffs.keys().next().value);
     this.pendingHandoffs.set(token,{kind:resume?'part-resume':'part',plan,expires:now+5*60*1000});
@@ -178,11 +178,11 @@ class RecoveryRegistry {
     if(!UUID.test(token)||confirmed!==true)throw Error('必须明确确认该件保管及内容状态');
     const pending=this.pendingHandoffs.get(token);this.pendingHandoffs.delete(token);
     if(!pending||!['part','part-resume'].includes(pending.kind)||pending.expires<=Date.now()||historicalStatus!==pending.plan.historicalStatus)throw Error('多件确认已失效或内容类别未确认');
-    return runReader(this.folder,{type:pending.kind==='part'?'part-confirm':'part-resume-confirm',plan:pending.plan,protectedRoots:[...pending.plan.protectedRoots,...protectedRoots]},{inactivityMs:30000,totalMs:10*60*1000});
+    return runReader(this.folder,{type:pending.kind==='part'?'part-confirm':'part-resume-confirm',plan:pending.plan,protectedRoots:[...pending.plan.protectedRoots,...protectedRoots]},{inactivityMs:process.platform==='win32'?120000:30000,totalMs:10*60*1000});
   }
   async prepareCustodyTotal(id,directory,protectedRoots=[],custodyVersion){
     if(!UUID.test(id)||!absolute(directory)||custodyVersion!==undefined&&custodyVersion!==4)throw Error('无效多件总额度请求');
-    const plan=await runReader(this.folder,{type:'part-total-prepare',id,directory,protectedRoots,custodyVersion},{inactivityMs:30000,totalMs:10*60*1000}),token=randomUUID(),now=Date.now();
+    const plan=await runReader(this.folder,{type:'part-total-prepare',id,directory,protectedRoots,custodyVersion},{inactivityMs:process.platform==='win32'?120000:30000,totalMs:10*60*1000}),token=randomUUID(),now=Date.now();
     for(const [k,v] of this.pendingHandoffs)if(v.expires<=now)this.pendingHandoffs.delete(k);
     if(this.pendingHandoffs.size>=16)this.pendingHandoffs.delete(this.pendingHandoffs.keys().next().value);
     this.pendingHandoffs.set(token,{kind:'part-total',plan,expires:now+5*60*1000});
@@ -192,7 +192,7 @@ class RecoveryRegistry {
     if(!UUID.test(token)||confirmed!==true)throw Error('必须明确确认多件总额度，不移动或删除文件');
     const pending=this.pendingHandoffs.get(token);this.pendingHandoffs.delete(token);
     if(!pending||pending.kind!=='part-total'||pending.expires<=Date.now()||!statuses||pending.plan.summary.parts.some(p=>statuses[p.role]!==p.historicalStatus))throw Error('总额度确认已失效或内容类别未确认');
-    return runReader(this.folder,{type:'part-total-confirm',plan:pending.plan,protectedRoots:[...pending.plan.protectedRoots,...protectedRoots]},{inactivityMs:30000,totalMs:10*60*1000});
+    return runReader(this.folder,{type:'part-total-confirm',plan:pending.plan,protectedRoots:[...pending.plan.protectedRoots,...protectedRoots]},{inactivityMs:process.platform==='win32'?120000:30000,totalMs:10*60*1000});
   }
   async prepareCustodyAction(id,directory,action,protectedRoots=[]){
     if(!UUID.test(id)||!absolute(directory)||!action||typeof action!=='object')throw Error('无效独立保管移交预检');

@@ -19,6 +19,8 @@ function nativeEligible(item,stat,protectedRoots=[]){
   !require('./temporary-files').isTemporaryName(path.basename(item.source))&&!require('./temporary-files').isTemporaryName(path.basename(item.target))&&
   ![item.source,item.target].some(p=>require('./safe-install').isRecoveryArtifact(p)||intersectsProtected(p,protectedRoots));
 }
+const parentProofs=chain=>chain.map(({dir,st})=>({dir,st:{...proofOf(st),birthtimeNsExact:st.birthtimeNsExact}}));
+const windowsBoundPlan=(source,target,sourceParents,targetParents,st)=>({source,target,directory:path.win32.dirname(target),sourceAncestorChain:parentProofs(sourceParents),targetAncestorChain:parentProofs(targetParents),sourceProof:{...proofOf(st),birthtimeNsExact:st.birthtimeNsExact}});
 async function syncDir(file){if(process.platform==='win32')return;const h=await native.open(file,'r');try{await h.sync();}finally{await h.close();}}
 async function requirePhase(id,name,detail){if(!await markRecovery(id,name,detail))throw Error('原生移动恢复登记未确认，停止操作');}
 async function executeNativeMove(item,sourceStat,validateSource,verifyCopy,{protectedRoots=[],residentCheck,moveExclusive,progress=()=>{},boundMove=false}={}){
@@ -35,7 +37,7 @@ async function executeNativeMove(item,sourceStat,validateSource,verifyCopy,{prot
  const fingerprint=await fs.fingerprint(source);
  if(validateSource)await validateSource();if(!sameRevision(sourceStat,await optionalStat(fs,source)))throw changedError(source);
  const id=randomUUID(),root=path.join(path.dirname(source),'.shinian-verified-move-native-'+id),quarantined=path.join(root,'original'),journal=path.join(root,'RECOVERY.json');
- const encodeParents=chain=>chain.map(({dir,st})=>({dir,st:{...proofOf(st),birthtimeNsExact:st.birthtimeNsExact}})),workflowBinding=(['linux','darwin'].includes(process.platform)||item.requireNativeCustody||boundMove)&&!item.renameBinding?{version:1,sourceParents:encodeParents(sourceParents),targetParents:encodeParents(parents)}:null;
+ const workflowBinding=(['linux','darwin'].includes(process.platform)||item.requireNativeCustody||boundMove)&&!item.renameBinding?{version:1,sourceParents:parentProofs(sourceParents),targetParents:parentProofs(parents)}:null;
  const custodyBytes=sourceStat.size+256*1024*1024,record={id,operation:'native-move',root,journal,source,target,quarantined,sourceProof:{...proofOf(sourceStat),birthtimeNsExact:sourceStat.birthtimeNsExact},custodyVersion:2,custody:quarantined,custodyBytes,custodyPayloadBytes:custodyBytes,...(item.renameBinding?{renameBinding:item.renameBinding}:workflowBinding?{workflowBinding}:{})};
  let journalStat=null,registration=null,rootStat=null;
  const guard=async()=>{await guardParents();if(item.renameBinding)await require('./verified-copy').assertDirectoryChain(item.renameBinding.parents);if(!sameIdentity(rootStat,await optionalStat(fs,root)))throw changedError(root);await residentCheck([root]);};
@@ -149,7 +151,7 @@ async function tryWindowsNativeMove(item,stat,validateSource,verifyCopy,{protect
  const moveExclusive=async(from,to,sourceStat)=>{
   await residentCheck([from,path.dirname(to)]);await assertDirectoryChain(sourceParents);await assertDirectoryChain(parents);
   if(item.renameBinding)await require('./in-place-rename-plan').assertRenameBinding(item);
-  await require('./windows-retained-io').moveFile({source:from,target:to,directory:path.dirname(to),sourceAncestorChain:sourceParents,targetAncestorChain:parents,sourceProof:{...proofOf(sourceStat),birthtimeNsExact:sourceStat.birthtimeNsExact}});
+  await require('./windows-retained-io').moveFile(windowsBoundPlan(from,to,sourceParents,parents,sourceStat));
  };
  return executeNativeMove(item,stat,validateSource,verifyCopy,{protectedRoots:roots,residentCheck,moveExclusive,progress,boundMove:true});
 }
@@ -171,4 +173,4 @@ async function tryPosixBoundMove(item,stat,validateSource,verifyCopy,{protectedR
  };
  return executeNativeMove(item,stat,validateSource,verifyCopy,{protectedRoots:currentRoots(),residentCheck,moveExclusive,progress});
 }
-module.exports={executeNativeMove,finalizeNativeMove,nativeEligible,tryWindowsNativeMove,tryPosixBoundMove};
+module.exports={windowsBoundPlan,executeNativeMove,finalizeNativeMove,nativeEligible,tryWindowsNativeMove,tryPosixBoundMove};

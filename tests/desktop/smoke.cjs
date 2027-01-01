@@ -29,6 +29,38 @@ app.whenReady().then(async()=>{
     if (!main || extraWindow || !main.webContents.getURL().endsWith('index.html')) {
       throw new Error('应仅创建工作台窗口');
     }
+    // The smoke fixture intentionally runs many independent moves in one profile.
+    // Use the same explicit user-facing handoff, not an enlarged or reset capacity ledger.
+    let fixtureHandoffCount=0;
+    async function retainFixtureCustody(limit=4,required=false){
+      const directory=path.join(folder,'fixture-custody-retention');await fs.mkdir(directory,{recursive:true});
+      const inside=file=>{const r=typeof file==='string'&&path.relative(folder,file);return typeof r==='string'&&r!==''&&r!=='..'&&!r.startsWith('..'+path.sep)&&!path.isAbsolute(r);};
+      const picker=dialog.showOpenDialog;let cursor=null,released=0;
+      try{
+        dialog.showOpenDialog=async()=>({canceled:false,filePaths:[directory]});
+        do{
+          const page=await main.webContents.executeJavaScript('api.recoveryList('+JSON.stringify({limit:100,cursor})+')');cursor=page.nextCursor;
+          for(const row of page.transactions||[]){
+            if(released>=limit)break;
+            const privateFile=row.locations?.quarantined?.file,publicFile=row.locations?.target?.file;
+            if(row.operation!=='native-move'||row.phase!=='custody-retained'||row.handoff||row.locations?.quarantined?.status!=='present'||!inside(privateFile)||!inside(publicFile))continue;
+            const detail=await main.webContents.executeJavaScript('api.recoveryInspect('+JSON.stringify(row.id)+')'),action=detail.custodyHandoffActions?.find(x=>x.kind==='single');
+            if(!action)continue;
+            const before=await fs.lstat(privateFile,{bigint:true}),hash=await fromApp('filesystem').fingerprint(privateFile),publicPresent=await fs.stat(publicFile).then(st=>st.isFile(),()=>false),publicHash=publicPresent?await fromApp('filesystem').fingerprint(publicFile):null;
+            const plan=await main.webContents.executeJavaScript('api.recoveryCustodyPrepare('+JSON.stringify(row.id)+','+JSON.stringify(action)+')');
+            if(!plan?.noDelete||plan.source!==privateFile||path.dirname(plan.target)!==directory)throw Error('Smoke custody preflight did not bind synthetic object and directory');
+            const done=await main.webContents.executeJavaScript('api.recoveryCustodyConfirm('+JSON.stringify(plan.token)+','+JSON.stringify(action)+',true)');
+            const after=await fs.lstat(done.file,{bigint:true});
+            if(!done.capacityReleased||done.completeCleanup!==false||done.file!==plan.target||before.ino!==after.ino||before.dev!==after.dev||await fromApp('filesystem').fingerprint(done.file)!==hash||await fs.stat(privateFile).then(()=>true,()=>false)||publicPresent&&await fromApp('filesystem').fingerprint(publicFile)!==publicHash)throw Error('Real smoke custody handoff lost data or did not confirm exact capacity receipt');
+            const state=await main.webContents.executeJavaScript('api.recoveryInspect('+JSON.stringify(row.id)+')');
+            if(state.handoff?.capacityStatus!=='released'||state.handoff.destination!==done.file)throw Error('Real smoke custody receipt not recorded');
+            released++;
+          }
+        }while(cursor&&released<limit);
+      }finally{dialog.showOpenDialog=picker;}
+      console.log('REAL IPC SYNTHETIC CUSTODY HANDOFF PRESERVED BYTES AND CAPACITY RECEIPT PASS '+released);
+      fixtureHandoffCount+=released;if(required&&!fixtureHandoffCount)throw Error('Smoke fixture has no eligible genuine retained object to hand off');
+    }
     main.close();
     if(main.isDestroyed()||main.isVisible())throw new Error('关闭工作台应隐藏而不是销毁');
     await main.webContents.executeJavaScript('api.show()');
@@ -662,6 +694,7 @@ app.whenReady().then(async()=>{
       const {createCanvas}=require('@napi-rs/canvas');const canvas=createCanvas(700,160),context=canvas.getContext('2d');context.fillStyle='white';context.fillRect(0,0,700,160);context.fillStyle='black';context.font='bold 55px Arial';context.fillText('INVOICE 2026',25,100);const image=path.join(folder,'invoice.png');await fs.writeFile(image,canvas.toBuffer('image/png'));
       if(!/invoice/i.test(await recognizer.text(image)))throw new Error('桌面运行时 OCR 失败');
     }finally{await recognizer.close();}
+    await retainFixtureCustody(4);
     // Native OS encryption and offline WebDAV workflow preview.
     if(process.platform==='win32'){
       const remoteProfiles=await main.webContents.executeJavaScript("api.webdavProfileAdd({name:'test WebDAV',url:'https://example.invalid/dav/',username:'fixture-user',password:'synthetic-remote-secret'})");
@@ -1016,6 +1049,7 @@ app.whenReady().then(async()=>{
       const replay=await main.webContents.executeJavaScript('api.versionReviewKeepCompared('+JSON.stringify(comparison.comparisonId)+',"left").then(()=>false,()=>true)');if(!replay)throw Error('Consumed comparison must reject replay');
       console.log('REAL IPC COMPARED PAIR ONLY AND TOKEN REPLAY DENIAL PASS');
     }finally{dialog.showOpenDialog=pairPicker;}
+    await retainFixtureCustody(4,true);
     // A suffix collision must be inspected before choosing a specific file.
     const collisionRoot=path.join(folder,'name-conflict-pair'),collisionSource=path.join(collisionRoot,'报告(1).txt'),collisionTarget=path.join(collisionRoot,'报告.txt');await fs.mkdir(collisionRoot);await fs.writeFile(collisionSource,'标题：新报告内容');await fs.writeFile(collisionTarget,'原报告内容');
     const collisionPicker=dialog.showOpenDialog;

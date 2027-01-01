@@ -68,6 +68,12 @@ test('legacy independent original survives concurrent external edit, removal and
 });
 test('destination competitor causes no source isolation and survives without overwrite',async t=>{
  const f=await fixture(t),link=filesystem.link,move=quarantine.moveExclusive;let attempts=0,isolations=0;
+ if(process.platform==='darwin'){
+  const handoff=require('../../src/main/custody-handoff'),bound=handoff.moveBound;let retained;
+  t.mock.method(handoff,'moveBound',async plan=>{assert.equal(plan.source,f.source);assert.equal(plan.target,f.target);attempts++;await fs.writeFile(f.target,'rival',{flag:'wx'});return bound(plan);});
+  await assert.rejects(execute({...f.item,allowFastMove:true}),e=>{retained=e.retainedTarget;return e.code==='SOURCE_CLEANUP_FAILED'&&!!retained;});
+  assert.equal(attempts,1);assert.equal(await read(f.source),'verified original');assert.equal(await read(f.target),'rival');assert.equal(await read(path.join(retained,'original')),'verified original');assert.notEqual((await fs.stat(path.join(retained,'original'))).ino,(await fs.stat(f.source)).ino);return;
+ }
  if(process.platform==='linux')t.mock.method(quarantine,'moveExclusive',async(from,to)=>{
   if(from===f.source){isolations++;assert.fail('must not isolate source');}
   if(to===f.target){attempts++;await fs.writeFile(to,'rival',{flag:'wx'});}
@@ -84,6 +90,12 @@ test('destination competitor causes no source isolation and survives without ove
 });
 test('source path replaced during isolation: original copied, unexpected new source preserved and transaction not completed',async t=>{
  const f=await fixture(t),move=quarantine.moveExclusive;let stash;
+ if(process.platform==='darwin'){
+  const handoff=require('../../src/main/custody-handoff'),bound=handoff.moveBound,prior=path.join(f.root,'prior-original.txt');let calls=0,retained;
+  t.mock.method(handoff,'moveBound',async plan=>{calls++;await fs.rename(f.source,prior);await fs.writeFile(f.source,'rival revision');return bound(plan);});
+  await assert.rejects(execute({...f.item,allowFastMove:true}),e=>{retained=e.retainedTarget;return e.code==='SOURCE_CLEANUP_FAILED'&&!!retained;});
+  assert.equal(calls,1);assert.equal(await read(f.source),'rival revision');assert.equal(await read(prior),'verified original');await assert.rejects(fs.access(f.target));assert.equal(await read(path.join(retained,'original')),'verified original');return;
+ }
  t.mock.method(quarantine,'moveExclusive',async(from,to)=>{if(from===f.source){stash=to;await fs.rename(from,path.join(f.root,'prior-original.txt'));await fs.writeFile(from,'rival revision');}await move(from,to);});
  let retained;await assert.rejects(execute({...f.item,allowFastMove:process.platform!=='linux'}),e=>{retained=e.retainedTarget;return e.code==='SOURCE_CLEANUP_FAILED';});
  assert.equal(await read(f.target),'verified original');assert.equal(await read(f.source),'rival revision');assert.equal(await read(stash),'rival revision');
@@ -92,12 +104,22 @@ test('source path replaced during isolation: original copied, unexpected new sou
 });
 test('private quarantine name conflict preserves competitor and source; no blind retry or deletion',async t=>{
  const f=await fixture(t),move=quarantine.moveExclusive;let stash;
+ if(process.platform==='darwin'){
+  const mkdir=filesystem.mkdir;let calls=0;
+  t.mock.method(filesystem,'mkdir',async(dir,...args)=>{const result=await mkdir(dir,...args);if(path.basename(dir).startsWith('.shinian-verified-move-native-')){calls++;stash=path.join(dir,'original');await fs.writeFile(stash,'private rival',{flag:'wx'});}return result;});
+  await assert.rejects(execute({...f.item,allowFastMove:true}),{code:'SOURCE_CLEANUP_FAILED'});assert.equal(calls,1);assert.equal(await read(stash),'private rival');assert.equal(await read(f.source),'verified original');await assert.rejects(fs.access(f.target));return;
+ }
  t.mock.method(quarantine,'moveExclusive',async(from,to)=>{if(from===f.source){stash=to;await fs.writeFile(to,'private rival',{flag:'wx'});}await move(from,to);});
  await assert.rejects(execute({...f.item,allowFastMove:process.platform!=='linux'}),{code:'SOURCE_CLEANUP_FAILED'});
  assert.equal(await read(stash),'private rival');assert.equal(await read(f.source),'verified original');assert.equal(await read(f.target),'verified original');
 });
 test('existing hard link in quarantine is not evidence the source was moved',async t=>{
  const f=await fixture(t),move=quarantine.moveExclusive;let stash;
+ if(process.platform==='darwin'){
+  const mkdir=filesystem.mkdir;let calls=0;
+  t.mock.method(filesystem,'mkdir',async(dir,...args)=>{const result=await mkdir(dir,...args);if(path.basename(dir).startsWith('.shinian-verified-move-native-')){calls++;stash=path.join(dir,'original');await fs.link(f.source,stash);}return result;});
+  await assert.rejects(execute({...f.item,allowFastMove:true}),{code:'SOURCE_CLEANUP_FAILED'});assert.equal(calls,1);assert.equal(await read(stash),'verified original');assert.equal(await read(f.source),'verified original');assert.equal((await fs.stat(stash)).ino,(await fs.stat(f.source)).ino);await assert.rejects(fs.access(f.target));return;
+ }
  t.mock.method(quarantine,'moveExclusive',async(from,to)=>{if(from===f.source){stash=to;await fs.link(from,to);}await move(from,to);});
  await assert.rejects(execute({...f.item,allowFastMove:process.platform!=='linux'}),{code:'SOURCE_CLEANUP_FAILED'});
  assert.equal(await read(f.source),'verified original');assert.equal(await read(f.target),'verified original');assert.equal(await read(stash),'verified original');
@@ -110,13 +132,15 @@ test('history persisted but destination edited: source isolation and original ex
 });
 test('new source name arrives after isolated original: preserve new file and retained old private original',async t=>{
  const f=await fixture(t),move=quarantine.moveExclusive;
- let injected=0;t.mock.method(quarantine,'moveExclusive',async(from,to)=>{await move(from,to);if(from===f.source){injected++;await fs.writeFile(from,'new arrival',{flag:'wx'});}});
+ let injected=0;if(process.platform==='darwin'){const handoff=require('../../src/main/custody-handoff'),bound=handoff.moveBound;t.mock.method(handoff,'moveBound',async plan=>{await bound(plan);if(plan.source===f.source){injected++;await fs.writeFile(f.source,'new arrival',{flag:'wx'});}});}
+ else t.mock.method(quarantine,'moveExclusive',async(from,to)=>{await move(from,to);if(from===f.source){injected++;await fs.writeFile(from,'new arrival',{flag:'wx'});}});
  const result=await execute({...f.item,allowFastMove:process.platform!=='linux'});assert.equal(injected,1);assert.match(result.cleanupWarning,/新文件/);assert.equal(await read(f.source),'new arrival');
  const final=await finalizeVerifiedCopy(result);assert.equal(final.complete,false);assert.equal(await read(f.source),'new arrival');assert.equal(await read(f.target),'verified original');
  assert.equal(await read(result.copyRecovery.quarantined),'verified original');
  if(process.platform==='linux'){assert.equal(final.custodyRetained,true);assert.equal(await read(result.copyRecovery.custody),'verified original');}
+ if(process.platform==='darwin'){assert.equal(final.custodyRetained,true);assert.notEqual((await fs.stat(result.copyRecovery.quarantined)).ino,(await fs.stat(f.target)).ino);}
 });
-test('real Linux cross-volume fallback move restores source-path movement with independent custody retained',{skip:process.platform!=='linux'||!process.env.HAZEL_CROSS_VOLUME_TEST_ROOT},async t=>{
+test('real POSIX cross-volume fallback move restores source-path movement with independent custody retained',{skip:!['linux','darwin'].includes(process.platform)||!process.env.HAZEL_CROSS_VOLUME_TEST_ROOT},async t=>{
  const f=await fixture(t,true),result=await execute(f.item),d=result.copyRecovery;await assert.rejects(fs.access(f.source));assert.equal(await read(f.target),'verified original');
  assert.notEqual(d.custodyProof.devExact,d.targetProof.devExact);
  const history=await fs.open(path.join(f.root,'history.json'),'wx');try{await history.writeFile(JSON.stringify([result]));await history.sync();}finally{await history.close();}
@@ -246,4 +270,12 @@ test('shared native new source arrival after kernel move remains intact alongsid
  t.mock.method(module,'moveBound',async plan=>{await move(plan);await fs.writeFile(plan.source,'new arrival',{flag:'wx'});});
  const result=await execute(f.item);assert.match(result.cleanupWarning,/新文件/);assert.equal(await read(f.source),'new arrival');
  assert.equal((await finalizeVerifiedCopy(result)).custodyRetained,true);assert.equal(await read(f.source),'new arrival');assert.equal(await read(f.target),'verified original');assert.equal(await read(result.copyRecovery.quarantined),'verified original');
+});
+
+test('actual macOS cross-volume native publication refuses competing destination and retains both independent original and public source',{skip:process.platform!=='darwin'||!process.env.HAZEL_CROSS_VOLUME_TEST_ROOT},async t=>{
+ const f=await fixture(t,true),handoff=require('../../src/main/custody-handoff'),bound=handoff.moveBound;let calls=0,retained;
+ t.mock.method(handoff,'moveBound',async plan=>{calls++;assert.equal(plan.target,f.target);await fs.writeFile(f.target,'competing content',{flag:'wx'});return bound(plan);});
+ await assert.rejects(execute(f.item),e=>{retained=e.retainedTarget;return e.code==='SOURCE_CLEANUP_FAILED'&&!!retained;});
+ assert.equal(calls,1);assert.equal(await read(f.source),'verified original');assert.equal(await read(f.target),'competing content');
+ const tx=(await f.registry.list()).transactions[0];assert.equal(await read(tx.locations.custody.file),'verified original');assert.equal(tx.phase,'recovery-required');assert.notDeepEqual([(await fs.stat(tx.locations.custody.file)).dev,(await fs.stat(tx.locations.custody.file)).ino],[(await fs.stat(f.source)).dev,(await fs.stat(f.source)).ino]);
 });

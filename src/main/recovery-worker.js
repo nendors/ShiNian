@@ -333,13 +333,13 @@ async function inspectRecord(root, record, { offset = 0, entryLimit = 100, reloc
     }
   }
 
-  if(relocationDetails&&process.platform==='linux'&&eventLog.valid&&journal.status==='mapping-matches'&&!result.stageRelocation){
+  if(relocationDetails&&['linux','darwin','win32'].includes(process.platform)&&eventLog.valid&&journal.status==='mapping-matches'&&!result.stageRelocation){
     const actions=[],present=role=>result.locations?.[role]?.status==='present',missing=role=>result.locations?.[role]?.status==='missing';
-    if(record.custodyVersion===2&&eventLog.phase==='custody-retained'&&result.handoff?.capacityStatus!=='released'){
+    if(record.custodyVersion===2&&eventLog.phase==='custody-retained'&&result.handoff?.capacityStatus!=='released'&&(process.platform!=='win32'||record.workflowBinding||record.renameBinding)){
       if(!result.handoff&&present('quarantined')&&result.locations.quarantined.comparison==='identity-and-metadata-same')actions.push({kind:'single'});
       else if(result.handoff?.intentStatus==='present'&&result.handoff.destination&&missing('quarantined'))actions.push({kind:'single-resume'});
     }
-    if([1,3,4].includes(record.custodyVersion)&&['custody-retained','cleanup-pending'].includes(eventLog.phase)&&eventLog.events.some(e=>e.phase==='history-saved')&&eventLog.events.some(e=>e.phase==='source-cleanup-finished')&&result.custody?.verified&&result.multipartHandoff?.capacityStatus!=='released'){
+    if((process.platform==='linux'||record.multipartBinding)&&[1,3,4].includes(record.custodyVersion)&&['custody-retained','cleanup-pending'].includes(eventLog.phase)&&eventLog.events.some(e=>e.phase==='history-saved')&&eventLog.events.some(e=>e.phase==='source-cleanup-finished')&&result.custody?.verified&&result.multipartHandoff?.capacityStatus!=='released'){
       const parts=result.multipartHandoff?.parts||[],version=record.custodyVersion===4?4:undefined;
       const c=parts.find(p=>p.role==='custody'),q=parts.find(p=>p.role==='quarantined');
       const offer=(role,p)=>{if(!p&&present(role))actions.push({kind:'part',role,...(version?{custodyVersion:version}:{})});else if(p?.status==='pending'&&p.destination&&missing(role))actions.push({kind:'part-resume',role,...(version?{custodyVersion:version}:{})});};

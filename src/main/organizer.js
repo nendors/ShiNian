@@ -421,7 +421,7 @@ async function execute(item, validateSource = null, restoreDates = null, progres
   }
   if(stat.isDirectory())return require('./verified-directory').executeVerifiedDirectory(item,stat,validateSource,restoreDates,progress,verifyCopy);
   if(item.action==='copy'&&stat.isFile())return executeVerifiedCopy(item,stat,validateSource,restoreDates,progress,verifyCopy);
-  if(item.action==='move'&&item.allowFastMove===false&&(process.platform!=='linux'||item.allowCustodyMove===false||item.workflowPlan||!require('./recovery-registry').isRecoveryRegistryConfigured()))throw require('./verified-copy').independentRetirementBlocked();
+  if(item.action==='move'&&item.allowFastMove===false&&(!['linux','darwin'].includes(process.platform)||item.allowCustodyMove===false||item.workflowPlan||!require('./recovery-registry').isRecoveryRegistryConfigured()))throw require('./verified-copy').independentRetirementBlocked();
   await fs.mkdir(path.dirname(item.target), { recursive: true });
   // Same-volume fast movement shares the durable staged transaction; never
   // unlink the original public pathname. Unsupported linking may fall back

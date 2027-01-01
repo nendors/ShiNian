@@ -213,7 +213,7 @@ test('fast move: response times out after actual source isolation; sole resultin
   await fs.writeFile(source, 'sole copy');
   const quarantine=require('../../src/main/private-quarantine'),move=quarantine.moveExclusive;
   let injected=0;
-  if(process.platform==='linux'){
+  if(['linux','darwin'].includes(process.platform)){
     const handoff=require('../../src/main/custody-handoff'),bound=handoff.moveBound;
     t.mock.method(handoff,'moveBound',async args=>{await bound(args);if(args.source===source){injected++;throw Object.assign(new Error('late response'),{code:'FILE_TIMEOUT'});}});
   }else t.mock.method(quarantine,'moveExclusive',async(from,to)=>{await move(from,to);if(from===source){injected++;throw Object.assign(new Error('late response'),{code:'FILE_TIMEOUT'});}});
@@ -224,7 +224,7 @@ test('fast move: response times out after actual source isolation; sole resultin
   assert.ok(result.undoFingerprint);
   assert.equal(await fs.readFile(target, 'utf8'), 'sole copy');
   await assert.rejects(fs.lstat(source), { code: 'ENOENT' });
-  if(process.platform==='linux'){assert.equal(await fs.readFile(result.copyRecovery.quarantined,'utf8'),'sole copy');assert.notEqual((await fs.stat(result.copyRecovery.quarantined)).ino,(await fs.stat(target)).ino);}
+  if(['linux','darwin'].includes(process.platform)){assert.equal(await fs.readFile(result.copyRecovery.quarantined,'utf8'),'sole copy');assert.notEqual((await fs.stat(result.copyRecovery.quarantined)).ino,(await fs.stat(target)).ino);}
 });
 
 test('manual scans ignore year directories, links and special items, not a regular file named by year', async t => {

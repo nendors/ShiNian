@@ -16,19 +16,19 @@ function proofWithBirth(st){return {...proofOf(st),birthtimeNsExact:st.birthtime
 function liveProtection(item,roots,paths=[]){
  if([item.source,item.target,...paths].some(p=>intersectsProtected(p,[...(typeof roots==='function'?roots():roots),...require('./cloud-files').syncRoots()])))throw Error('同步保护路径变化，停止跨卷原生发布');
 }
-async function executeNativeCrossVolumeMove(item,sourceStat,validateSource,restoreDates,progress=()=>{},verifyCopy,{protectedRoots=[],residentCheck,moveExclusive}={}){
+async function executeNativeCrossVolumeMove(item,sourceStat,validateSource,restoreDates,progress=()=>{},verifyCopy,{protectedRoots=[],residentCheck,moveExclusive,boundMove=false}={}){
  if(!require('./native-move').nativeEligible(item,sourceStat,typeof protectedRoots==='function'?protectedRoots():protectedRoots)||typeof residentCheck!=='function'||typeof moveExclusive!=='function')throw Error('跨卷原生发布前置条件未满足');
  const {source,target}=item,sourceParents=await checkedParent(source),parents=await checkedParent(target);
  const srcParent=sourceParents.at(-1).st,dstParent=parents.at(-1).st;
  if(!hasExactIdentity(srcParent)||!hasExactIdentity(dstParent)||srcParent.devExact!==sourceStat.devExact||dstParent.devExact===sourceStat.devExact)throw Error('跨卷原生发布要求精确不同本机卷');
- const multipartBinding=process.platform==='linux'?multipartBindingOf(sourceParents,parents):null;
+ const multipartBinding=process.platform==='linux'||boundMove?multipartBindingOf(sourceParents,parents):null;
  const guardParents=async()=>{liveProtection(item,protectedRoots);await recheck(sourceParents);await recheck(parents);if(multipartBinding){await assertDirectoryChain(multipartBinding.sourceParents);await assertDirectoryChain(multipartBinding.targetParents);}await residentCheck([...new Set([...sourceParents.map(x=>x.dir),...parents.map(x=>x.dir)])]);};
  await guardParents();await residentCheck([source]);if(validateSource)await validateSource();
  if(!singleFile(await optionalStat(fs,source))||!sameRevision(sourceStat,await optionalStat(fs,source)))throw changedError(source);
  if(await optionalStat(fs,target))throw existsError(target);
  const id=randomUUID(),root=path.join(path.dirname(target),'.shinian-verified-move-'+id),staged=path.join(root,'incoming'),journal=path.join(root,'RECOVERY.json'),
  sourceRoot=path.join(path.dirname(source),'.shinian-verified-move-source-'+id),quarantined=path.join(sourceRoot,'original'),custody=path.join(sourceRoot,'custody');
- const custodyPayloadBytes=sourceStat.size+256*1024*1024,custodyBytes=custodyPayloadBytes*3,record={...(multipartBinding?{multipartBinding}:{}),id,operation:'verified-move',publication:PUBLICATION,root,journal,source,target,staged,sourceRoot,quarantined,sourceProof:proofOf(sourceStat),custodyVersion:3,custody,custodyBytes,custodyPayloadBytes};
+ const custodyPayloadBytes=sourceStat.size+256*1024*1024,custodyBytes=custodyPayloadBytes*3,record={...(multipartBinding?{multipartBinding}:{}),id,operation:'verified-move',publication:PUBLICATION,root,journal,source,target,staged,sourceRoot,quarantined,sourceProof:boundMove?proofWithBirth(sourceStat):proofOf(sourceStat),custodyVersion:3,custody,custodyBytes,custodyPayloadBytes};
  const fingerprint=await fs.fingerprint(source);if(!sameRevision(sourceStat,await optionalStat(fs,source)))throw changedError(source);
  let registration=null,rootStat=null,sourceRootStat=null,journalStat=null,custodyStat=null;
  const guard=async()=>{await guardParents();liveProtection(item,protectedRoots,[root,sourceRoot]);if(!rootStat.isDirectory()||rootStat.isSymbolicLink()||rootStat.devExact!==dstParent.devExact||!sameIdentity(rootStat,await optionalStat(fs,root)))throw changedError(root);await residentCheck(sourceRootStat?[root,sourceRoot]:[root]);if(sourceRootStat&&(!sourceRootStat.isDirectory()||sourceRootStat.isSymbolicLink()||sourceRootStat.devExact!==srcParent.devExact||!sameIdentity(sourceRootStat,await optionalStat(fs,sourceRoot))))throw changedError(sourceRoot);};
@@ -46,7 +46,7 @@ async function executeNativeCrossVolumeMove(item,sourceStat,validateSource,resto
   if(validateSource)await validateSource();await verify(source,sourceStat);
   const saved=await copy(source,custody,{exclusive:true,progress,expectedSource:record.sourceProof}),cs=await fs.lstat(custody);
   if(!singleFile(cs)||cs.devExact!==srcParent.devExact||sameIdentity(cs,sourceStat)||saved.fingerprint!==fingerprint)throw changedError(custody);
-  custodyStat=await verify(custody,cs);await verify(source,sourceStat);await syncDir(sourceRoot);await phase(registration,'custody-verified',{fingerprint,custodyProof:proofOf(custodyStat)});
+  custodyStat=await verify(custody,cs);await verify(source,sourceStat);await syncDir(sourceRoot);await phase(registration,'custody-verified',{fingerprint,custodyProof:boundMove?proofWithBirth(custodyStat):proofOf(custodyStat)});
   const copied=await copy(source,staged,{exclusive:true,progress,expectedSource:record.sourceProof});let stageStat=await fs.lstat(staged);
   if(!singleFile(stageStat)||stageStat.devExact!==dstParent.devExact||sameIdentity(stageStat,sourceStat)||copied.fingerprint!==fingerprint)throw changedError(staged);
   item.target=staged;try{if(restoreDates)await restoreDates();}finally{item.target=target;}
@@ -58,7 +58,11 @@ async function executeNativeCrossVolumeMove(item,sourceStat,validateSource,resto
   // A verified independent copy already resides on the target volume.
   // Exclusive native move changes its name without creating a hardlink.
   await guard();if(await optionalStat(fs,target))throw existsError(target);
-  const installed=await quarantine.isolate(staged,target,stageStat,async()=>{await guard();await verify(custody,custodyStat);},moveExclusive);await syncDir(path.dirname(target));await syncDir(root);
+  const bound=(fromChain,toChain)=>boundMove?async(from,to,st)=>{
+   await guard();await assertDirectoryChain(fromChain);await assertDirectoryChain(toChain);await residentCheck([from,path.dirname(to)]);
+   await require('./windows-retained-io').moveFile(require('./native-move').windowsBoundPlan(from,to,fromChain,toChain,st));
+  }:moveExclusive;
+  const installed=await quarantine.isolate(staged,target,stageStat,async()=>{await guard();await verify(custody,custodyStat);},bound([...parents,{dir:root,st:rootStat}],parents));await syncDir(path.dirname(target));await syncDir(root);
   if(await optionalStat(fs,staged))throw changedError(staged);
   const targetStat=await verify(target,stageStat,true);
   await phase(registration,'target-installed',{fingerprint});
@@ -68,13 +72,13 @@ async function executeNativeCrossVolumeMove(item,sourceStat,validateSource,resto
   // never publicly unlinked before history commits.
   await guard();await verify(target,targetStat);await verify(source,sourceStat);await verify(custody,custodyStat);
   await phase(registration,'source-cleanup-started',{note:'源卷原件隔离，目标卷内容已核验'});
-  const isolated=await quarantine.isolate(source,quarantined,sourceStat,async()=>{await guard();await verify(custody,custodyStat);await verify(target,targetStat);},moveExclusive);await syncDir(sourceRoot);await syncDir(path.dirname(source));
+  const isolated=await quarantine.isolate(source,quarantined,sourceStat,async()=>{await guard();await verify(custody,custodyStat);await verify(target,targetStat);},bound(sourceParents,[...sourceParents,{dir:sourceRoot,st:sourceRootStat}]));await syncDir(sourceRoot);await syncDir(path.dirname(source));
   const backupStat=await verify(quarantined,sourceStat,true);await verify(target,targetStat);await verify(custody,custodyStat);if(sameIdentity(custodyStat,backupStat)||sameIdentity(custodyStat,targetStat))throw changedError(custody);
   await phase(registration,'source-cleanup-finished',{fingerprint,note:'源卷原件在历史持久保存以前保留'});
   if(installed.warning||isolated.warning)item.cleanupWarning=[installed.warning,isolated.warning].filter(Boolean).join('；');
   item.undoFingerprint=fingerprint;item.nativeIndexCompatibleMove=true;item.nativeCrossVolumeMove=true;
   item.custodyRetention={id:registration,state:'pending-history',file:custody,original:quarantined,reservedBytes:custodyBytes};
-  item.copyRecovery={...(multipartBinding?{multipartBinding}:{}),nativePublication:PUBLICATION,custodyVersion:3,custody,custodyProof:proofOf(custodyStat),custodyBytes,id:registration,root,rootProof:proofOf(rootStat),journalProof:proofOf(journalStat),stagedProof:proofOf(stageStat),sourceRoot,sourceRootProof:proofOf(sourceRootStat),quarantined,quarantinedProof:proofWithBirth(backupStat),targetProof:proofWithBirth(targetStat)};
+  item.copyRecovery={...(multipartBinding?{multipartBinding}:{}),nativePublication:PUBLICATION,custodyVersion:3,custody,custodyProof:boundMove?proofWithBirth(custodyStat):proofOf(custodyStat),custodyBytes,id:registration,root,rootProof:proofOf(rootStat),journalProof:proofOf(journalStat),stagedProof:proofOf(stageStat),sourceRoot,sourceRootProof:proofOf(sourceRootStat),quarantined,quarantinedProof:proofWithBirth(backupStat),targetProof:proofWithBirth(targetStat)};
   return item;
  }catch(error){
   item.target=target;delete item.undoFingerprint;
@@ -119,6 +123,6 @@ async function tryWindowsNativeCrossVolumeMove(item,sourceStat,validateSource,re
  try{await nativeMove.probeWindowsSameVolumeExclusive(item.source,item.target);}catch(error){if(error.code==='ENOTSUP'||error.code==='EXDEV')return null;throw error;}
  const residentCheck=async files=>{liveProtection(item,protectedRoots);if(files.some(p=>cloud.isUnderRoot(p,[...(typeof protectedRoots==='function'?protectedRoots():protectedRoots),...cloud.syncRoots()])))throw Error('同步保护路径不支持跨卷原生发布');const attrs=await cloud.readAttributes(files,{recursiveDirectories:false,timeoutMs:5000});if(attrs.length!==files.length||attrs.some(a=>cloud.isStrictUnknown(a)||cloud.isOnlineOnly(a)))throw Error('文件或父目录驻留未知，拒绝跨卷原生发布');};
  await residentCheck([...new Set([item.source,...sourceParents.map(x=>x.dir),...parents.map(x=>x.dir)])]);
- return executeNativeCrossVolumeMove(item,sourceStat,validateSource,restoreDates,progress,verifyCopy,{protectedRoots,residentCheck,moveExclusive:nativeMove.moveWindowsSameVolumeExclusive});
+ return executeNativeCrossVolumeMove(item,sourceStat,validateSource,restoreDates,progress,verifyCopy,{protectedRoots,residentCheck,moveExclusive:nativeMove.moveWindowsSameVolumeExclusive,boundMove:true});
 }
 module.exports={executeNativeCrossVolumeMove,finalizeNativeCrossVolumeMove,tryWindowsNativeCrossVolumeMove,PUBLICATION};

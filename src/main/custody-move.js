@@ -14,7 +14,7 @@ async function exact(file,expected,hash,{renamed=false}={}){
  return st;
 }
 async function executeCustodyMove(item,sourceStat,validateSource,restoreDates,progress=()=>{},verifyCopy,{requireExistingParent=false}={}){
- if(process.platform!=='linux'||item.workflowPlan||item.allowCustodyMove===false||!eligible(sourceStat)||!isRecoveryRegistryConfigured())throw independentRetirementBlocked();
+ if(!['linux','darwin'].includes(process.platform)||item.workflowPlan||item.allowCustodyMove===false||!eligible(sourceStat)||!isRecoveryRegistryConfigured())throw independentRetirementBlocked();
  const {source,target}=item,size=sourceStat.size,custodyPayloadBytes=size+128*1024*1024,custodyBytes=custodyPayloadBytes*3;
  if(!Number.isSafeInteger(custodyBytes)||custodyBytes>MAX_BYTES)throw Object.assign(Error('独立保管容量预约超上限，原件保留'),{code:'MOVE_CUSTODY_CAPACITY'});
  const sourceParents=await checkedParent(source),parents=await checkedParent(target,!requireExistingParent);
@@ -23,7 +23,7 @@ async function executeCustodyMove(item,sourceStat,validateSource,restoreDates,pr
  const fingerprint=await fs.fingerprint(source);await exact(source,sourceStat,fingerprint);
  const id=randomUUID(),root=path.join(path.dirname(target),'.shinian-verified-move-'+id),sourceRoot=path.join(path.dirname(source),'.shinian-verified-move-source-'+id),staged=path.join(root,'incoming'),quarantined=path.join(sourceRoot,'original'),custody=path.join(sourceRoot,'custody'),journal=path.join(root,'RECOVERY.json');
  const multipartBinding=multipartBindingOf(sourceParents,parents);
- const record={multipartBinding,id,operation:'verified-move',root,journal,source,target,staged,sourceRoot,quarantined,sourceProof:proofOf(sourceStat),custodyVersion:1,custody,custodyBytes,custodyPayloadBytes};
+ const record={multipartBinding,id,operation:'verified-move',root,journal,source,target,staged,sourceRoot,quarantined,sourceProof:process.platform==='darwin'?{...proofOf(sourceStat),birthtimeNsExact:sourceStat.birthtimeNsExact}:proofOf(sourceStat),custodyVersion:1,custody,custodyBytes,custodyPayloadBytes};
  const registration=await registerRecovery(record);if(!registration)throw independentRetirementBlocked();
  let rootStat,sourceRootStat,journalStat,custodyStat,stageStat,targetStat,quarantinedStat;
  const guard=async()=>{
@@ -44,7 +44,7 @@ async function executeCustodyMove(item,sourceStat,validateSource,restoreDates,pr
   try{await h.writeFile(JSON.stringify({version:2,transactionId:id,...record}));await h.sync();}finally{await h.close();}
   journalStat=await fs.lstat(journal);await syncDir(root);
   custodyStat=await copyBound(custody);await syncDir(sourceRoot);
-  await phase(id,'custody-verified',{fingerprint,custodyProof:proofOf(custodyStat)});
+  await phase(id,'custody-verified',{fingerprint,custodyProof:process.platform==='darwin'?{...proofOf(custodyStat),birthtimeNsExact:custodyStat.birthtimeNsExact}:proofOf(custodyStat)});
   stageStat=await copyBound(staged);item.target=staged;
   try{if(restoreDates)await restoreDates();}finally{item.target=target;}
   const dated=await fs.lstat(staged);if(!sameIdentity(stageStat,dated))throw changedError(staged);
@@ -52,19 +52,23 @@ async function executeCustodyMove(item,sourceStat,validateSource,restoreDates,pr
   if(sameIdentity(stageStat,custodyStat))throw changedError(custody);
   await syncDir(root);await phase(id,'stage-verified',{fingerprint});
   if(validateSource)await validateSource();await exact(source,sourceStat,fingerprint);await exact(custody,custodyStat,fingerprint);await guard();
-  await quarantine.isolate(staged,target,stageStat,guard);if(await optionalStat(fs,staged))throw changedError(staged);
+  const macBound=process.platform==='darwin'?(fromChain,toChain)=>async(from,to,st)=>{
+   await guard();await assertDirectoryChain(fromChain);await assertDirectoryChain(toChain);
+   await require('./custody-handoff').moveBound({source:from,target:to,directory:path.dirname(to),sourceParent:proofOf(fromChain.at(-1).st),targetParent:proofOf(toChain.at(-1).st),sourceProof:proofOf(st),sourceAncestorChain:fromChain,targetAncestorChain:toChain});
+  }:null;
+  await quarantine.isolate(staged,target,stageStat,guard,macBound?macBound([...parents,{dir:root,st:rootStat}],parents):undefined);if(await optionalStat(fs,staged))throw changedError(staged);
   targetStat=await exact(target,stageStat,fingerprint,{renamed:true});await syncDir(path.dirname(target));await syncDir(root);
   await phase(id,'target-installed',{fingerprint});if(verifyCopy&&await verifyCopy()!==fingerprint)throw changedError(target);
   if(validateSource)await validateSource();await exact(source,sourceStat,fingerprint);await exact(custody,custodyStat,fingerprint);await exact(target,targetStat,fingerprint);
   await phase(id,'source-cleanup-started');
-  const isolated=await quarantine.isolate(source,quarantined,sourceStat,async()=>{await guard();await exact(custody,custodyStat,fingerprint);await exact(target,targetStat,fingerprint);});
+  const isolated=await quarantine.isolate(source,quarantined,sourceStat,async()=>{await guard();await exact(custody,custodyStat,fingerprint);await exact(target,targetStat,fingerprint);},macBound?macBound(sourceParents,[...sourceParents,{dir:sourceRoot,st:sourceRootStat}]):undefined);
   quarantinedStat=isolated.stat;await syncDir(sourceRoot);await syncDir(path.dirname(source));await guard();
   await exact(custody,custodyStat,fingerprint);await exact(quarantined,quarantinedStat,fingerprint);await exact(target,targetStat,fingerprint);
   if(sameIdentity(custodyStat,targetStat)||sameIdentity(custodyStat,quarantinedStat)||sameIdentity(quarantinedStat,targetStat))throw changedError(custody);
   await phase(id,'source-cleanup-finished',{fingerprint,note:'源名已隔离；独立原始字节继续保管'});
   item.undoFingerprint=fingerprint;item.custodyRetention={id,state:'pending-history',file:custody,original:quarantined,reservedBytes:custodyBytes};
   if(isolated.warning)item.cleanupWarning=isolated.warning;
-  item.copyRecovery={multipartBinding,id,root,sourceRoot,quarantined,custody,custodyMove:1,rootProof:proofOf(rootStat),sourceRootProof:proofOf(sourceRootStat),journalProof:proofOf(journalStat),custodyProof:proofOf(custodyStat),stagedProof:proofOf(stageStat),targetProof:proofOf(targetStat),quarantinedProof:proofOf(quarantinedStat),custodyBytes};
+  item.copyRecovery={multipartBinding,id,root,sourceRoot,quarantined,custody,custodyMove:1,rootProof:proofOf(rootStat),sourceRootProof:proofOf(sourceRootStat),journalProof:proofOf(journalStat),custodyProof:process.platform==='darwin'?{...proofOf(custodyStat),birthtimeNsExact:custodyStat.birthtimeNsExact}:proofOf(custodyStat),stagedProof:proofOf(stageStat),targetProof:proofOf(targetStat),quarantinedProof:proofOf(quarantinedStat),custodyBytes};
   return item;
  }catch(error){
   item.target=target;delete item.undoFingerprint;error.retainedTarget=rootStat?root:sourceRoot;error.code='SOURCE_CLEANUP_FAILED';

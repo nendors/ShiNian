@@ -52,7 +52,7 @@ test('回收同名旧副本后恢复原名，原名被抢占时保留两份', as
     const staged = f.item.target;
     f.item.preferredTarget = f.old;
     if(occupied){
-      if(process.platform==='linux'){
+      if(['linux','darwin'].includes(process.platform)){
         const handoff=require('../../src/main/custody-handoff'),bound=handoff.moveBound;
         t.mock.method(handoff,'moveBound',async args=>{if(args.target===f.old)await fs.writeFile(f.old,'other',{flag:'wx'});return bound(args);});
       }else{
@@ -88,7 +88,7 @@ test('恢复原名时真实链接创建前被另一进程抢占，保留不同�
   const f=await setup(t), staged=f.item.target;f.item.preferredTarget=f.old;
   const filesystem=require('../../src/main/filesystem'), link=filesystem.link;
   let collisions=0;
-  if(process.platform==='linux'){
+  if(['linux','darwin'].includes(process.platform)){
    const handoff=require('../../src/main/custody-handoff'),bound=handoff.moveBound;
    t.mock.method(handoff,'moveBound',async args=>{if(args.target===f.old){collisions++;await fs.writeFile(f.old,'concurrent distinct content',{flag:'wx'});}return bound(args);});
   }else t.mock.method(filesystem,'link',async(from,to)=>{
