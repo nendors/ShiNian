@@ -1,6 +1,6 @@
 # 参与拾年 3.0 开发
 
-3.0 尚未正式发行。建议先阅读 [产品说明](README.md)、[开发指南](docs/DEVELOPMENT.md) 与 [路线图](docs/ROADMAP_3_0.md)。
+3.0 开发建议先阅读 [产品说明](README.md)、[开发指南](docs/DEVELOPMENT.md) 与 [路线图](docs/ROADMAP_3_0.md)。
 
 ## 提交原则
 
