@@ -38,6 +38,7 @@ class TemporaryArchive{
    const dest=await this.destProof(p.folder);if(!sameIdentity(dest,p.dest)||dest.birthtimeNsExact!==p.dest.birthtimeNsExact)throw fail('归档目录已被替换，不归档');
   };
   await validate();if(await optionalStat(fs,p.target))throw fail('目标已占用，不覆盖');
+  if(process.platform!=='linux')throw require('./safe-install').independentRetirementBlocked();
   // The original and target are independently verified before source
   // quarantine, and only the confirmed private source is retired after
   // durable history. Never use shared-inode fast move for a download fragment.

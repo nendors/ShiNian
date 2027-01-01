@@ -8,7 +8,7 @@ async function fixture(t,options={}){
  configureRecoveryRegistry(path.join(base,'recovery'));let protectedRoots=[],watches=[],now=Date.now()+40*86400000;
  const review=new TemporaryReview({now:()=>now,protectedRoots:()=>protectedRoots,residency:async files=>files.map(()=>true)});
  const result=await review.scan(root,30);assert.equal(result.count,1);const token=result.token,rowToken=result.rows[0].token,history=[];
- const archive=new TemporaryArchive({review,history:()=>history,saveHistory:options.failSave?async()=>{throw Error('fixture save failure');}:async()=>{},watchRoots:()=>watches,now:()=>now});
+ const Archive=options.Archive||TemporaryArchive,archive=new Archive({review,history:()=>history,saveHistory:options.failSave?async()=>{throw Error('fixture save failure');}:async()=>{},watchRoots:()=>watches,now:()=>now});
  return{base,root,dest,source,review,archive,token,rowToken,history,protect:v=>protectedRoots=v,watch:v=>watches=v,advance:ms=>now+=ms};
 }
 test('Linux download fragment manual archive restores independent verified move, durable history and undo while retaining custody',{skip:process.platform!=='linux'},async t=>{
@@ -27,7 +27,7 @@ test('Linux download fragment manual archive restores independent verified move,
  assert.equal(await fs.readFile(out.record.copyRecovery.custody,'utf8'),'synthetic old fragment');
 });
 test('unverified platform download-fragment movement still blocks before source mutation',{skip:process.platform==='linux'},async t=>{
- const f=await fixture(t),p=await f.archive.prepare(f.token,f.rowToken,f.dest,true);await assert.rejects(f.archive.confirm(p.planId,true),{code:'MOVE_RETIREMENT_UNSAFE'});assert.equal(f.history.length,0);assert.equal(await fs.readFile(f.source,'utf8'),'synthetic old fragment');
+ const f=await fixture(t),p=await f.archive.prepare(f.token,f.rowToken,f.dest,true);await assert.rejects(f.archive.confirm(p.planId,true),{code:'MOVE_RETIREMENT_UNSAFE'});assert.equal(f.history.length,0);assert.equal(await fs.readFile(f.source,'utf8'),'synthetic old fragment');await assert.rejects(fs.access(p.target));assert.deepEqual(await fs.readdir(f.dest),[]);assert.equal((await require('../../src/main/recovery-registry').listRecoveryTransactions()).transactions.length,0);
 });
 test('temporary archive refuses no confirmation, stale source, occupied target, changed root and sync/watch destinations',async t=>{
  const f=await fixture(t);await assert.rejects(f.archive.prepare(f.token,f.rowToken,f.root,true),/独立/);
@@ -75,4 +75,15 @@ test('Linux manual archive undo rejects a conflicting appended recovery event wi
  await fs.appendFile(eventFile,JSON.stringify({at:new Date().toISOString(),phase:'custody-retained',fingerprint:out.record.undoFingerprint,custodyProof:d.custodyProof})+'\n');
  await assert.rejects(undo(out.record),/原恢复阶段/);
  await assert.rejects(fs.access(f.source));assert.equal(await fs.readFile(p.target,'utf8'),'synthetic old fragment');assert.equal(await fs.readFile(d.custody,'utf8'),'synthetic old fragment');
+});
+
+test('forward temporary archive platform policy fails closed independently of ordinary cross-volume support',async t=>{
+ const vm=require('node:vm'),native=require('node:fs'),{createRequire}=require('node:module'),file=require.resolve('../../src/main/temporary-archive'),source=native.readFileSync(file,'utf8');
+ for(const platform of ['darwin','win32'])await t.test(platform,async sub=>{
+  const module={exports:{}};vm.runInNewContext(source,{module,require:createRequire(file),process:{platform}},{filename:file});
+  const f=await fixture(sub,{Archive:module.exports.TemporaryArchive}),plan=await f.archive.prepare(f.token,f.rowToken,f.dest,true);
+  await assert.rejects(f.archive.confirm(plan.planId,true),{code:'MOVE_RETIREMENT_UNSAFE'});
+  assert.equal(await fs.readFile(f.source,'utf8'),'synthetic old fragment');await assert.rejects(fs.access(plan.target));assert.deepEqual(await fs.readdir(f.dest),[]);assert.equal(f.history.length,0);assert.equal((await require('../../src/main/recovery-registry').listRecoveryTransactions()).transactions.length,0);
+  await assert.rejects(f.archive.confirm(plan.planId,true),/失效/);
+ });
 });
