@@ -59,7 +59,7 @@ test('explicit metadata scan includes unrecorded files, skips private and protec
  assert.equal(f.review.list({scope:'history'}).total,0);const candidates=f.review.list({scope:'selected'});assert.equal(candidates.total,2);const candidate=candidates.items.find(x=>x.file===source);assert.equal(candidate.scan,true);
  const preview=await f.review.prepare(candidate.id);assert.equal(f.saved(),0);assert.match(preview.excerpt,/项目采购审批通知/);
  const result=await f.review.confirm(preview.token,'项目采购审批通知.txt',false);assert.equal(f.saved(),1);assert.equal(f.history.length,1);assert.equal(result.updated.manualNameReview,true);assert.ok(result.updated.undoFingerprint);
- assert.equal((await inspectRecoveryTransaction(result.updated.copyRecovery.id)).phase,'completed');assert.equal(await fs.readFile(result.updated.target,'utf8'),'标题：项目采购审批通知');await assert.rejects(fs.access(source));
+ const retained=result.updated.copyRecovery;assert.equal((await inspectRecoveryTransaction(retained.id)).phase,'custody-retained');assert.equal(await fs.readFile(retained.quarantined,'utf8'),'标题：项目采购审批通知');assert.equal(await fs.readFile(result.updated.target,'utf8'),'标题：项目采购审批通知');await assert.rejects(fs.access(source));
  const reversed=await undo(result.updated);f.history[0]=reversed;await persistUndoHistory({save:async()=>{}},[reversed]);assert.equal(await fs.readFile(source,'utf8'),'标题：项目采购审批通知');
  assert.equal(await fs.readFile(path.join(protectedDir,'未命名.txt'),'utf8'),'private');
 });
@@ -161,13 +161,20 @@ test('unsupported hardlink UNKNOWN uses native exclusive same-directory rename, 
  const file=path.join(root,'untitled.txt');await fs.writeFile(file,'标题：独占改名测试通知');
  await f.review.scan(root,true);const p=await f.review.prepare(f.review.list({scope:'selected'}).items[0].id);
  const service=require('../../src/main/filesystem');let calls=0;t.mock.method(service,'link',async()=>{calls++;throw Object.assign(Error("UNKNOWN: unknown error, link 'synthetic'"),{code:'UNKNOWN',syscall:'link'});});
- const done=await f.review.confirm(p.token,'独占改名测试通知.txt',false);assert.equal(calls,1);assert.equal(done.updated.nativeNameRename,true);assert.equal(await fs.readFile(done.updated.target,'utf8'),'标题：独占改名测试通知');await assert.rejects(fs.access(file));
- const reversed=await undo(done.updated);assert.equal(reversed.undoRecovery.kind,'rename');await persistUndoHistory({save:async()=>{}},[reversed]);assert.equal(await fs.readFile(file,'utf8'),'标题：独占改名测试通知');await assert.rejects(fs.access(done.updated.target));assert.equal((await inspectRecoveryTransaction(reversed.undoRecovery.id)).phase,'completed');
+ const before=await fs.stat(file,{bigint:true}),done=await f.review.confirm(p.token,'独占改名测试通知.txt',false);assert.equal(await fs.readFile(done.updated.target,'utf8'),'标题：独占改名测试通知');await assert.rejects(fs.access(file));
+ if(process.platform==='linux'){assert.equal(calls,0);const d=done.updated.copyRecovery;assert.ok(d.nativeMove&&d.custodyVersion===2);assert.equal((await fs.stat(done.updated.target,{bigint:true})).ino,before.ino);assert.equal(await fs.readFile(d.quarantined,'utf8'),'标题：独占改名测试通知');assert.notEqual((await fs.stat(d.quarantined,{bigint:true})).ino,before.ino);}
+ else{assert.equal(calls,1);assert.equal(done.updated.nativeNameRename,true);}
+ const reversed=await undo(done.updated);await persistUndoHistory({save:async()=>{}},[reversed]);assert.equal(await fs.readFile(file,'utf8'),'标题：独占改名测试通知');await assert.rejects(fs.access(done.updated.target));
+ if(process.platform==='linux'){assert.equal(reversed.undoRecovery.kind,'move');const d=reversed.undoRecovery.copyRecovery;assert.equal((await inspectRecoveryTransaction(d.id)).phase,'custody-retained');assert.equal(await fs.readFile(d.quarantined,'utf8'),'标题：独占改名测试通知');}
+ else{assert.equal(reversed.undoRecovery.kind,'rename');assert.equal((await inspectRecoveryTransaction(reversed.undoRecovery.id)).phase,'completed');}
 });
 test('unsupported link fallback does not execute if a competing target arrives',async t=>{
  const f=await fixture(t),file=await f.add('x','untitled.txt','original bytes'),target=path.join(f.dir,'existing.txt');const p=await f.review.prepare('x');
- const service=require('../../src/main/filesystem');t.mock.method(service,'link',async()=>{await fs.writeFile(target,'competing',{flag:'wx'});throw Object.assign(Error("UNKNOWN: unknown error, link 'synthetic'"),{code:'UNKNOWN',syscall:'link'});});
- await assert.rejects(f.review.confirm(p.token,'existing.txt',false));assert.equal(await fs.readFile(file,'utf8'),'original bytes');assert.equal(await fs.readFile(target,'utf8'),'competing');
+ const service=require('../../src/main/filesystem');let calls=0,recovery;
+ if(process.platform==='linux'){const handoff=require('../../src/main/custody-handoff'),move=handoff.moveBound;t.mock.method(handoff,'moveBound',async plan=>{calls++;await fs.writeFile(target,'competing',{flag:'wx'});return move(plan);});}
+ else t.mock.method(service,'link',async()=>{calls++;await fs.writeFile(target,'competing',{flag:'wx'});throw Object.assign(Error("UNKNOWN: unknown error, link 'synthetic'"),{code:'UNKNOWN',syscall:'link'});});
+ await assert.rejects(f.review.confirm(p.token,'existing.txt',false),e=>{recovery=e.retainedTarget;return true;});assert.equal(calls,1);assert.equal(await fs.readFile(file,'utf8'),'original bytes');assert.equal(await fs.readFile(target,'utf8'),'competing');
+ if(process.platform==='linux'){assert.ok(recovery);assert.equal(await fs.readFile(path.join(recovery,'original'),'utf8'),'original bytes');}
 });
 test('unsupported link fallback retains durable rename recovery journal when history storage fails',async t=>{
  const f=await fixture(t),root=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-exclusive-fault-'));t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
@@ -176,7 +183,9 @@ test('unsupported link fallback retains durable rename recovery journal when his
  f.review.saveHistory=async()=>{throw Error('synthetic history failure');};
  await assert.rejects(f.review.confirm(p.token,'renamed.txt',false),/history failure/);
  assert.equal(await fs.readFile(path.join(root,'renamed.txt'),'utf8'),'original bytes');
- assert.ok((await fs.readdir(root)).some(n=>n.startsWith('.shinian-rename-recovery-')));
+ const names=await fs.readdir(root);
+ if(process.platform==='linux'){const retained=names.find(n=>n.startsWith('.shinian-verified-move-native-'));assert.ok(retained);assert.equal(await fs.readFile(path.join(root,retained,'original'),'utf8'),'original bytes');assert.equal((await inspectRecoveryTransaction(retained.slice('.shinian-verified-move-native-'.length))).phase,'source-cleanup-finished');}
+ else assert.ok(names.some(n=>n.startsWith('.shinian-rename-recovery-')));
 });
 
 test('number suffix cleanup previews existing name without overwrite; safe alternate retains both files',async t=>{
@@ -242,4 +251,80 @@ test('explicit opt-out and non-template name never add feedback, even with enoug
  p=await f.review.prepare('optout');assert.equal(p.learning.canLearn,true);
  assert.equal((await f.review.confirm(p.token,'项目采购归档通知.txt',false)).learned,false);
  assert.equal((await f.review.learner.status()).examples,0);
+});
+
+test('rescan accepts the current recursive scope and invalidates stale review tokens',async t=>{
+ const f=await fixture(t),root=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-rescan-scope-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const dir=path.join(root,'sub');await fs.mkdir(dir);await fs.writeFile(path.join(root,'untitled.txt'),'direct');await fs.writeFile(path.join(dir,'untitled.txt'),'child');
+ assert.equal((await f.review.scan(root,false)).count,1);
+ const first=await f.review.prepare(f.review.list({scope:'selected'}).items[0].id);
+ const deep=await f.review.rescan(true);assert.equal(deep.count,2);assert.equal(deep.recursive,true);
+ await assert.rejects(f.review.confirm(first.token,'new.txt',false),/过期/);
+ const shallow=await f.review.rescan(false);assert.equal(shallow.count,1);assert.equal(shallow.recursive,false);
+ assert.equal((await f.review.rescan()).count,1);await assert.rejects(f.review.rescan('invalid'),/范围无效/);
+ assert.equal(await fs.readFile(path.join(dir,'untitled.txt'),'utf8'),'child');
+});
+
+async function boundPreviewFixture(t){
+ const f=await fixture(t),selected=path.join(f.dir,'selected'),inner=path.join(selected,'inside'),old=path.join(f.dir,'old-selected');
+ await fs.mkdir(inner,{recursive:true});const source=await f.add('bound','selected/inside/untitled.txt','same original bytes'),target=path.join(inner,'report.txt'),system=require('../../src/main/filesystem'),{signature}=require('../../src/shared/file-signature');
+ const preview=await f.review.prepare('bound'),before=signature(await system.lstat(source)),parent=await system.lstat(selected);
+ async function replaceAncestor(file=source){
+  const revision=file===source?before:signature(await system.lstat(file));
+  await fs.rename(selected,old);await fs.mkdir(selected);await fs.rename(path.join(old,'inside'),inner);
+  assert.equal(signature(await system.lstat(file)),revision);assert.notEqual((await system.lstat(selected)).inoExact,parent.inoExact);
+ }
+ async function unchanged(){assert.equal(await fs.readFile(source,'utf8'),'same original bytes');await assert.rejects(fs.lstat(target),{code:'ENOENT'});assert.equal(f.saved(),0);assert.equal(f.history[0].target,source);}
+ async function restoreAncestor(){
+  await fs.rename(inner,path.join(old,'inside'));await fs.rmdir(selected);await fs.rename(old,selected);
+  assert.equal(signature(await system.lstat(source)),before);assert.equal((await system.lstat(selected)).inoExact,parent.inoExact);
+ }
+ return {...f,source,target,preview,system,replaceAncestor,restoreAncestor,unchanged};
+}
+test('old name preview rejects replaced ancestor even when file inode and revision are unchanged',async t=>{
+ const f=await boundPreviewFixture(t);assert.equal((await f.review.checkTarget(f.preview.token,'report.txt')).status,'available');
+ await f.replaceAncestor();await assert.rejects(f.review.confirm(f.preview.token,'report.txt',false),/目录身份已变化/);await f.unchanged();
+ await f.restoreAncestor();await assert.rejects(f.review.confirm(f.preview.token,'report.txt',false),/过期/);await f.unchanged();
+});
+test('target availability response cannot refresh the original preview directory authorization',async t=>{
+ const f=await boundPreviewFixture(t),lstat=f.system.lstat;let replaced=false;
+ t.mock.method(f.system,'lstat',async(file,...args)=>{if(file===f.target&&!replaced){replaced=true;await f.replaceAncestor();}return lstat(file,...args);});
+ await assert.rejects(f.review.checkTarget(f.preview.token,'report.txt'),/目录身份已变化/);assert.equal(replaced,true);await f.unchanged();
+});
+test('directory replacement during final confirmation after target check is rejected before any rename or history',async t=>{
+ const f=await boundPreviewFixture(t),lstat=f.system.lstat;let replaced=false;
+ t.mock.method(f.system,'lstat',async(file,...args)=>{if(file===f.target&&!replaced){replaced=true;await f.replaceAncestor();}return lstat(file,...args);});
+ await assert.rejects(f.review.confirm(f.preview.token,'report.txt',false),/目录身份已变化/);assert.equal(replaced,true);await f.unchanged();
+});
+test('exclusive name fallback keeps original ancestor evidence even if replaced after final source proof',async t=>{
+ const f=await boundPreviewFixture(t),native=require('../../src/main/rename-history'),rename=native.renameHistoryEntries;
+ t.mock.method(f.system,'link',async()=>{throw Object.assign(Error('link unsupported'),{code:'ENOTSUP',syscall:'link'});});
+ let called=0,recovery;
+ if(process.platform==='linux'){const handoff=require('../../src/main/custody-handoff'),move=handoff.moveBound;t.mock.method(handoff,'moveBound',async plan=>{called++;await f.replaceAncestor();return move(plan);});}
+ else t.mock.method(native,'renameHistoryEntries',async(...args)=>{called++;await f.replaceAncestor();return rename(...args);});
+ await assert.rejects(f.review.confirm(f.preview.token,'report.txt',false),e=>{recovery=e.retainedTarget;return process.platform==='linux'?e.code==='SOURCE_CLEANUP_FAILED'&&!!recovery:/目录身份已变化/.test(e.message);});assert.equal(called,1);await f.unchanged();
+ if(process.platform==='linux'){assert.equal(await fs.readFile(path.join(recovery,'original'),'utf8'),'same original bytes');const id=path.basename(recovery).slice('.shinian-verified-move-native-'.length);assert.equal((await inspectRecoveryTransaction(id)).phase,'recovery-required');}
+ else assert.deepEqual((await fs.readdir(path.dirname(f.source))).sort(),['untitled.txt']);
+});
+test('safe native same-directory exclusive fallback still works for failed ENOTSUP hardlink, not independent-copy retirement',async t=>{
+ const f=await boundPreviewFixture(t);let links=0;t.mock.method(f.system,'link',async()=>{links++;throw Object.assign(Error('link unsupported'),{code:'ENOTSUP',syscall:'link'});});
+ const result=await f.review.confirm(f.preview.token,'report.txt',false);
+ if(process.platform==='linux'){assert.equal(links,0);const d=result.updated.nameReviewRecovery.copyRecovery;assert.ok(d.nativeMove&&d.custodyVersion===2);assert.equal(await fs.readFile(d.quarantined,'utf8'),'same original bytes');assert.notEqual((await fs.stat(d.quarantined)).ino,(await fs.stat(f.target)).ino);}
+ else{assert.equal(links,1);assert.equal(result.updated.nativeNameRename,true);}
+ assert.equal(await fs.readFile(f.target,'utf8'),'same original bytes');await assert.rejects(fs.access(f.source));assert.equal(f.saved(),1);
+});
+test('unrelated directory contents can change without rebinding or invalidating a valid preview',async t=>{
+ const f=await boundPreviewFixture(t),sibling=path.join(path.dirname(f.source),'unrelated.txt');await fs.writeFile(sibling,'preserve sibling');
+ const result=await f.review.confirm(f.preview.token,'report.txt',false);
+ assert.equal(result.updated.target,f.target);assert.equal(await fs.readFile(f.target,'utf8'),'same original bytes');assert.equal(await fs.readFile(sibling,'utf8'),'preserve sibling');assert.equal(f.saved(),1);
+});
+
+test('directory replacement during durable rename history save retains transaction recovery instead of cleaning its private artifacts',async t=>{
+ const f=await boundPreviewFixture(t),save=f.review.saveHistory;
+ f.review.saveHistory=async()=>{await save();await f.replaceAncestor(f.target);};
+ const done=await f.review.confirm(f.preview.token,'report.txt',false);
+ assert.equal(f.saved(),1);assert.match(done.cleanupWarning,/目录身份已变化/);assert.equal(await fs.readFile(f.target,'utf8'),'same original bytes');
+ const recovery=done.updated.nameReviewRecovery.copyRecovery;
+ assert.equal(await fs.readFile(recovery.quarantined,'utf8'),'same original bytes');
+ assert.equal((await inspectRecoveryTransaction(recovery.id)).phase,'cleanup-pending');
 });

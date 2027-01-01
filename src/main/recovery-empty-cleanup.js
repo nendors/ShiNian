@@ -6,14 +6,39 @@ const path=require('node:path'),{fs}=require('./exact-stat');
 const {sameIdentity,sameRevision,hasExactIdentity}=require('./safe-install');
 const {readRecord,readEvents,statNoLinks,inspectJournal}=require('./recovery-worker');
 const {intersectsProtected}=require('./sync-protection');
-const supported=new Set(['verified-copy','verified-move','retire-copy','rule-trash']);
+const supported=new Set(['verified-copy','verified-move','retire-copy','rule-trash','native-move']);
+async function releasedCustody(registryRoot,record){
+ const {readBoundJSON,readBoundText,sameParents,absent,checkSinglePayload}=require('./custody-handoff'),ledger=require('./move-custody-capacity');
+ const name=(suffix)=>path.join(registryRoot,record.id+'.handoff-'+suffix+'.json');
+ const fail=()=>{throw Error('独立保管额度及保留位置尚未核验；不清理暂存登记');};
+ if(record.custodyVersion===2){
+  const intent=await readBoundJSON(name('intent')),receipt=await readBoundJSON(name('receipt')),i=intent.value,r=receipt.value;
+  if(ledger.handoffStatus(registryRoot,record.id,receipt.digest)!=='released'||i.id!==record.id||r.id!==record.id||i.source!==record.custody||r.source!==i.source||r.target!==i.target||r.intentDigest!==intent.digest||r.fingerprint!==i.fingerprint)fail();
+  await sameParents(i);await absent(i.source);await checkSinglePayload(r.target,r.targetProof,r.fingerprint);return true;
+ }
+ if(![1,3,4].includes(record.custodyVersion))return fail();
+ const total=await readBoundJSON(name('total-receipt')),summary=total.value.summary;
+ const registration=await readBoundJSON(path.join(registryRoot,record.id+'.json')),events=await readBoundText(path.join(registryRoot,record.id+'.jsonl'),256*1024);
+ if(ledger.handoffStatus(registryRoot,record.id,total.digest)!=='released'||summary?.id!==record.id||summary.registrationDigest!==registration.digest||summary.historyDigest!==events.digest||!Array.isArray(summary.parts)||summary.parts.length!==2||new Set(summary.parts.map(p=>p.role)).size!==2)fail();
+ for(const part of summary.parts){
+  if(!['custody','quarantined'].includes(part.role)||part.source!==record[part.role])fail();
+  const intent=await readBoundJSON(name(part.role+'-intent')),receipt=await readBoundJSON(name(part.role+'-receipt')),i=intent.value,r=receipt.value;
+  if(part.intentDigest!==intent.digest||part.receiptDigest!==receipt.digest||i.id!==record.id||r.id!==record.id||i.role!==part.role||r.role!==part.role||i.source!==part.source||r.source!==i.source||i.target!==part.target||r.target!==i.target||r.intentDigest!==intent.digest||r.fingerprint!==part.fingerprint||r.historicalStatus!==part.historicalStatus)fail();
+  await sameParents(i);await absent(i.source);await checkSinglePayload(r.target,r.targetProof,r.fingerprint);
+ }
+ return true;
+}
 async function planEmptyArtifacts(registryRoot,id,protectedRoots=[]){
+ if(await require('./workflow-stage-relocation').hasStageRelocation(registryRoot,id)||await require('./retained-tree-handoff').hasEvidence(registryRoot,id))throw Error('存在生成暂存移交登记，禁止空残留清理');
  const record=await readRecord(registryRoot,id),events=await readEvents(registryRoot,id);
  if(!supported.has(record.operation))throw Error('本工具仅清理已登记的复制、移动及回收空暂存目录');
- if(!events.valid||!(['completed','rolled-back'].includes(events.phase)||events.phase==='cleanup-pending'&&events.events.some(e=>e.phase==='history-saved')))throw Error('事务尚未达到安全清理阶段，保留全部数据');
+ if(!events.valid)throw Error('事务尚未达到安全清理阶段，保留全部数据');
+ if(record.operation==='verified-move'&&record.sourceProof.kind==='directory'&&events.phase==='cleanup-pending')throw Error('旧目录缺少完整保管移交回执，保留登记与现存数据');
+ if(record.custodyVersion!==undefined)await releasedCustody(registryRoot,record);
+ else if(record.operation==='native-move'||!(['completed','rolled-back'].includes(events.phase)||events.phase==='cleanup-pending'&&events.events.some(e=>e.phase==='history-saved')))throw Error('事务尚未达到安全清理阶段，保留全部数据');
  const roots=[record.root,...(record.sourceRoot?[record.sourceRoot]:[])];
  if(roots.some(root=>intersectsProtected(root,protectedRoots)))throw Error('同步保护目录不执行清理；请核对客户端和恢复记录');
- const privatePaths=[record.staged,record.quarantined].filter(Boolean);
+ const privatePaths=[record.staged,record.quarantined,record.custody].filter(Boolean);
  // Do not touch any directories if a private payload still exists or is
  // unavailable. ENOENT is only useful for an accessible drive.
  for(const file of privatePaths){
@@ -53,7 +78,7 @@ async function previewEmptyArtifacts(registryRoot,id,protectedRoots=[]){
 async function cleanEmptyArtifacts(registryRoot,id,protectedRoots=[]){
  const {plans,events,privatePaths}=await planEmptyArtifacts(registryRoot,id,protectedRoots);
  const removed=[];
- async function checkPayloads(){for(const file of privatePaths){const state=await statNoLinks(file);if(state.state!=='missing'||(await statNoLinks(path.parse(file).root)).state!=='present')throw Error('暂存副本或隔离原件状态已变化：'+file+'。停止清理。');}}
+ async function checkPayloads(){if(await require('./workflow-stage-relocation').hasStageRelocation(registryRoot,id)||await require('./retained-tree-handoff').hasEvidence(registryRoot,id))throw Error('生成暂存移交登记已存在，停止清理');for(const file of privatePaths){const state=await statNoLinks(file);if(state.state!=='missing'||(await statNoLinks(path.parse(file).root)).state!=='present')throw Error('暂存副本或隔离原件状态已变化：'+file+'。停止清理。');}}
  for(const plan of plans){
   async function checkRoot(){const st=await statNoLinks(plan.root);if(st.state!=='present'||!sameIdentity(st.stat,plan.stat))throw Error('暂存目录身份改变，停止清理');}
   await checkPayloads();await checkRoot();
@@ -69,7 +94,7 @@ async function cleanEmptyArtifacts(registryRoot,id,protectedRoots=[]){
    if((await fs.readdir(plan.root)).some(n=>n!==path.basename(plan.journal.file)))throw Error('暂存目录出现新内容，停止清理');
    await fs.unlink(plan.journal.file);
   }
-  await checkRoot();await fs.rmdir(plan.root);removed.push(plan.root);
+  await checkPayloads();await checkRoot();await fs.rmdir(plan.root);removed.push(plan.root);
  }
  return {removed,phase:events.phase,unresolved:!['completed','rolled-back'].includes(events.phase)};
 }

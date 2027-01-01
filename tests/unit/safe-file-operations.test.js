@@ -7,13 +7,15 @@ const { execute, inside } = require('../../src/main/organizer');
 const filesystem = require('../../src/main/filesystem');
 const { renameHistoryEntries } = require('../../src/main/rename-history');
 const { fingerprint, undo } = require('../../src/main/undo');
-const { processPathsNow } = require('../../src/main/pipeline');
+const { processPathsNow,recordResults } = require('../../src/main/pipeline');
+const registry=require('../../src/main/recovery-registry');
 const { DateNormalizer } = require('../../src/main/dates-service');
 const { DuplicateIndex } = require('../../src/main/duplicate-index-service');
 
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'shinian-safety-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
+  registry.configureRecoveryRegistry(path.join(root,'.user-data','recovery-registry'));
   return root;
 }
 
@@ -59,20 +61,25 @@ test('overwrite: replacing a changed target is blocked before touching original'
   await assertNoStages(root);
 });
 
-test('overwrite: success retires old target only after the new one is verified', async t => {
+test('overwrite: success verifies new target then retains old target and independent original after history', async t => {
   const { root, source, target, recycled, item } = await overwriteFixture(t, 'move');
-  const result = await execute(item, null, null, undefined, null, async old => {
-    assert.equal(await fs.readFile(target, 'utf8'), 'new');
-    assert.equal(path.basename(old), path.basename(target));
-    await assert.rejects(fs.lstat(source), { code: 'ENOENT' });
-    await fs.rename(old, recycled);
-  });
-  assert.equal(result.overwroteTarget, true);
-  assert.equal(await fs.readFile(recycled, 'utf8'), 'old');
-  assert.equal(await fs.readFile(target, 'utf8'), 'new');
-  await assertNoStages(root);
+  let calls=0,saves=0;
+  const trash=async old=>{calls++;await fs.rename(old,recycled);};
+  const result=await execute(item,null,null,undefined,null,trash),d=result.overwriteRecovery;
+  assert.equal(result.overwroteTarget,true);
+  assert.equal(await fs.readFile(target,'utf8'),'new');
+  await assert.rejects(fs.lstat(source),{code:'ENOENT'});
+  assert.equal(await fs.readFile(d.previous,'utf8'),'old');
+  assert.equal(await fs.readFile(d.quarantined,'utf8'),'new');
+  assert.equal(path.basename(d.previous),path.basename(target));
+  assert.equal(calls,0);
+  const config={history:[]};
+  await recordResults({configStore:{config,save:async()=>{if(++saves===1){assert.equal(calls,0);assert.equal(await fs.readFile(d.previous,'utf8'),'old');assert.equal(await fs.readFile(target,'utf8'),'new');}}},results:[result],rulesFor:()=>false,automaticRetry:false,currentTask:{id:'overwrite-retain',label:'覆盖'},broadcast:()=>{},trash});
+  assert.equal(saves,2);assert.equal(result.overwriteRetained,true);assert.equal(calls,0);
+  assert.notEqual((await fs.stat(d.quarantined)).ino,(await fs.stat(target)).ino);
+  assert.equal(await fs.readFile(d.previous,'utf8'),'old');assert.equal(await fs.readFile(d.quarantined,'utf8'),'new');
+  assert.equal(await fs.readFile(target,'utf8'),'new');assert.equal((await registry.inspectRecoveryTransaction(d.id)).phase,'cleanup-pending');
 });
-
 test('overwrite: source isolation blocked returns to old target and leaves original source', async t => {
   const { root, source, target, item } = await overwriteFixture(t, 'move');
   const quarantine=require('../../src/main/private-quarantine'),move=quarantine.moveExclusive;
@@ -205,16 +212,19 @@ test('fast move: response times out after actual source isolation; sole resultin
   const root = await fixture(t), source = path.join(root, 'source.txt'), target = path.join(root, 'target.txt');
   await fs.writeFile(source, 'sole copy');
   const quarantine=require('../../src/main/private-quarantine'),move=quarantine.moveExclusive;
-  t.mock.method(quarantine,'moveExclusive',async(from,to)=>{
-    await move(from,to);
-    throw Object.assign(new Error('late response'),{code:'FILE_TIMEOUT'});
-  });
+  let injected=0;
+  if(process.platform==='linux'){
+    const handoff=require('../../src/main/custody-handoff'),bound=handoff.moveBound;
+    t.mock.method(handoff,'moveBound',async args=>{await bound(args);if(args.source===source){injected++;throw Object.assign(new Error('late response'),{code:'FILE_TIMEOUT'});}});
+  }else t.mock.method(quarantine,'moveExclusive',async(from,to)=>{await move(from,to);if(from===source){injected++;throw Object.assign(new Error('late response'),{code:'FILE_TIMEOUT'});}});
   const result = await execute({ source, target, action: 'move' });
+  assert.equal(injected,1);
   assert.equal(result.fastMove, true);
   assert.ok(result.cleanupWarning);
   assert.ok(result.undoFingerprint);
   assert.equal(await fs.readFile(target, 'utf8'), 'sole copy');
   await assert.rejects(fs.lstat(source), { code: 'ENOENT' });
+  if(process.platform==='linux'){assert.equal(await fs.readFile(result.copyRecovery.quarantined,'utf8'),'sole copy');assert.notEqual((await fs.stat(result.copyRecovery.quarantined)).ino,(await fs.stat(target)).ino);}
 });
 
 test('manual scans ignore year directories, links and special items, not a regular file named by year', async t => {
@@ -262,10 +272,19 @@ test('no-clobber: source path replaced immediately before link, never delete rep
   assert.equal(await fs.readFile(old,'utf8'),'original');assert.equal(await fs.readFile(source,'utf8'),'new replacement');assert.equal(await fs.readFile(target,'utf8'),'new replacement');
 });
 
-test('ordinary fast move: target created immediately before exclusive link, preserve both originals',async t=>{
+test('ordinary fast move: target created immediately before exclusive publication, preserve both originals',async t=>{
  const root=await fixture(t),source=path.join(root,'source.txt'),target=path.join(root,'target.txt');
- await fs.writeFile(source,'incoming');const link=filesystem.link;
- t.mock.method(filesystem,'link',async(from,to)=>{if(to===target)await fs.writeFile(to,'competitor',{flag:'wx'});return link(from,to);});
- await assert.rejects(execute({source,target,action:'move'}),{code:'EEXIST'});
+ await fs.writeFile(source,'incoming');const link=filesystem.link;let injected=0;
+ if(process.platform==='linux'){
+  const handoff=require('../../src/main/custody-handoff'),bound=handoff.moveBound;
+  t.mock.method(handoff,'moveBound',async args=>{if(args.target===target){injected++;await fs.writeFile(target,'competitor',{flag:'wx'});}return bound(args);});
+ }else t.mock.method(filesystem,'link',async(from,to)=>{if(to===target){injected++;await fs.writeFile(to,'competitor',{flag:'wx'});}return link(from,to);});
+ let recovery;
+ await assert.rejects(execute({source,target,action:'move'}),e=>{recovery=e.retainedTarget;return process.platform==='linux'?e.code==='SOURCE_CLEANUP_FAILED'&&!!recovery:e.code==='EEXIST';});
+ assert.equal(injected,1);
  assert.equal(await fs.readFile(source,'utf8'),'incoming');assert.equal(await fs.readFile(target,'utf8'),'competitor');
+ if(process.platform==='linux'){
+  const retained=path.join(recovery,'original');assert.equal(await fs.readFile(retained,'utf8'),'incoming');assert.notEqual((await fs.stat(retained)).ino,(await fs.stat(source)).ino);
+  const tx=(await registry.listRecoveryTransactions()).transactions;assert.ok(tx.some(r=>r.phase==='recovery-required'&&r.locations.quarantined.status==='present'));
+ }
 });

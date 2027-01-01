@@ -13,7 +13,7 @@ function ReviewWorkbenchContent({tab,state,onNavigate,onSavePreferences,onMessag
  async function scan(refresh){
   if(busy||!enabled||!active)return;
   setScanning(true);setError('');
-  try{const r=await (refresh?backend.nameReviewRescan():backend.nameReviewChooseFolder(recursive));if(r){setScanInfo(r);setScope('selected');setRevision(n=>n+1);}}
+  try{const r=await (refresh?backend.nameReviewRescan(recursive):backend.nameReviewChooseFolder(recursive));if(r){setScanInfo(r);setRecursive(r.recursive===true);setScope('selected');setRevision(n=>n+1);}}
   catch(e){setError(String(e?.message||e).replace(/^Error invoking remote method '[^']+': (?:Error: )?/,''));}
   finally{setScanning(false);}
  }
@@ -30,9 +30,9 @@ function ReviewWorkbenchContent({tab,state,onNavigate,onSavePreferences,onMessag
     <select aria-label={tab==='versions'?'版本候选来源':'候选来源'} value={scope} disabled={busy||!enabled} onChange={e=>setScope(e.target.value)}><option value="history">整理历史</option><option value="selected">所选目录</option><option value="both">历史及所选目录</option></select>
     <button disabled={busy||!enabled} onClick={()=>scan(false)}>选择本地文件夹</button>
     {!!scanInfo&&<button disabled={busy||!enabled} onClick={()=>scan(true)}>重新扫描所选目录</button>}
-    <label className="check"><input type="checkbox" checked={recursive} disabled={busy||!enabled} onChange={e=>setRecursive(e.target.checked)}/> 包含子目录</label>
+    <label className="check"><input type="checkbox" checked={recursive} disabled={busy||!enabled} onChange={e=>{setRecursive(e.target.checked);setRevision(n=>n+1);}}/> 包含子目录</label>
    </div>
-   {scanInfo&&<small title={scanInfo.root}>{scanInfo.root}{scanInfo.truncated?' · 扫描达到上限，结果不完整':''}</small>}
+   {scanInfo&&<small title={scanInfo.root}>{scanInfo.root} · {scanInfo.recursive?'实际扫描包含子目录':'实际扫描仅当前目录'}{recursive!==!!scanInfo.recursive?'（范围已更改，重新扫描后生效）':''}{scanInfo.truncated?' · 扫描达到上限，结果不完整':''}</small>}
    {scanning&&<p role="status">正在扫描文件夹（仅元数据）…</p>}{error&&<p role="alert" className="recovery-warning">{error}</p>}
   </div>}
   <NameReviewTab hidden={tab!=='names'} state={state} shared={{...shared,onBusy:setNameBusy}} onRelated={file=>related(file,'versions')} onSavePreferences={onSavePreferences} onMessage={onMessage}/>

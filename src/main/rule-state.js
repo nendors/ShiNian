@@ -98,7 +98,7 @@ function finishRename(item,cleaned){
  const db=openWriter(),row=db.prepare("SELECT * FROM rename_attempt WHERE id=?").get(item.renameAttemptId);
  if(!row||row.phase!=='running')return;
  const ok=cleaned===true&&!item.error&&!item.skipped&&item.id&&item.fastMove===true&&item.undoFingerprint===row.content&&item.target===row.target;
- db.prepare("UPDATE rename_attempt SET phase=?,history_id=?,detail=?,updated_at=? WHERE id=? AND phase='running'").run(ok?'done':'failed',item.id||null,ok?null:item.error||item.skipped||'原地改名事务未完全确认',new Date().toISOString(),row.id);
+ db.prepare("UPDATE rename_attempt SET phase=?,history_id=?,detail=?,updated_at=? WHERE id=? AND phase='running'").run(ok?'done':'failed',item.id||null,ok?(item.custodyRetention?.state==='retained'?'已确认原地改名，独立保管仍保留':null):item.error||item.skipped||'原地改名事务未完全确认',new Date().toISOString(),row.id);
 }
 function hasPendingRenames(){
  if(!configured())return false;return Boolean(read(db=>db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='rename_attempt'").get()&&db.prepare("SELECT 1 FROM rename_attempt WHERE phase<>'done' LIMIT 1").get()));

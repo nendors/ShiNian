@@ -9,11 +9,12 @@ const {NameLearning}=require('./name-learning');
 const {pathPolicy,intersectsProtected,contains,protectionContains}=require('./sync-protection');
 const {findOnlineOnly,syncRoots}=require('./cloud-files');
 const {validateFileName}=require('./rename-history');
-const {checkedParent,recheck,finalizeVerifiedCopy}=require('./verified-copy');
+const {checkedParent,recheck,assertDirectoryChain,finalizeVerifiedCopy}=require('./verified-copy');
 const {execute}=require('./organizer');
 const {optionalStat}=require('./safe-install');
 const taskHistory=require('../shared/task-history');
 const filesystem=require('./filesystem');
+const foldedName=name=>name.normalize('NFC').toLowerCase();
 // Preserve exact legacy-safe sample IDs. For an unsafe integer, never
 // make two distinct 64-bit identities share one feedback record. A rounded
 // legacy sample is ambiguous: keep it, but do not count the same bucket twice.
@@ -24,6 +25,7 @@ function learningIdentity(stat){
  if(!/^[1-9]\d{0,31}$/.test(stat.birthtimeNsExact||''))return null;
  return {id:'file-exact:'+stat.devExact+':'+stat.inoExact+':'+stat.birthtimeNsExact,legacyId:oldId};
 }
+const historyContract=item=>JSON.stringify([item.id,item.source,item.target,item.action,item.undoFingerprint,item.copyRecovery?.id,item.nameReviewRecovery?.copyRecovery?.id,item.inPlaceRename===true,item.nativeNameRename===true]);
 const ACTIVE=item=>item?.id&&item.target&&!item.error&&!item.skipped&&!item.undoneAt&&!item.replacedAt&&!item.trashed&&!organizingExcluded(item.target);
 function safeTitle(value){
  let s=String(value||'').normalize('NFKC').replace(/[<>:"/\\|?*\x00-\x1f]/g,' ').replace(/\s+/g,' ').trim().replace(/[. ]+$/,'');
@@ -68,7 +70,7 @@ class NameReview{
    const {rows,...info}=result;this.scanInfo=info;this.tokens.clear();this.collisionCandidates.clear();return {...info,count:rows.length};
   }finally{this.scanning=false;}
  }
- async rescan(){if(!this.scanInfo)throw Error('请先选择目录');return this.scan(this.scanInfo.root,this.scanInfo.recursive);}
+ async rescan(recursive){if(!this.scanInfo)throw Error('请先选择目录');if(recursive!==undefined&&typeof recursive!=='boolean')throw Error('扫描范围无效');return this.scan(this.scanInfo.root,recursive===undefined?this.scanInfo.recursive:recursive);}
  entriesForScope(scope='history'){
   const records=this.history(),archived=new Set(records.filter(h=>ACTIVE(h)&&h.versionArchive&&h.versionSourceRecordId).map(h=>h.versionSourceRecordId));
   const history=new Map();for(const h of records)if(ACTIVE(h)&&!archived.has(h.id)&&!history.has(pathKey(h.target)))history.set(pathKey(h.target),h);
@@ -119,16 +121,16 @@ class NameReview{
  }
  async prepare(id){
   if(this.settings().nameReviewEnabled===false)throw Error('开发者设置已关闭智能内容预览');
-  const h=this.item(id),file=h.target;
+  const h=this.item(id),file=h.target,contract=h.scan?null:historyContract(h);
   if(this.privateRoots().some(root=>contains(root,file)))throw Error('应用或系统私有目录不允许内容预览或改名');
   const policy=pathPolicy(file,this.roots());if(policy&&(h.scan||policy.kind!=='protected'||(await findOnlineOnly([file],{strictRoots:this.roots()})).has(file)))throw Error('同步文件可能未完整下载或状态未知，未读取内容，请先复制到非同步的普通本机目录，或在Windows核验无重解析属性的本机副本');
-  const parents=await checkedParent(file);
+  const parents=await checkedParent(file);await assertDirectoryChain(parents,this.fileSystem);
   const before=await this.fileSystem.lstat(file);
   if(h.scan&&signature(before)!==h.scanRevision)throw Error('文件扫描后已变化，请刷新目录');
   if(!before.isFile()||before.isSymbolicLink())throw Error('仅支持普通文件的内容预览');
   const snapshot=signature(before);let localMetadata=null,localMetadataError='',observed=null,recentRuleSuccess=[];try{const rs=require('./rule-state');if(rs.configured()){observed=rs.arrival(file,before);recentRuleSuccess=rs.recentSuccess(before);}}catch{}try{localMetadata=await require('./local-metadata').readLocalMetadata(file,before);}catch(e){localMetadataError=e.message;}let view={text:'',image:null,contentError:'',imageError:''};
   try{view=await this.recognizer.text(file,{preview:true});}catch(e){view.contentError=e.message;}
-  await recheck(parents);
+  await assertDirectoryChain(parents,this.fileSystem);
   if(this.item(id).target!==file||signature(await this.fileSystem.lstat(file))!==snapshot)throw Error('文件在预览期间变化，请重新预览');
   const suggestion=candidates(view.text||'',path.basename(file));
   const cleanedSuffix=cleanNumberSuffix(path.basename(file),false);
@@ -161,20 +163,35 @@ class NameReview{
     }
    }catch(e){learning.state='unavailable';learning.canLearn=false;modelWarning='本地学习记录不可读；仍可手动命名';}
   }
+  await this.verifyBinding({id,file,snapshot,parents,contract,birthtimeNsExact:before.birthtimeNsExact},false);
   const now=Date.now();for(const [token,v] of this.tokens)if(v.expires<=now)this.tokens.delete(token);if(this.tokens.size>=32)this.tokens.delete(this.tokens.keys().next().value);
-  const token=randomUUID();this.tokens.set(token,{id,file,snapshot,parents,expires:now+15*60000,options:suggestion.options,vector,exampleId,modelGeneration,legacyExampleId,canLearn:learning.canLearn});
+  const token=randomUUID();this.tokens.set(token,{id,file,snapshot,parents,contract,birthtimeNsExact:before.birthtimeNsExact,expires:now+15*60000,options:suggestion.options,vector,exampleId,modelGeneration,legacyExampleId,canLearn:learning.canLearn});
   return{token,file,localMetadata,localMetadataError,observed,recentRuleSuccess,originalName:path.basename(file),reason:suggestion.reason,options:suggestion.options,learned,learning,modelWarning,excerpt:String(view.text||'').slice(0,4000),image:view.image||null,contentError:view.contentError||'',imageError:view.imageError||'',offline:true};
  }
- async assertPending(token){
+ assertHistoryBinding(pending){
+  const current=this.item(pending.id),bound=this.history().filter(h=>ACTIVE(h)&&pathKey(h.target)===pathKey(pending.file));
+  if(pending.contract===null?(bound.length>0||!current.scan):bound.length!==1||historyContract(bound[0])!==pending.contract||historyContract(current)!==pending.contract)throw Error('命名原历史关联已变化，请重新预览');
+  return current;
+ }
+ async verifyBinding(pending,checkEditPolicy=true){
   if(this.settings().nameReviewEnabled===false)throw Error('智能命名已关闭');
-  const pending=this.tokens.get(token);
-  if(!pending||pending.expires<Date.now())throw Error('预览已过期，请重新查看文件');
-  const current=this.item(pending.id),file=current.target;
-  if(file!==pending.file||this.privateRoots().some(root=>contains(root,file))||intersectsProtected(file,this.roots()))throw Error('文件路径变化或受到保护，不自动改名');
-  if(pending.parents)await recheck(pending.parents);
+  const current=this.assertHistoryBinding(pending),file=current.target;
+  if(file!==pending.file||this.privateRoots().some(root=>contains(root,file))||checkEditPolicy&&intersectsProtected(file,this.roots()))throw Error('文件路径变化或受到保护，不自动改名');
+  await assertDirectoryChain(pending.parents,this.fileSystem);
   const st=await this.fileSystem.lstat(file);
-  if(!st.isFile()||st.isSymbolicLink()||signature(st)!==pending.snapshot)throw Error('文件已变更，请重新预览');
-  return pending;
+  if(!st.isFile()||st.isSymbolicLink()||signature(st)!==pending.snapshot||pending.birthtimeNsExact!==undefined&&st.birthtimeNsExact!==pending.birthtimeNsExact)throw Error('文件已变更，请重新预览');
+  await assertDirectoryChain(pending.parents,this.fileSystem);
+  if(this.assertHistoryBinding(pending).target!==file||this.privateRoots().some(root=>contains(root,file))||checkEditPolicy&&intersectsProtected(file,this.roots())||this.settings().nameReviewEnabled===false)throw Error('文件路径或安全设置已变化，请重新预览');
+  return st;
+ }
+ async assertPending(token,withStat=false){
+  const pending=this.tokens.get(token);
+  if(!pending||pending.expires<Date.now()){this.tokens.delete(token);throw Error('预览已过期，请重新查看文件');}
+  try{
+   const stat=await this.verifyBinding(pending);
+   if(this.tokens.get(token)!==pending||pending.expires<Date.now())throw Error('预览已过期，请重新查看文件');
+   return withStat?{pending,stat}:pending;
+  }catch(error){this.tokens.delete(token);throw error;}
  }
  collisionItem(id){
   const entry=this.collisionCandidates.get(id);
@@ -186,19 +203,22 @@ class NameReview{
   if(path.extname(clean)!==path.extname(file))throw Error('内容命名不得改变文件扩展名');
   if(pathKey(path.join(path.dirname(file),clean))===pathKey(file))return {status:'available'};
   const target=path.join(path.dirname(file),clean),occupied=await optionalStat(this.fileSystem,target);
-  if(!occupied)return {status:'available'};
+  const names=process.platform==='linux'?await this.fileSystem.readdir(path.dirname(file)):[],folded=new Set(names.map(foldedName)),equivalent=names.filter(x=>foldedName(x)===foldedName(clean));
+  if(!occupied&&!equivalent.length){await this.assertPending(token);return {status:'available'};}
   const ext=path.extname(clean),base=clean.slice(0,clean.length-ext.length);let alternate=null;
   for(let i=0;i<100;i++){
     const suffix='_保留副本'+(i?'-'+(i+1):'')+ext;
     let stem='';for(const ch of base){if(Buffer.byteLength(stem+ch+suffix,'utf8')>240||(stem+ch+suffix).length>240)break;stem+=ch;}
     if(!stem)break;
     const name=validateFileName(stem+suffix);
-    if(!await optionalStat(this.fileSystem,path.join(path.dirname(file),name))){alternate=name;break;}
+    if(!folded.has(foldedName(name))&&!await optionalStat(this.fileSystem,path.join(path.dirname(file),name))){alternate=name;break;}
   }
   await this.assertPending(token);
   const info={status:'collision',target,alternate,original:path.basename(file),desired:clean};
+  if(!occupied||equivalent.some(x=>x!==clean))return {...info,reason:'存在大小写或Unicode等价名称，不授予模糊回收；请选择不冲突的名称'};
   if(!occupied.isFile()||occupied.isSymbolicLink()||!hasExactIdentity(occupied)||occupied.nlink!==1||organizingExcluded(target)||intersectsProtected(target,this.roots()))return {...info,reason:'同名位置不是独立且可核验的普通文件，仅允许保留两份'};
   if((await findOnlineOnly([file,target],{strictRoots:this.roots()})).size)return {...info,reason:'内容仅在线或状态未知，仅允许安全改名到不冲突名称'};
+  await this.assertPending(token);
   const now=Date.now();for(const [id,c]of this.collisionCandidates)if(c.expires<=now||!this.tokens.has(c.sourceToken))this.collisionCandidates.delete(id);
   while(this.collisionCandidates.size>=32)this.collisionCandidates.delete(this.collisionCandidates.keys().next().value);
   const existingId='collision-'+randomUUID();
@@ -206,28 +226,26 @@ class NameReview{
   return {...info,currentId:p.id,existingId};
  }
  async confirm(token,newName,learn){
-  if(this.settings().nameReviewEnabled===false)throw Error('智能命名已关闭');
-  const pending=this.tokens.get(token);
-  if(!pending||pending.expires<Date.now())throw Error('预览已过期，请重新查看文件');
-  const h=this.item(pending.id),file=h.target;
-  if(this.privateRoots().some(root=>contains(root,file)))throw Error('应用或系统私有目录不允许改名');
-  if(intersectsProtected(file,this.roots()))throw Error('同步保护目录不允许自动改名，先核对客户端同步状态');
-  const stat=await this.fileSystem.lstat(file);
-  if(file!==pending.file||signature(stat)!==pending.snapshot||stat.isSymbolicLink()||!stat.isFile())throw Error('文件已变更，请重新预览，不会改名');
+  const {pending,stat}=await this.assertPending(token,true),file=pending.file;
   const clean=validateFileName(newName);
   if(path.extname(clean)!==path.extname(file))throw Error('内容命名不得改变文件扩展名');
   if(clean===path.basename(file)){this.tokens.delete(token);return{updated:null,learned:false,learningWarning:''};}
   const target=path.join(path.dirname(file),clean);
-  if(pathKey(target)===pathKey(file))throw Error('仅改变大小写的重命名请使用批量改名');
+  if(pathKey(target)===pathKey(file)||process.platform==='linux'&&foldedName(clean)===foldedName(path.basename(file)))throw Error('仅改变大小写的重命名请使用批量改名');
   if(await optionalStat(this.fileSystem,target))throw Error('同目录已存在同名项目，不覆盖');
-  this.tokens.delete(token);
-  const parents=await checkedParent(file);
-  const check=async()=>{await recheck(parents);if(signature(await this.fileSystem.lstat(file))!==pending.snapshot)throw Error('文件已变更，请重新预览，不会改名');};
+  await this.assertPending(token);this.tokens.delete(token);
+  const check=()=>this.verifyBinding(pending);
   let result,nativeJournal=null;
-  try{result=await execute({source:file,target,action:'move',directory:false,conflictPolicy:'skip'},check);}
+  if(process.platform==='linux'){
+   const bound=require('./in-place-rename-plan'),binding=bound.renameBinding(file,target,stat,pending.parents),item={source:file,target,action:'move',directory:false,conflictPolicy:'skip',inPlaceRename:true,renameBinding:binding};
+   if(!pending.birthtimeNsExact||!hasExactIdentity(stat)||stat.nlink!==1)throw Error('人工命名缺少独立精确文件身份，保留原件');
+   await bound.assertRenameBinding(item);await check();
+   result=await execute(item,check,null,()=>{},null,null,false,{protectedRoots:()=>[...this.roots(),...this.privateRoots()]});
+  }else try{result=await execute({source:file,target,action:'move',directory:false,conflictPolicy:'skip',allowCustodyMove:false},check);}
   catch(error){
-   const linkError=['UNKNOWN','ENOTSUP','EOPNOTSUPP','EXDEV','EPERM','EACCES','EINVAL'].includes(error.code)&&(error.syscall==='link'||/\blink ['"]/i.test(error.message||''));
-   if(!linkError||error.retainedTarget)throw error;
+   const cause=error.code==='MOVE_RETIREMENT_UNSAFE'?error.cause:error;
+   const linkError=['UNKNOWN','ENOTSUP','EOPNOTSUPP','EXDEV','EPERM','EACCES','EINVAL'].includes(cause?.code)&&(cause.syscall==='link'||/\blink ['"]/i.test(cause.message||''));
+   if(!linkError||error.retainedTarget||cause.retainedTarget)throw error;
    // A pure failed link is not a successful rename. Confirm that the exact
    // original revision is untouched and the desired name is still absent
    // before using the platform's exclusive (no replace) same-directory move.
@@ -235,21 +253,32 @@ class NameReview{
    const hash=await this.fileSystem.fingerprint(file);await check();
    const temporary=[{id:pending.id,target:file,source:file,action:'move',undoFingerprint:hash,directory:false}];
    const rename=require('./rename-history');
-   nativeJournal=await rename.renameHistoryEntries(temporary,[{id:pending.id,newName:clean,expectedRevision:pending.snapshot}],null,{retainJournal:true,exclusiveMove:true});
+   nativeJournal=await rename.renameHistoryEntries(temporary,[{id:pending.id,newName:clean,expectedRevision:pending.snapshot}],null,{retainJournal:true,exclusiveMove:true,expectedParents:pending.parents});
    if(nativeJournal.length!==1||nativeJournal[0].target!==target||await this.fileSystem.fingerprint(target)!==hash)throw Error('独占改名未核验，保留恢复登记，请检查恢复中心');
    result={source:file,target,action:'move',directory:false,undoFingerprint:hash,nativeNameRename:true};
   }
   if(!result.undoFingerprint||result.skipped||result.target!==target)throw Error('重命名未得到已验证的目标');
+  const recoveryId=result.copyRecovery?.id||nativeJournal?.recoveryTransactionId;
+  try{await assertDirectoryChain(pending.parents,this.fileSystem);this.assertHistoryBinding(pending);}
+  catch(error){if(recoveryId)await require('./recovery-registry').markRecovery(recoveryId,'recovery-required',{note:error.message});throw Error('改名后原目录或历史关联变化，保留恢复登记，不自动重试：'+error.message);}
   const history=this.history(),key=pathKey(file);let updated;
   const existing=history.findIndex(x=>ACTIVE(x)&&pathKey(x.target)===key);
   if(existing>=0){
    // Keep the original operation and its original undo proof unchanged.
-   updated={...history[existing],target,renamedAt:new Date().toISOString(),nameReviewConfirmedAt:new Date().toISOString(),nameReviewRecoveryId:result.copyRecovery?.id||nativeJournal?.recoveryTransactionId,...(result.copyRecovery?{nameReviewRecovery:{source:file,target,copyRecovery:result.copyRecovery,undoFingerprint:result.undoFingerprint}}:{}),...(nativeJournal?{nativeNameRename:true}:{})};history[existing]=updated;
+   const prior=history[existing],currentRecovery=result.copyRecovery?{source:file,target,copyRecovery:result.copyRecovery,undoFingerprint:result.undoFingerprint}:null;
+   const recoveries=[...(prior.nameReviewRecoveries||[])];if(prior.nameReviewRecovery&&!recoveries.some(x=>x.copyRecovery?.id===prior.nameReviewRecovery.copyRecovery?.id))recoveries.push(prior.nameReviewRecovery);if(currentRecovery)recoveries.push(currentRecovery);
+   updated={...prior,target,renamedAt:new Date().toISOString(),nameReviewConfirmedAt:new Date().toISOString(),nameReviewRecoveryId:result.copyRecovery?.id||nativeJournal?.recoveryTransactionId,...(currentRecovery?{nameReviewRecovery:currentRecovery,nameReviewRecoveries:recoveries}:{}),...(nativeJournal?{nativeNameRename:true}:{})};history[existing]=updated;
    for(let i=0;i<history.length;i++)if(history[i]?.replacedAt&&pathKey(history[i].replacement||'')===key)history[i]={...history[i],replacement:target};
   }else{
    updated={...result,id:randomUUID(),ruleName:'手动命名整理',manualNameReview:true,nameReviewConfirmedAt:new Date().toISOString(),time:new Date().toISOString()};taskHistory.stamp([updated],{id:randomUUID(),label:'手动命名整理',startedAt:updated.time});history.unshift(updated);
   }
-  await this.saveHistory();const cleanup=nativeJournal?await require('./rename-history').finalizeRenameRecovery(nativeJournal):await finalizeVerifiedCopy(result);
+  await this.saveHistory();let cleanup;
+  try{await assertDirectoryChain(pending.parents,this.fileSystem);}
+  catch(error){
+   if(recoveryId){const {markRecovery}=require('./recovery-registry');await markRecovery(recoveryId,'history-saved');await markRecovery(recoveryId,'cleanup-pending',{note:error.message});}
+   cleanup={complete:false,reason:error.message};
+  }
+  if(!cleanup)cleanup=nativeJournal?await require('./rename-history').finalizeRenameRecovery(nativeJournal):await finalizeVerifiedCopy(result);
   const cleanupWarning=cleanup?.complete===false?'已改名，恢复中心保留原件：'+cleanup.reason:'';
   for(const [id,row]of this.scanned)if(pathKey(row.target)===key)this.scanned.delete(id);
   this.broadcast();

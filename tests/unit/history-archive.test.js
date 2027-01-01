@@ -132,3 +132,16 @@ test('legacy full-manifest archive without an identity is migrated without losin
  const marker=JSON.parse(await fs.readFile(file,'utf8')).historyArchiveId;assert.match(marker,/^[a-f0-9-]{36}$/);
  assert.deepEqual(archive.latestCommitted(old.id).history,older);assert.deepEqual(archive.latestCommitted().history,current);assert.equal(archive.status().generations,2);
 });
+
+test('streaming confirmed pagination and bounded filter preserve exact order, reject uncommitted generations, and verify off-page corruption',async t=>{
+ const {file,archive}=await fixture(t);
+ const source=Array.from({length:10000},(_,i)=>({id:'id-'+i,source:'synthetic/item-'+i+'.txt',target:'fixture/'+i+'.txt',action:'copy',time:'2026-12-31T00:00:00Z',...(i%10===0?{error:'synthetic-test-error'}:{})}));
+ const token=archive.observeDurable(source);
+ const first=archive.pageCommitted(token.id,0,token.archiveId);assert.equal(first.count,10000);assert.equal(first.rows.length,20);assert.deepEqual(first.rows.map(r=>r.id),source.slice(0,20).map(r=>r.id));
+ const middle=archive.pageCommitted(token.id,5000,token.archiveId);assert.equal(middle.rows[0].id,'id-5000');assert.equal(middle.nextOffset,5020);
+ const filtered=archive.pageCommitted(token.id,20,token.archiveId,{filter:'error',query:'synthetic-test-error'});assert.equal(filtered.matched,1000);assert.equal(filtered.rows[0].id,'id-200');assert.equal(filtered.rows.length,20);
+ const pending=archive.prepare([{id:'pending'},...source]);assert.throws(()=>archive.pageCommitted(pending.id,0,token.archiveId),/没有已确认/);
+ assert.throws(()=>archive.pageCommitted(token.id,-1,token.archiveId),/分页参数/);
+ const db=new DatabaseSync(file);try{db.prepare("UPDATE history_rows SET json=? WHERE entry_id='id-9999'").run(JSON.stringify({id:'id-9999',source:'tampered'}));}finally{db.close();}
+ assert.throws(()=>archive.pageCommitted(token.id,0,token.archiveId),/缺失或损坏/);
+});

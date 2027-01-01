@@ -1,13 +1,14 @@
 'use strict';
 // Ordinary regular-file copy: never stream into the public destination.
-// Verified regular-file move fallback also isolates the source name before cleanup.
+// Independent-copy move retirement is blocked; legacy recovery stays recoverable.
 // Same-volume regular moves share the staged transaction, using hardlinks
 // rather than byte copies. Directories and overwrite remain separate paths.
 const path=require('node:path'),{randomUUID}=require('node:crypto');
 const fs=require('./filesystem'),{copy}=require('./io-watchdog');
 const {registerRecovery,markRecovery}=require('./recovery-registry'),{proofOf}=require('./recovery-format');
-const {optionalStat,sameIdentity,sameRevision,changedError,existsError,installNoClobber}=require('./safe-install');
+const {optionalStat,sameIdentity,sameRevision,hasExactIdentity,changedError,existsError,installNoClobber,independentRetirementBlocked}=require('./safe-install');
 const quarantine=require('./private-quarantine');
+function exactSharedInode(a,b){return hasExactIdentity(a)&&hasExactIdentity(b)&&sameIdentity(a,b);}
 
 async function checkedParent(target,create=false){
  const parent=path.dirname(target),root=path.parse(parent).root;
@@ -23,6 +24,13 @@ async function checkedParent(target,create=false){
  return snapshots;
 }
 async function recheck(snapshots){for(const {dir,st} of snapshots)if(!sameIdentity(st,await optionalStat(fs,dir)))throw changedError(dir);}
+async function assertDirectoryChain(chain,fileSystem=fs){
+ if(!Array.isArray(chain)||!chain.length)throw Error('目录选择凭证缺失，请重新比较或预览');
+ for(const {dir,st} of chain){
+  const current=await fileSystem.lstat(dir);
+  if(!hasExactIdentity(st)||!hasExactIdentity(current)||!current.isDirectory()||current.isSymbolicLink()||!sameIdentity(st,current)||typeof st.birthtimeNsExact==='string'&&st.birthtimeNsExact!==current.birthtimeNsExact)throw Error('原始目录身份已变化，请重新比较或预览；保留全部版本');
+ }
+}
 
 async function cleanupPrivate(info){
  // Never recursively delete an unverified directory or anything at final target.
@@ -41,7 +49,10 @@ async function cleanupPrivate(info){
  await fs.rmdir(info.root);
 }
 
-async function executeVerifiedCopy(item,sourceStat,validateSource,restoreDates,progress,verifyCopy,{fast=false,requireExistingParent=false}={}){
+async function executeVerifiedCopy(item,sourceStat,validateSource,restoreDates,progress,verifyCopy,{fast=false,requireExistingParent=false,protectedRoots=[]}={}){
+ if(item.action==='move'&&fast&&!require('./recovery-registry').isRecoveryRegistryConfigured())throw independentRetirementBlocked();
+ if(item.action==='move'&&fast&&process.platform==='linux'&&!item.workflowPlan&&(!item.inPlaceRename||item.renameBinding)&&item.allowCustodyMove!==false&&require('./recovery-registry').isRecoveryRegistryConfigured()){const shared=await require('./native-move').tryLinuxSharedMove(item,sourceStat,validateSource,verifyCopy,{protectedRoots,progress});if(shared)return shared;throw independentRetirementBlocked();}
+ if(item.action==='move'&&!fast)return require('./custody-move').executeCustodyMove(item,sourceStat,validateSource,restoreDates,progress,verifyCopy,{requireExistingParent});
  require('./cloud-files').assertMacCloudOutside(item.source,item.target);
  const {source,target}=item,parent=path.dirname(target),moving=item.action==='move',operation=moving?'verified-move':'verified-copy';
  const parents=await checkedParent(target,!requireExistingParent),sourceParents=moving?await checkedParent(source):null;
@@ -139,6 +150,9 @@ async function cleanupIsolated(info,item,proof){
  await recheck(info.parents);await recheck(info.sourceParents);
  const [rootStat,sourceStat,stagedStat,targetStat]=await Promise.all([fs.lstat(info.sourceRoot),fs.lstat(info.quarantined),fs.lstat(info.staged),fs.lstat(item.target)]);
  if(!sameIdentity(info.sourceRootStat,rootStat)||!sameIdentity(info.quarantinedStat,sourceStat)||!sameIdentity(info.stagedStat,stagedStat)||!sameIdentity(stagedStat,targetStat))throw changedError(info.sourceRoot);
+ // A hash/revision check cannot keep a different public inode from being
+ // externally changed immediately before the source unlink.
+ if(!exactSharedInode(sourceStat,targetStat))throw independentRetirementBlocked();
  if(await fs.fingerprint(info.quarantined)!==proof||await fs.fingerprint(item.target)!==proof)throw changedError(item.target);
  // No public source pathname is ever unlinked. Remove only the confirmed,
  // still-owned private artifact after durable history.
@@ -148,24 +162,25 @@ async function cleanupIsolated(info,item,proof){
 function matchesProof(st,proof){return !!st&&!!proof&&sameIdentity(st,proof)&&!st.isSymbolicLink();}
 async function finalizeVerifiedCopy(item,options){
  const data=item.copyRecovery;if(!data?.id||!data.root)return;
+ if(data.copyPublication==='linux-rename-v1')return require('./workflow-native-copy').finalizeNativeCopy(item,options);
+ if(data.custodyMove===1)return require('./custody-move').finalizeCustodyMove(item);
  if(data.nativeMove)return require('./native-move').finalizeNativeMove(item,options);
  if(data.nativePublication)return require('./native-cross-volume').finalizeNativeCrossVolumeMove(item,options);
  if(data.directory)return require('./verified-directory').finalizeVerifiedDirectory(item);
  const recorded=await markRecovery(data.id,'history-saved');
  if(data.sourceRoot&&!recorded)return {complete:false,reason:'历史阶段登记失败，原件保留'};
+ if(data.sourceRoot){
+  const reason=exactSharedInode(data.quarantinedProof,data.stagedProof)?'旧快速移动同inode私有名称可能是最后原件，拒绝自动退休；保留恢复登记':independentRetirementBlocked().message;await markRecovery(data.id,'cleanup-pending',{note:reason});
+  item.retainedTarget=data.sourceRoot;item.cleanupWarning=reason;
+  return {complete:false,reason};
+ }
  try{
   require('./cloud-files').assertMacCloudOutside(item.source,item.target,data.root,data.sourceRoot);
   const parents=await checkedParent(item.target),root=data.root,staged=path.join(root,'incoming'),journal=path.join(root,'RECOVERY.json');
   const [rootStat,stagedStat,journalStat,target]=await Promise.all([fs.lstat(root),fs.lstat(staged),fs.lstat(journal),fs.lstat(item.target)]);
   if(!matchesProof(rootStat,data.rootProof)||!matchesProof(stagedStat,data.stagedProof)||!matchesProof(journalStat,data.journalProof)||!sameIdentity(stagedStat,target))throw changedError(root);
-  if(data.sourceRoot){
-   const sourceParents=await checkedParent(item.source),sourceRoot=data.sourceRoot,quarantined=path.join(sourceRoot,'original');
-   const [sourceRootStat,quarantinedStat]=await Promise.all([fs.lstat(sourceRoot),fs.lstat(quarantined)]);
-   if(data.quarantined!==quarantined||!matchesProof(sourceRootStat,data.sourceRootProof)||!matchesProof(quarantinedStat,data.quarantinedProof)||!item.undoFingerprint)throw changedError(sourceRoot);
-   await cleanupIsolated({parents,sourceParents,sourceRoot,quarantined,sourceRootStat,quarantinedStat,staged,stagedStat},item,item.undoFingerprint);
-  }
   await cleanupPrivate({parents,root,staged,journal,rootStat,stagedStat,journalStat});
   await markRecovery(data.id,'completed');return {complete:true};
  }catch(error){await markRecovery(data.id,'cleanup-pending',{note:error.message});return {complete:false,reason:error.message};}
 }
-module.exports={executeVerifiedCopy,finalizeVerifiedCopy,checkedParent,recheck,matchesProof};
+module.exports={executeVerifiedCopy,finalizeVerifiedCopy,checkedParent,recheck,assertDirectoryChain,matchesProof,independentRetirementBlocked};

@@ -71,5 +71,12 @@ test('version replacement uses actual pipeline, retained old version, safe canon
   assert.match(file,/\.shinian-retire-copy-/);await fs.rename(file,path.join(root,'recycled.txt'));trashCalls++;
  },cloudCheck:async()=>new Set()});
  const entry=result[0];assert.equal(saves,2);assert.equal(trashCalls,1);assert.equal(entry.target,planned.target);assert.equal(await fs.readFile(entry.target,'utf8'),'second revision');assert.equal(await fs.readFile(path.join(root,'recycled.txt'),'utf8'),'first revision');assert.ok(old.replacedAt);
- for(const recovery of [entry.retireRecoveries[0],entry.postMoveRecoveries[0].copyRecovery,entry.copyRecovery])assert.equal((await inspectRecoveryTransaction(recovery.id)).phase,'completed');
+ assert.equal((await inspectRecoveryTransaction(entry.retireRecoveries[0].id)).phase,'completed');
+ const post=entry.postMoveRecoveries[0],finalTx=await inspectRecoveryTransaction(post.copyRecovery.id),initialTx=await inspectRecoveryTransaction(entry.copyRecovery.id);
+ assert.equal(finalTx.phase,process.platform==='linux'?'custody-retained':'cleanup-pending');assert.equal(finalTx.locations.target.file,entry.target);assert.equal(finalTx.locations.target.status,'present');
+ assert.equal(initialTx.phase,'cleanup-pending');assert.equal(initialTx.locations.target.file,post.source);assert.equal(initialTx.locations.target.status,'missing');
+ for(const recovery of [post.copyRecovery,entry.copyRecovery]){
+  assert.equal(await fs.readFile(recovery.quarantined,'utf8'),'second revision');
+  if(process.platform==='linux')assert.notEqual((await fs.stat(recovery.quarantined)).ino,(await fs.stat(entry.target)).ino);
+ }
 });

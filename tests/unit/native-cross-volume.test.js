@@ -36,7 +36,7 @@ test('actual separate-volume native publication retains private original, one ta
  const plan=await f.registry.prepareCopy(d.id,'quarantined',f.restore);await f.registry.confirmCopy(plan.token);
  assert.equal(await read(path.join(f.restore,path.basename(f.target))),'cross volume exact bytes');
  const deadline=Date.now()+6000;while(!notifications.has(path.basename(f.target))&&Date.now()<deadline)await new Promise(r=>setTimeout(r,25));assert.ok(notifications.has(path.basename(f.target)));
- assert.equal((await finalizeVerifiedCopy(item)).complete,true);assert.equal((await inspectRecoveryTransaction(d.id)).phase,'completed');await assert.rejects(fs.stat(d.root),{code:'ENOENT'});await assert.rejects(fs.stat(d.sourceRoot),{code:'ENOENT'});assert.equal(await read(f.target),'cross volume exact bytes');
+ const finalized=await finalizeVerifiedCopy(item);assert.equal(finalized.complete,false);assert.equal(finalized.moved,true);assert.equal(finalized.custodyRetained,true);assert.equal((await inspectRecoveryTransaction(d.id)).phase,'custody-retained');assert.ok((await fs.stat(d.root)).isDirectory());assert.ok((await fs.stat(d.sourceRoot)).isDirectory());assert.equal(await read(d.custody),'cross volume exact bytes');assert.equal(await read(d.quarantined),'cross volume exact bytes');assert.equal(await read(f.target),'cross volume exact bytes');assert.equal(f.operations.length,2);
  console.log('REAL CROSS VOLUME NATIVE PUBLICATION AND RECOVERY PASS');
 });
 test('target competitor during native stage publication keeps all exact content without isolating public source',cross,async t=>{
@@ -80,4 +80,50 @@ test('target replacement after publication before source isolation preserves bot
  const f=await fixture(t),callback=async()=>{await fs.rename(f.target,path.join(f.targetRoot,'copied-predecessor'));await fs.writeFile(f.target,'new target revision',{flag:'wx'});return actual.fingerprint(path.join(f.targetRoot,'copied-predecessor'));};
  await assert.rejects(executeNativeCrossVolumeMove(f.item,f.stat,null,null,()=>{},callback,opts(f)),{code:'SOURCE_CLEANUP_FAILED'});
  assert.equal(f.operations.length,1);assert.equal(await read(f.source),'cross volume exact bytes');assert.equal(await read(f.target),'new target revision');
+});
+
+test('native cross-volume last-source retirement does not lose original when external target deleted',cross,async t=>{
+ const f=await fixture(t),item=await executeNativeCrossVolumeMove(f.item,f.stat,null,null,()=>{},null,opts(f)),d=item.copyRecovery;
+ const h=await fs.open(path.join(f.root,'history.json'),'wx');try{await h.writeFile(JSON.stringify(item));await h.sync();}finally{await h.close();}
+ const unlink=actual.unlink;let hit=false;
+ t.mock.method(actual,'unlink',async(file,...args)=>{if(file===d.quarantined){hit=true;await fs.unlink(f.target);}return unlink(file,...args);});
+ const result=await finalizeVerifiedCopy(item);console.log('native cross retirement evidence',JSON.stringify({complete:result.complete,hit,targetPresent:await fs.access(f.target).then(()=>true,()=>false),backupPresent:await fs.access(d.quarantined).then(()=>true,()=>false)}));
+ assert.equal(result.complete,false);assert.equal(await read(d.quarantined),'cross volume exact bytes');assert.equal(hit,false);
+});
+
+test('native cross-volume custody has distinct inode and remains after old source writer and target deletion',cross,async t=>{
+ const f=await fixture(t),handle=await fs.open(f.source,'r+');t.after(()=>handle.close());
+ const item=await executeNativeCrossVolumeMove(f.item,f.stat,null,null,()=>{},null,opts(f)),d=item.copyRecovery;
+ const stats=await Promise.all([d.custody,d.quarantined,f.target].map(p=>fs.stat(p,{bigint:true})));assert.equal(new Set(stats.map(s=>s.dev+':'+s.ino)).size,3);assert.equal(stats[0].dev,stats[1].dev);assert.notEqual(stats[0].dev,stats[2].dev);
+ await handle.truncate(0);await handle.writeFile('external old handle write');await fs.unlink(f.target);
+ const r=await finalizeVerifiedCopy(item);assert.equal(r.complete,false);assert.equal(await read(d.custody),'cross volume exact bytes');assert.equal(await read(d.quarantined),'external old handle write');
+ const report=await inspectRecoveryTransaction(d.id);assert.ok(report.copyCandidates.some(c=>c.key==='custody'));
+ const plan=await f.registry.prepareCopy(d.id,'custody',f.restore);await f.registry.confirmCopy(plan.token);assert.equal(await read(path.join(f.restore,path.basename(f.target))),'cross volume exact bytes');
+});
+
+test('native cross-volume registered custody is recoverable before target publication if acknowledgement lost',cross,async t=>{
+ const f=await fixture(t),mark=f.registry.mark.bind(f.registry);let id;
+ t.mock.method(f.registry,'mark',async(i,phase,detail)=>{await mark(i,phase,detail);if(phase==='custody-verified'){id=i;throw Error('custody ack lost');}});
+ await assert.rejects(executeNativeCrossVolumeMove(f.item,f.stat,null,null,()=>{},null,opts(f)),{code:'SOURCE_CLEANUP_FAILED'});
+ assert.ok(id);assert.equal(f.operations.length,0);assert.equal(await read(f.source),'cross volume exact bytes');await assert.rejects(fs.access(f.target));
+ const result=await inspectRecoveryTransaction(id);assert.ok(result.copyCandidates.some(c=>c.key==='custody'));
+ const plan=await f.registry.prepareCopy(id,'custody',f.restore);await f.registry.confirmCopy(plan.token);assert.equal(await read(path.join(f.restore,path.basename(f.target))),'cross volume exact bytes');
+});
+
+test('native cross-volume valid history retains all private data, capacity and distinct public target',cross,async t=>{
+ const f=await fixture(t),item=await executeNativeCrossVolumeMove(f.item,f.stat,null,null,()=>{},null,opts(f)),d=item.copyRecovery;
+ const h=await fs.open(path.join(f.root,'history.json'),'wx');try{await h.writeFile(JSON.stringify(item));await h.sync();}finally{await h.close();}
+ const r=await finalizeVerifiedCopy(item);assert.equal(r.complete,false);assert.equal(r.moved,true);assert.equal(r.custodyRetained,true);
+ assert.equal((await inspectRecoveryTransaction(d.id)).phase,'custody-retained');assert.equal(await read(d.custody),'cross volume exact bytes');assert.equal(await read(d.quarantined),'cross volume exact bytes');
+ const db=new (require('node:sqlite').DatabaseSync)(path.join(f.root,'registry','.move-custody-capacity.sqlite'),{readOnly:true});assert.equal(db.prepare('SELECT bytes FROM reservations WHERE id=?').get(d.id).bytes,d.custodyBytes);db.close();
+ assert.equal(await read(f.target),'cross volume exact bytes');assert.equal((await actual.lstat(f.target)).nlink,1);
+});
+
+test('cross-volume custody record binds source-volume location, publication and reservation; wrong mapping denied',cross,async t=>{
+ const f=await fixture(t),item=await executeNativeCrossVolumeMove(f.item,f.stat,null,null,()=>{},null,opts(f)),d=item.copyRecovery;
+ const record=JSON.parse(await read(path.join(f.root,'registry',d.id+'.json'))),{validateRecord,journalMatches}=require('../../src/main/recovery-format'),journal=JSON.parse(await read(path.join(d.root,'RECOVERY.json')));
+ assert.equal(journalMatches(validateRecord(record),journal),true);
+ for(const changed of [{custody:f.target},{custodyVersion:1},{custodyVersion:2},{publication:undefined},{custodyBytes:record.custodyBytes-1},{custodyPayloadBytes:record.custodyPayloadBytes-1,custodyBytes:record.custodyBytes-3}]){
+  assert.throws(()=>validateRecord({...record,...changed}));assert.equal(journalMatches(record,{...journal,...changed}),false);
+ }
 });

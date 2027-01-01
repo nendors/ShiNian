@@ -89,6 +89,34 @@ class HistoryArchive{
   const db=this.open(true);if(!db)return {available:false,committed:null,prepared:0,generations:0,rowVersions:0};
   try{return {available:true,committed:db.prepare("SELECT id,digest,count,created_at,committed_at FROM generations WHERE phase='committed' ORDER BY id DESC LIMIT 1").get()||null,largest:db.prepare("SELECT id,digest,count,created_at,committed_at FROM generations WHERE phase='committed' ORDER BY count DESC,id DESC LIMIT 1").get()||null,recent:db.prepare("SELECT id,digest,count,created_at,committed_at FROM generations WHERE phase='committed' ORDER BY id DESC LIMIT 20").all(),prepared:db.prepare("SELECT count(*) n FROM generations WHERE phase='prepared'").get().n,generations:db.prepare('SELECT count(*) n FROM generations').get().n,rowVersions:db.prepare('SELECT count(*) n FROM history_rows').get().n};}finally{db.close();}
  }
+ // Stream the exact committed generation and verify all bytes without
+ // joining JSON strings or parsing every object merely to display 20 rows.
+ // A read transaction holds one snapshot; no unchecked partial pages escape
+ // when an off-page row or generation digest is corrupted.
+ pageCommitted(id,offset=0,expectedId=null,options={}){
+  if(!Number.isSafeInteger(id)||id<1||!Number.isSafeInteger(offset)||offset<0||!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['query','filter'].includes(k)))throw fail('历史分页参数无效');
+  const query=options.query??'',filter=options.filter??'all';
+  if(typeof query!=='string'||query.length>256||/[\u0000-\u001f\u007f]/u.test(query)||!['all','todo','review','error','undone','success'].includes(filter))throw fail('历史筛选参数无效');
+  const db=this.open(true);if(!db)throw fail('尚无独立历史备份');
+  try{
+   db.exec('BEGIN');this.identity(db,expectedId);
+   const generation=db.prepare("SELECT id,digest,manifest,count,created_at,committed_at FROM generations WHERE phase='committed' AND id=?").get(id);if(!generation)throw fail('没有已确认的历史备份');
+   const {members}=manifestOf(db,generation),get=db.prepare('SELECT json FROM history_rows WHERE hash=?'),digest=createHash('sha256');digest.update('[');
+   const rows=[],limit=20,model=require('../shared/task-history'),filtered=filter!=='all'||query.trim().length>0;
+   let matched=0;
+   for(let i=0;i<members.length;i++){
+    const key=members[i],row=get.get(key);if(!row||hash(row.json)!==key)throw fail('历史条目缺失或损坏');
+    if(i)digest.update(',');digest.update(row.json);
+    let h=null;
+    if(filtered){h=JSON.parse(row.json);if(!model.matches(h,filter)||!model.searchMatches(h,query))continue;}
+    if(matched>=offset&&rows.length<limit){h??=JSON.parse(row.json);rows.push({index:i,id:h.id||null,source:h.source||null,target:h.target||null,time:h.time||null,action:h.action||null,undoneAt:h.undoneAt||null,replacedAt:h.replacedAt||null,error:h.error||null,skipped:h.skipped||null});}
+    matched++;
+   }
+   digest.update(']');if(digest.digest('hex')!==generation.digest)throw fail('整批历史摘要校验失败');
+   db.exec('COMMIT');const start=Math.min(offset,matched);
+   return {generation:generation.id,digest:generation.digest,count:generation.count,matched,offset:start,nextOffset:start+limit<matched?start+limit:null,rows};
+  }finally{db.close();}
+ }
  latestCommitted(id=null){
   if(id!==null&&(!Number.isSafeInteger(id)||id<1))throw fail('历史批次编号无效');
   const db=this.open(true);if(!db)throw fail('尚无独立历史备份');

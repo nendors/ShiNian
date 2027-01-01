@@ -383,10 +383,16 @@ async function diagnose(source, config, extractText = null, ruleId = null) {
 
 async function execute(item, validateSource = null, restoreDates = null, progress = () => {}, verifyCopy = null, trash = null, skipOverwrite = false, nativeMovePolicy = null) {
   if (item.skipped) return item;
+  if(item.requireNativeCopy){if(item.workflowPlan||item.inPlaceRename||item.syncProtection||item.conflictPolicy==='overwrite'||item.action!=='copy')throw require('./verified-copy').independentRetirementBlocked();return require('./workflow-native-copy').executeNativeCopy(item,validateSource,restoreDates,progress,verifyCopy,nativeMovePolicy?.protectedRoots||[]);}
   if(require('./cloud-files').macCloudProtected(item.source)||require('./cloud-files').macCloudProtected(item.target))throw Error('macOS系统云目录禁止自动读取或修改');
   if(item.inPlaceRename){
     const current=await fs.lstat(item.source);
     if(!current.isFile()||current.isSymbolicLink()||current.nlink!==1||!require('./safe-install').hasExactIdentity(current)||!samePath(path.dirname(item.source),path.dirname(item.target))||item.action!=='move'||item.conflictPolicy!=='skip'||item.syncProtection||await optionalStat(fs,item.target))throw Error('原地改名执行条件变化，保留原件');
+    if(process.platform==='linux'&&item.renameBinding){
+      if(item.workflowPlan||item.allowCustodyMove===false)throw require('./verified-copy').independentRetirementBlocked();
+      const check=async()=>{await require('./in-place-rename-plan').assertRenameBinding(item);if(validateSource)await validateSource();await require('./in-place-rename-plan').assertRenameBinding(item);};
+      await check();return executeVerifiedCopy(item,current,check,null,progress,verifyCopy,{fast:true,requireExistingParent:true,protectedRoots:nativeMovePolicy?.protectedRoots||[]});
+    }
     if(nativeMovePolicy&&process.platform==='win32'){
       const native=await require('./native-move').tryWindowsNativeMove(item,current,validateSource,verifyCopy,{...nativeMovePolicy,progress});
       if(native)return native;
@@ -401,11 +407,19 @@ async function execute(item, validateSource = null, restoreDates = null, progres
   if (inside(item.target, item.source) || (stat.isDirectory() && inside(item.source, item.target))) {
     throw new Error('源项目与目标路径互相包含，已阻止整理');
   }
+  if(item.requireNativeCustody){
+    if(process.platform!=='linux'||item.action!=='move'||!stat.isFile()||item.workflowPlan||item.allowFastMove===false||item.allowCustodyMove===false||item.syncProtection||item.conflictPolicy==='overwrite')throw require('./verified-copy').independentRetirementBlocked();
+    await require('./verified-copy').checkedParent(item.target,true);
+    const result=await require('./native-move').tryLinuxSharedMove(item,stat,validateSource,verifyCopy,{protectedRoots:nativeMovePolicy?.protectedRoots||[],progress});
+    if(!result||result.copyRecovery?.custodyVersion!==2)throw require('./verified-copy').independentRetirementBlocked();
+    return result;
+  }
   if (item.conflictPolicy === 'overwrite' && !skipOverwrite) {
     return require('./verified-overwrite').executeOverwrite(item,validateSource,restoreDates,progress,verifyCopy,trash);
   }
   if(stat.isDirectory())return require('./verified-directory').executeVerifiedDirectory(item,stat,validateSource,restoreDates,progress,verifyCopy);
   if(item.action==='copy'&&stat.isFile())return executeVerifiedCopy(item,stat,validateSource,restoreDates,progress,verifyCopy);
+  if(item.action==='move'&&item.allowFastMove===false&&(process.platform!=='linux'||item.allowCustodyMove===false||item.workflowPlan||!require('./recovery-registry').isRecoveryRegistryConfigured()))throw require('./verified-copy').independentRetirementBlocked();
   await fs.mkdir(path.dirname(item.target), { recursive: true });
   // Same-volume fast movement shares the durable staged transaction; never
   // unlink the original public pathname. Unsupported linking may fall back
@@ -417,11 +431,12 @@ async function execute(item, validateSource = null, restoreDates = null, progres
     if(cross)return cross;
   }
   if(item.action==='move'&&item.allowFastMove!==false&&stat.isFile()&&await sameVolume(item.source,item.target)){
-    try{return await executeVerifiedCopy(item,stat,validateSource,restoreDates,progress,verifyCopy,{fast:true});}
+    try{return await executeVerifiedCopy(item,stat,validateSource,restoreDates,progress,verifyCopy,{fast:true,protectedRoots:nativeMovePolicy?.protectedRoots||[]});}
     catch(error){
       if(!FAST_MOVE_FALLBACK.has(error.code)||error.retainedTarget||
           !sameRevision(stat,await optionalStat(fs,item.source))||
           await optionalStat(fs,item.target))throw error;
+      if(item.allowCustodyMove===false||item.workflowPlan){const blocked=require('./verified-copy').independentRetirementBlocked();blocked.cause=error;throw blocked;}
     }
   }
   if(stat.isFile()&&item.action==='move')return executeVerifiedCopy(item,stat,validateSource,restoreDates,progress,verifyCopy);

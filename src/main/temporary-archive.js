@@ -3,8 +3,8 @@
 // trash, no deletion based on age; never moves an unverified download.
 const path=require('node:path'),{randomUUID}=require('node:crypto');
 const fs=require('./filesystem'),{lstatExact}=require('./exact-stat'),{sameRevision,sameIdentity,optionalStat,hasExactIdentity}=require('./safe-install');
-const {checkedParent,recheck,executeVerifiedCopy,finalizeVerifiedCopy}=require('./verified-copy');
-const {protectionContains}=require('./sync-protection'),{hasRecoveryPath}=require('./temporary-files'),{validRegular}=require('./temporary-review');
+const {checkedParent,recheck,assertDirectoryChain,executeVerifiedCopy,finalizeVerifiedCopy}=require('./verified-copy');
+const {protectionContains}=require('./sync-protection'),{hasRecoveryPath}=require('./temporary-files'),{validRegular,candidateName}=require('./temporary-review');
 const taskHistory=require('../shared/task-history');
 const fail=m=>Error('下载碎片归档：'+m);
 const intersects=(a,b)=>protectionContains(a,b)||protectionContains(b,a);
@@ -45,8 +45,29 @@ class TemporaryArchive{
   if(!moved.undoFingerprint||moved.target!==p.target||moved.skipped)throw fail('归档未完成，请检查恢复中心');
   const row={...moved,id:randomUUID(),ruleName:'手动未完成下载归档',temporaryArchive:true,time:new Date().toISOString()};
   taskHistory.stamp([row],{id:randomUUID(),label:'手动未完成下载归档',startedAt:row.time});
-  this.history().unshift(row);await this.saveHistory();const cleanup=await finalizeVerifiedCopy(moved);this.broadcast();
-  return {record:row,warning:cleanup?.complete===false?'已归档，但恢复中心仍保留原件：'+cleanup.reason:''};
+  this.history().unshift(row);await this.saveHistory();const cleanup=await finalizeVerifiedCopy(moved);
+  if(cleanup?.custodyRetained||cleanup?.complete===false){row.custodyRetention=moved.custodyRetention;row.cleanupWarning=moved.cleanupWarning;if(moved.retainedTarget)row.retainedTarget=moved.retainedTarget;await this.saveHistory();}
+  this.broadcast();
+  return {record:row,warning:cleanup?.custodyRetained?cleanup.reason:cleanup?.complete===false?'已归档，但恢复中心仍保留原件：'+cleanup.reason:''};
  }
 }
-module.exports={TemporaryArchive};
+async function reverseTemporaryArchive(item,confirmUnchanged){
+ if(process.platform!=='linux')throw require('./safe-install').independentRetirementBlocked();
+ const d=item.copyRecovery,{source,target}=item;
+ if(item.temporaryArchive!==true||d?.custodyMove!==1||!d.multipartBinding||!candidateName(path.basename(source))||path.basename(source)!==path.basename(target)||hasRecoveryPath(source)||hasRecoveryPath(target)||intersects(path.dirname(source),path.dirname(target)))throw fail('缺少有效的手动下载归档记录，不能撤销');
+ const {record,events}=await require('./recovery-registry').temporaryArchiveRegistration(d.id);
+ if(record.source!==source||record.target!==target||record.root!==d.root||record.sourceRoot!==d.sourceRoot||record.quarantined!==d.quarantined||record.custody!==d.custody||JSON.stringify(record.multipartBinding)!==JSON.stringify(d.multipartBinding)||!events.some(e=>e.phase==='source-cleanup-finished'&&e.fingerprint===item.undoFingerprint))throw fail('原事务与历史不一致，保留归档和恢复副本');
+ const original=await lstatExact(target);
+ if(!validRegular(original)||!sameRevision(original,d.targetProof))throw fail('归档文件身份或版本变化，禁止撤销');
+ const guard=async()=>{
+  require('./cloud-files').assertMacCloudOutside(source,target);
+  if(require('./sync-protection').intersectsProtected(source,require('./cloud-files').syncRoots())||require('./sync-protection').intersectsProtected(target,require('./cloud-files').syncRoots()))throw fail('同步保护路径禁止撤销');
+  await assertDirectoryChain(record.multipartBinding.sourceParents);await assertDirectoryChain(record.multipartBinding.targetParents);
+  if(!sameRevision(original,await lstatExact(target)))throw fail('归档文件已变化，禁止撤销');
+  await confirmUnchanged();
+ };
+ await guard();
+ if(await optionalStat(fs,source))throw fail('原位置已有同名项目，禁止撤销');
+ return executeVerifiedCopy({source:target,target:source,action:'move',conflictPolicy:'skip',directory:false},original,guard,null,undefined,null,{fast:false,requireExistingParent:true});
+}
+module.exports={TemporaryArchive,reverseTemporaryArchive};

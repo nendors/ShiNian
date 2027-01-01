@@ -22,3 +22,19 @@ test('任务快照包含阶段、当前文件与排队信息，结束后移出�
   const second=queue.run(async()=>{},'预览规则');const snapshot=queue.status();assert.equal(snapshot.tasks.length,2);assert.equal(snapshot.tasks[0].state,'running');assert.equal(snapshot.tasks[0].progress.source,'a.txt');assert.equal(snapshot.tasks[1].state,'queued');
   snapshot.tasks[0].progress.source='tampered';assert.equal(queue.status().tasks[0].progress.source,'a.txt');release();await Promise.all([first,second]);assert.equal(queue.status().tasks.length,0);
 });
+
+test('bounded queue rejects overflow and cancellation releases queued work before active finishes',async()=>{
+ const tasks=new FileTasks(()=>{},{maxQueued:2,queueTimeoutMs:0});let release;let ran=false;
+ const gate=new Promise(r=>release=r);const first=tasks.run(()=>gate,'active');await Promise.resolve();
+ const second=tasks.run(()=>{ran=true;},'queued1'),third=tasks.run(()=>42,'queued2');
+ await assert.rejects(tasks.run(()=>{ran=true;},'overflow'),{code:'TASK_QUEUE_FULL'});
+ const id=tasks.status().tasks.find(x=>x.label==='queued1').id;assert.equal(tasks.cancel(id),true);
+ await assert.rejects(second,{code:'TASK_CANCELLED'});assert.equal(tasks.waiting,1);assert.equal(ran,false);assert.equal(tasks.status().active,'active');
+ const fourth=tasks.run(()=>43,'queued3');release();await first;assert.equal(await third,42);assert.equal(await fourth,43);assert.equal(tasks.status().busy,false);
+});
+test('queue timeout never starts expired work and does not interrupt the active write',async()=>{
+ const tasks=new FileTasks(()=>{},{maxQueued:2,queueTimeoutMs:25});let release,ran=false;
+ const first=tasks.run(()=>new Promise(r=>release=r),'active');await Promise.resolve();
+ const expired=tasks.run(()=>{ran=true;},'wait');await new Promise(r=>setTimeout(r,40));
+ await assert.rejects(expired,{code:'TASK_QUEUE_TIMEOUT'});assert.equal(ran,false);assert.equal(tasks.status().active,'active');release();await first;assert.equal(tasks.status().busy,false);
+});

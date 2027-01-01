@@ -84,4 +84,6 @@ async function removeIfOwned(fs, file, expected) {
 function isRecoveryArtifact(file) {
   return String(file ?? '').split(/[\\/]+/).some(segment => /^\.shinian-(?:overwrite|rename|recovery-copy|sync-archive|verified-copy|verified-move|retire-copy|rule-trash|workflow)-/i.test(segment));
 }
-module.exports = { isRecoveryArtifact, optionalStat, hasExactIdentity,reliableIdentity,sameObjectId,sameIdentity,sameContentRevision,sameRevision, existsError, changedError, installNoClobber, removeIfOwned };
+const MOVE_RETIREMENT_BLOCKED='当前无法保证独立原件退休期间的目标并发安全，已保留原件。请使用明确的复制规则或人工处理；禁止自动删除原件。';
+function independentRetirementBlocked(){return Object.assign(Error(MOVE_RETIREMENT_BLOCKED),{code:'MOVE_RETIREMENT_UNSAFE'});}
+module.exports = { independentRetirementBlocked, isRecoveryArtifact, optionalStat, hasExactIdentity,reliableIdentity,sameObjectId,sameIdentity,sameContentRevision,sameRevision, existsError, changedError, installNoClobber, removeIfOwned };

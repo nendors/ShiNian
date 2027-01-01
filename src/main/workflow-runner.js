@@ -4,7 +4,7 @@ const fs=require('./filesystem'),{samePath}=require('../shared/path-key'),{sameR
 const {execute,availableTarget}=require('./organizer'),{fingerprint}=require('./undo');
 const {runScript,readTags,writeTags}=require('./automation'),{intersectsProtected,contains}=require('./sync-protection'),{hasRecoveryPath}=require('./temporary-files');
 const {getWorkflowJournal}=require('./workflow-journal'),{resolveStep}=require('./workflow-schema');
-const {finalizeVerifiedCopy,checkedParent,recheck}=require('./verified-copy'),{finalizeOverwrite}=require('./verified-overwrite');
+const {finalizeVerifiedCopy,checkedParent,recheck}=require('./verified-copy'),{finalizeOverwrite}=require('./verified-overwrite'),chain=require('./workflow-chain'),nativeChain=require('./workflow-native-custody'),mixedChain=require('./workflow-mixed-witness');
 function ensurePath(file,roots){if(!file||hasRecoveryPath(file)||require('./temporary-files').isGraphPath(file)||intersectsProtected(file,roots))throw Object.assign(Error('动作链不支持同步保护/内部恢复目录：'+file),{code:'WORKFLOW_PATH_BLOCKED'});}
 async function checkJavaScriptPath(file,roots){
  const cloud=require('./cloud-files'),all=[...new Set([...roots,...cloud.syncRoots()])];
@@ -66,10 +66,6 @@ async function preflightWorkflow(item,roots=[],notifyWorkflow,watchRoots=[],desk
  }
  return preview;
 }
-function recoveryOf(item){
- if(!item.copyRecovery&&!item.overwriteRecovery)return null;
- return {source:item.source,target:item.target,undoFingerprint:item.undoFingerprint,...(item.copyRecovery?{copyRecovery:item.copyRecovery}:{}),...(item.overwriteRecovery?{overwriteRecovery:item.overwriteRecovery}:{})};
-}
 async function workflowRevision(file){const st=await fs.lstat(file);if(st.isSymbolicLink()||(!st.isFile()&&!st.isDirectory()))throw changedError(file);if(st.isDirectory())await fs.treeSnapshot(file);const content=await fingerprint(file);if(!sameRevision(st,await fs.lstat(file)))throw changedError(file);return {...st,workflowFingerprint:content};}
 async function checkedActive(file,expectedStat,expectedFingerprint){
  if(!sameRevision(expectedStat,await optionalStat(fs,file))||await fingerprint(file)!==expectedFingerprint||!sameRevision(expectedStat,await optionalStat(fs,file)))throw changedError(file);
@@ -82,6 +78,7 @@ async function verifyShortcutTarget(file,expected,fingerprintBefore){
 async function prepareResume(item,journal,roots,notifyWorkflow,watchRoots,desktopWorkflow,webdavWorkflow){
  const saved=journal.get(item.workflowRunId),old=item.workflowSteps||[],row=old.find(e=>e.type==='wait'&&e.status==='failed'&&e.resumeEligible===true),hash=require('./workflow-schema').ruleHash;
  if(item.workflowStatus!=='partial'||item.replacedAt||item.undoneAt||item.resolvedAt||!row||!saved||saved.phase!=='failed'||saved.step!==row.index||saved.rule_id!==item.ruleId||saved.source_key!==require('../shared/path-key').pathKey(item.source)||saved.rule_version!==item.workflowPlan?.ruleVersion||hash(saved.plan.steps)!==hash(item.workflowPlan.steps)||JSON.stringify(saved.evidence)!==JSON.stringify(old)||old.length!==item.workflowPlan.steps.length+1||!old.every((entry,i)=>entry.index===i&&entry.status===(i<row.index?'completed':i===row.index?'failed':'not-run'))||!samePath(item.target,row.input)||!samePath(old[row.index-1]?.output,row.input))throw Error('等待记录、规则版本或前序证据已失效，禁止恢复');
+ if(item.workflowChainVersion===1){const checked=chain.assertChain(item,saved);for(const r of checked.records)await chain.assertRegistration(r);}
  const step=item.workflowPlan.steps[row.index-1],deadline=Date.parse(row.waitingUntil),started=Date.parse(row.waitOriginalStartedAt);
  if(step?.type!=='wait'||step.seconds!==row.waitSeconds||!Number.isFinite(deadline)||!Number.isFinite(started)||deadline!==started+step.seconds*1000||deadline>Date.now()+301000||!row.resumeProof||!row.resumeProof.fingerprint||(row.resumeAttempts||[]).length>=10)throw Error('等待截止时间或恢复凭据无效');
  checkWorkflowPaths(item,roots);ensurePath(row.input,roots);await checkedParent(row.input);
@@ -103,11 +100,18 @@ async function prepareResume(item,journal,roots,notifyWorkflow,watchRoots,deskto
  await checkedActive(row.input,active,active.workflowFingerprint);
  return {row,active,deadline,expected};
 }
-async function runWorkflow(item,{executePrimary,protectedRoots=[],watchRoots=[],notifyWorkflow,desktopWorkflow,webdavWorkflow,reportProgress=()=>{},resume=false}){
+// A synchronous gate at a new effect boundary. Do not inject it into the
+// recovery/finalization of a transaction already begun: that could strand
+// an isolated source or partially installed target.
+function assertWorkflowAuthorized(stillAllowed){
+ if(stillAllowed()!==true)throw Object.assign(Error('规则、保护策略或暂停状态已变化，停止尚未开始的动作链步骤；保留文件和恢复证据'),{code:'WORKFLOW_POLICY_CHANGED'});
+}
+async function runWorkflow(item,{executePrimary,protectedRoots=[],watchRoots=[],notifyWorkflow,desktopWorkflow,webdavWorkflow,reportProgress=()=>{},resume=false,stillAllowed=()=>true}){
  if(item.skipped&&!resume)return item;
  const journal=getWorkflowJournal();let attempt,record,stepIndex=0,active,activeStat,activeFingerprint,resumed,startIndex=0,expected;
  if(resume){
   resumed=await prepareResume(item,journal,protectedRoots,notifyWorkflow,watchRoots,desktopWorkflow,webdavWorkflow);
+  assertWorkflowAuthorized(stillAllowed);
   attempt=journal.resumeWait(item.workflowRunId,resumed.row.index,item.workflowSteps);
   record=structuredClone(item);record.workflowStatus='running';record.workflowSteps=record.workflowSteps.slice(0,resumed.row.index);
   for(const key of ['error','skipped','workflowJournalError','retryAfter','retryExhausted'])delete record[key];
@@ -115,29 +119,41 @@ async function runWorkflow(item,{executePrimary,protectedRoots=[],watchRoots=[],
  }else{
   const initial=await workflowRevision(item.source);
   expected=await preflightWorkflow(item,protectedRoots,notifyWorkflow,watchRoots,desktopWorkflow,webdavWorkflow);
+  if(process.platform==='linux'&&nativeChain.pure(item))await nativeChain.preflight(item,initial,expected);
+  if(mixedChain.eligible(item))await mixedChain.preflight(item,initial,expected);
   for(const [i,e] of expected.entries())if(e.type==='javascript'&&!require('./javascript-action').sameScript(e.scriptPreview,item.workflowPlan.preview[i]?.scriptPreview))throw Error('JavaScript脚本在计划后变化，整链不执行');
   for(const [i,e] of expected.entries())if(e.type==='appleScript'&&!require('./apple-script-action').sameScript(e.scriptPreview,item.workflowPlan.preview[i]?.scriptPreview))throw Error('AppleScript在计划后变化，整链不执行');
   for(const [i,e] of expected.entries())if(e.type==='automator'&&!require('./automator-action').samePlan(e.scriptPreview,item.workflowPlan.preview[i]?.scriptPreview))throw Error('Automator工作流在计划后变化，整链不执行');
   for(const [i,e] of expected.entries())if(e.type==='macShortcut'&&!require('./mac-shortcuts-action').samePlan(e.shortcutPreview,item.workflowPlan.preview[i]?.shortcutPreview))throw Error('系统快捷指令在计划后变化，整链不执行');
   for(const [i,e] of expected.entries())if(e.type==='openWith'&&!require('./open-application').samePlan(e.applicationPreview,item.workflowPlan.preview[i]?.applicationPreview))throw Error('指定应用在计划后变化，整链不执行');
+  assertWorkflowAuthorized(stillAllowed);
   attempt=journal.begin({...item,workflowPlan:{...item.workflowPlan,preview:expected}},initial);
   if(attempt.blocked)return {...item,skipped:attempt.phase==='done'?'此规则和文件修订的动作链此前已完成，不重复执行':'该文件仍有未确认的动作链记录，禁止自动重复，请核对历史和恢复中心',workflowRunId:attempt.id,workflowStatus:attempt.phase==='done'?'already-done':'blocked'};
-  record={...item,workflowRunId:attempt.id,workflowStatus:'running',workflowSteps:[],workflowRecoveries:[],workflowStages:[]};active=item.source;activeStat=initial;
+  record={...item,workflowRunId:attempt.id,workflowStatus:'running',workflowChainVersion:1,workflowLastVerifiedTarget:item.source,workflowSteps:[],workflowRecoveries:[],workflowStages:[]};active=item.source;activeStat=initial;
  }
- const evidence=record.workflowSteps;
+ const evidence=record.workflowSteps,nativeMovement=process.platform==='linux'&&nativeChain.pure(item),nativeMixed=mixedChain.eligible(item),adapt=effect=>nativeMixed?mixedChain.nativeItem(effect):nativeMovement?nativeChain.nativeItem(effect):effect;
  const begin=(index,type,input,target)=>{
-  stepIndex=index;const row={index,type,input,target,status:'running',startedAt:new Date().toISOString()};
+  stepIndex=index;assertWorkflowAuthorized(stillAllowed);const row={index,type,input,target,status:'running',startedAt:new Date().toISOString()};
   evidence.push(row);journal.update(attempt.id,'running',index,evidence);
   reportProgress('正在执行动作链 '+(index+1)+'/'+(item.workflowPlan.steps.length+1)+' · '+type,{phase:'workflow',source:input,workflowWaitId:null,waitingUntil:null});return row;
  };
- const complete=(row,pathResult,extra={})=>{Object.assign(row,{status:'completed',output:pathResult,endedAt:new Date().toISOString(),...extra});journal.update(attempt.id,'running',stepIndex,evidence);};
+ const linkRecovery=async(row,result)=>{
+  const recovery=chain.recoveryOf(result,row.index);
+  if(!recovery)throw Error('文件动作缺少独立持久恢复登记，禁止后续动作');
+  record.workflowRecoveries.push(recovery);row.recovery=chain.linkOf(recovery);
+  journal.update(attempt.id,'running',stepIndex,evidence);
+  await chain.assertRegistration(recovery);
+ };
+ const complete=(row,pathResult,extra={})=>{Object.assign(row,{status:'completed',output:pathResult,endedAt:new Date().toISOString(),...extra});record.workflowLastVerifiedTarget=pathResult;journal.update(attempt.id,'running',stepIndex,evidence);};
  try{
   if(!resume){
   const primaryRow=begin(0,item.action,item.source,item.target);
-  const primary=await executePrimary();
+  assertWorkflowAuthorized(stillAllowed);const primary=await executePrimary(adapt(item));
   if(primary.skipped||primary.error||!primary.target||!primary.undoFingerprint)throw Error(primary.skipped||primary.error||'主动作缺少已核验目标');
-  const primaryRecovery=recoveryOf(primary);if(primaryRecovery)record.workflowRecoveries.push(primaryRecovery);
+  await linkRecovery(primaryRow,primary);
   Object.assign(record,primary,{workflowRunId:attempt.id,workflowStatus:'running',workflowSteps:evidence,workflowRecoveries:record.workflowRecoveries});
+  delete record.copyRecovery;delete record.overwriteRecovery;
+  if(nativeMovement||nativeMixed){for(const key of ['requireNativeCopy','requireNativeCustody','allowCustodyMove','custodyRetention','fastMove','nativeIndexCompatibleMove','cleanupWarning'])delete record[key];}
   active=primary.target;activeStat=await fs.lstat(active);activeFingerprint=await fingerprint(active);
   if(activeFingerprint!==primary.undoFingerprint)throw changedError(active);
   complete(primaryRow,active,{fingerprint:activeFingerprint});
@@ -158,14 +174,11 @@ async function runWorkflow(item,{executePrimary,protectedRoots=[],watchRoots=[],
     const media=step.type==='mediaLibrary'?await require('./media-library').verifyMedia(active,step.libraryType):null;
     if(media&&media.format!==expected[i-startIndex]?.mediaPreview?.format)throw Error('媒体格式在预检后变化，停止复制');
     const beforePath=active,beforeStat=activeStat,beforeFingerprint=activeFingerprint;
-    const result=await execute({source:beforePath,target,action,directory:beforeStat.isDirectory(),conflictPolicy:'rename'},()=>checkedActive(beforePath,beforeStat,beforeFingerprint));
-    const recovery=recoveryOf(result);if(recovery)record.workflowRecoveries.push(recovery);
+    assertWorkflowAuthorized(stillAllowed);const effect={source:beforePath,target,action,directory:beforeStat.isDirectory(),conflictPolicy:'rename',allowCustodyMove:false};const result=await execute(adapt(effect),async()=>{assertWorkflowAuthorized(stillAllowed);await checkedActive(beforePath,beforeStat,beforeFingerprint);},null,()=>{},null,null,false,{protectedRoots});
+    await linkRecovery(row,result);
     if(result.skipped||result.undoFingerprint!==beforeFingerprint)throw Error('后续动作未得到同字节的已验证结果');
     active=result.target;activeStat=await fs.lstat(active);activeFingerprint=await fingerprint(active);
     if(activeFingerprint!==beforeFingerprint)throw changedError(active);
-    if(action==='move')for(const prior of record.workflowRecoveries){
-      if(samePath(prior.target,beforePath))prior.target=active;
-    }
     record.target=active;complete(row,active,{fingerprint:activeFingerprint,sourceRetained:action==='copy',...(media?{mediaLibraryEvidence:{...media,localCopyVerified:true,applicationIndex:'unverified'}}:{})});
    }else if(['zip','unzip','shortcut','macAlias','linuxLink'].includes(step.type)){
     if(activeStat.isDirectory()&&contains(active,step.directory))throw Error('生成文件的输出目录不能位于输入文件夹内部');
@@ -174,9 +187,9 @@ async function runWorkflow(item,{executePrimary,protectedRoots=[],watchRoots=[],
     // Evidence is written before any generated output. Failure leaves a
     // discoverable private stage rather than deleting unverified files.
     row.stagingPath=stageRoot;journal.update(attempt.id,'running',stepIndex,evidence);
-    await recheck(parents);await fs.mkdir(stageRoot,{mode:0o700});const rootStat=await fs.lstat(stageRoot);
+    await recheck(parents);assertWorkflowAuthorized(stillAllowed);await fs.mkdir(stageRoot,{mode:0o700});const rootStat=await fs.lstat(stageRoot);
     if(rootStat.isSymbolicLink()||!rootStat.isDirectory())throw changedError(stageRoot);
-    record.workflowStages.push({root:stageRoot,proof:require('./recovery-format').proofOf(rootStat)});
+    row.stagingProof=require('./recovery-format').proofOf(rootStat);row.stagingParentChain=parents.map(({dir,st})=>({dir,st:require('./recovery-format').proofOf(st)}));journal.update(attempt.id,'running',stepIndex,evidence);record.workflowStages.push({root:stageRoot,proof:row.stagingProof});
     let generated;
     if(step.type==='shortcut'){
      await desktopWorkflow('createShortcut',before,artifact);
@@ -195,8 +208,8 @@ async function runWorkflow(item,{executePrimary,protectedRoots=[],watchRoots=[],
     await recheck(parents);
     if(!sameIdentity(rootStat,await optionalStat(fs,stageRoot)))throw changedError(stageRoot);
     const artifactStat=await fs.lstat(artifact),proof=await fingerprint(artifact);
-    const result=await execute({source:artifact,target,action:'move',directory:artifactStat.isDirectory(),conflictPolicy:'skip'},async()=>{if(!sameIdentity(rootStat,await optionalStat(fs,stageRoot))||await fingerprint(artifact)!==proof)throw changedError(artifact);});
-    const recovery=recoveryOf(result);if(recovery)record.workflowRecoveries.push(recovery);
+    const result=await execute({source:artifact,target,action:'move',directory:artifactStat.isDirectory(),conflictPolicy:'skip',allowCustodyMove:false},async()=>{if(!sameIdentity(rootStat,await optionalStat(fs,stageRoot))||await fingerprint(artifact)!==proof)throw changedError(artifact);});
+    await linkRecovery(row,result);
     if(result.skipped||result.undoFingerprint!==proof||result.target!==target)throw Error('生成文件未得到已验证的完整目标');
     active=result.target;activeStat=await fs.lstat(active);activeFingerprint=await fingerprint(active);if(activeFingerprint!==proof)throw changedError(active);
     record.target=active;
@@ -206,47 +219,47 @@ async function runWorkflow(item,{executePrimary,protectedRoots=[],watchRoots=[],
    }else if(step.type==='automator'){
     await checkJavaScriptPath(step.automator.path,protectedRoots);await checkedActive(active,activeStat,activeFingerprint);
     const plan=expected[i-startIndex]?.scriptPreview;row.scriptIntent={sha256:plan?.sha256,bytes:plan?.bytes,mode:plan?.mode};journal.update(attempt.id,'running',stepIndex,evidence);
-    const result=await require('./automator-action').runAutomator(step.automator,plan,active,file=>checkedActive(file,activeStat,activeFingerprint));
+    assertWorkflowAuthorized(stillAllowed);const result=await require('./automator-action').runAutomator(step.automator,plan,active,file=>checkedActive(file,activeStat,activeFingerprint));
     activeStat=await fs.lstat(active);if(activeStat.isSymbolicLink()||(!activeStat.isFile()&&!activeStat.isDirectory()))throw changedError(active);
     activeFingerprint=await fingerprint(active);complete(row,active,{automatorEvidence:result,externalEffects:true,fingerprint:activeFingerprint});
    }else if(step.type==='macShortcut'){
     await checkedActive(active,activeStat,activeFingerprint);const plan=expected[i-startIndex]?.shortcutPreview;
     row.shortcutIntent={id:plan?.id,name:plan?.name,contentRevision:'unavailable'};journal.update(attempt.id,'running',stepIndex,evidence);
-    const result=await require('./mac-shortcuts-action').runShortcut(step.shortcut,plan,active,file=>checkedActive(file,activeStat,activeFingerprint));
+    assertWorkflowAuthorized(stillAllowed);const result=await require('./mac-shortcuts-action').runShortcut(step.shortcut,plan,active,file=>checkedActive(file,activeStat,activeFingerprint));
     activeStat=await fs.lstat(active);if(activeStat.isSymbolicLink()||(!activeStat.isFile()&&!activeStat.isDirectory()))throw changedError(active);
     activeFingerprint=await fingerprint(active);complete(row,active,{macShortcutEvidence:result,externalEffects:true,fingerprint:activeFingerprint});
    }else if(step.type==='appleScript'){
     await checkJavaScriptPath(step.appleScript.path,protectedRoots);await checkedActive(active,activeStat,activeFingerprint);
     const plan=expected[i-startIndex]?.scriptPreview;row.scriptIntent={sha256:plan?.sha256,bytes:plan?.bytes,mode:plan?.mode};journal.update(attempt.id,'running',stepIndex,evidence);
-    const result=await require('./apple-script-action').runAppleScript(step.appleScript,plan,item.source,active);
+    assertWorkflowAuthorized(stillAllowed);const result=await require('./apple-script-action').runAppleScript(step.appleScript,plan,item.source,active);
     activeStat=await fs.lstat(active);if(activeStat.isSymbolicLink()||(!activeStat.isFile()&&!activeStat.isDirectory()))throw changedError(active);
     activeFingerprint=await fingerprint(active);complete(row,active,{appleScriptEvidence:result,externalEffects:true,fingerprint:activeFingerprint});
    }else if(step.type==='javascript'){
     await checkJavaScriptPath(step.script,protectedRoots);
     const plan=expected[i-startIndex]?.scriptPreview;row.scriptIntent={sha256:plan?.sha256,bytes:plan?.bytes,mode:plan?.mode};journal.update(attempt.id,'running',stepIndex,evidence);
-    const result=await require('./javascript-action').runJavaScript(step.script,plan,item.source,active);
+    assertWorkflowAuthorized(stillAllowed);const result=await require('./javascript-action').runJavaScript(step.script,plan,item.source,active);
     activeStat=await fs.lstat(active);if(activeStat.isSymbolicLink()||(!activeStat.isFile()&&!activeStat.isDirectory()))throw changedError(active);activeFingerprint=await fingerprint(active);complete(row,active,{javascriptEvidence:result,externalEffects:true,fingerprint:activeFingerprint});
    }else if(step.type==='script'){
     // Explicit locally selected scripts are not a sandbox. Effects cannot be
     // rolled back or replayed automatically; store status, never raw stdout.
-    const result=await runScript(step.script,item.source,active);
+    assertWorkflowAuthorized(stillAllowed);const result=await runScript(step.script,item.source,active);
     activeStat=await fs.lstat(active);if(activeStat.isSymbolicLink()||(!activeStat.isFile()&&!activeStat.isDirectory()))throw changedError(active);
     activeFingerprint=await fingerprint(active);complete(row,active,{stdoutLength:result.stdout.length,stderrLength:result.stderr.length,externalEffects:true,fingerprint:activeFingerprint});
    }else if(step.type==='tags'){
-    const before=await readTags(active),after=[...new Set([...before,...step.tags])];await writeTags(active,after);
+    const before=await readTags(active),after=[...new Set([...before,...step.tags])];assertWorkflowAuthorized(stillAllowed);await writeTags(active,after);
     if(JSON.stringify(await readTags(active))!==JSON.stringify(after))throw Error('标签写入后的核验未通过');
     activeStat=await fs.lstat(active);activeFingerprint=await fingerprint(active);complete(row,active,{tagsBefore:before,tagsAfter:after});
    }else if(step.type==='localMetadata'){
-    const metadata=await require('./local-metadata').applyLocalMetadata(active,activeStat,step);await checkedActive(active,activeStat,activeFingerprint);complete(row,active,{localMetadata:metadata,externalEffects:true});
+    assertWorkflowAuthorized(stillAllowed);const metadata=await require('./local-metadata').applyLocalMetadata(active,activeStat,step);await checkedActive(active,activeStat,activeFingerprint);complete(row,active,{localMetadata:metadata,externalEffects:true});
    }else if(step.type==='openWith'){
     await checkJavaScriptPath(step.application.path,protectedRoots);await checkedActive(active,activeStat,activeFingerprint);
-    const application=await require('./open-application').runApplication(step.application,expected[i-startIndex]?.applicationPreview,active);
+    assertWorkflowAuthorized(stillAllowed);const application=await require('./open-application').runApplication(step.application,expected[i-startIndex]?.applicationPreview,active);
     complete(row,active,application);
    }else if(['openDefault','reveal'].includes(step.type)){
     // A shell request is not proof that another application actually opened.
     if(step.type==='openDefault'&&await fs.sniffKind(active)!==openType(active,activeStat.isDirectory()))throw Error('文件内容类型与扩展名不一致，拒绝打开默认应用');
     await checkedActive(active,activeStat,activeFingerprint);
-    await desktopWorkflow(step.type,active);
+    assertWorkflowAuthorized(stillAllowed);await desktopWorkflow(step.type,active);
     complete(row,active,{externalEffects:true,desktopRequest:'submitted',applicationOpened:'unverified'});
    }else if(step.type==='finderMetadata'){
     // Only after history is durable and temporary recovery hardlinks are removed.
@@ -260,18 +273,18 @@ async function runWorkflow(item,{executePrimary,protectedRoots=[],watchRoots=[],
     // private stages are safely cleaned. No later workflow step may follow.
     row.nativeIntent=(step.attribute==='macImmutable'?require('./mac-immutable-action'):require('./native-readonly')).intentOf(activeStat,activeFingerprint,step.readonly);row.status='pending-finalize';journal.update(attempt.id,'running',stepIndex,evidence);
    }else if(['webdav','sftp','ftps'].includes(step.type)){
-    const uploaded=await webdavWorkflow('upload',step.profileId,active,async intent=>{row.remoteIntent=intent;journal.update(attempt.id,'running',stepIndex,evidence);},bytes=>reportProgress('正在核验远端副本…',{phase:'workflow',source:active,bytesRead:bytes,bytesTotal:activeStat.size}),step.type);
+    assertWorkflowAuthorized(stillAllowed);const uploaded=await webdavWorkflow('upload',step.profileId,active,async intent=>{row.remoteIntent=intent;journal.update(attempt.id,'running',stepIndex,evidence);},bytes=>reportProgress('正在核验远端副本…',{phase:'workflow',source:active,bytesRead:bytes,bytesTotal:activeStat.size}),step.type);
     await checkedActive(active,activeStat,activeFingerprint);complete(row,active,{remoteEvidence:uploaded,externalEffects:true});
    }else if(step.type==='wait'){
     const previous=resumed&&i===startIndex?resumed.row:null,waitStarted=previous?Date.parse(previous.waitOriginalStartedAt):Date.now(),deadline=previous?resumed.deadline:waitStarted+step.seconds*1000;row.waitOriginalStartedAt=new Date(waitStarted).toISOString();row.waitingUntil=new Date(deadline).toISOString();row.waitSeconds=step.seconds;
     if(previous)row.resumeAttempts=[...(previous.resumeAttempts||[]),{startedAt:previous.startedAt,endedAt:previous.endedAt,error:previous.error,waitingUntil:previous.waitingUntil}];
     row.resumeProof={proof:require('./recovery-format').proofOf(activeStat),fingerprint:activeFingerprint};
     journal.update(attempt.id,'running',stepIndex,evidence);
-    await require('./workflow-wait').waitFor(attempt.id,deadline,remaining=>reportProgress('动作链等待：剩余 '+Math.ceil(remaining/1000)+' 秒',{phase:'workflow-wait',source:active,workflowWaitId:attempt.id,waitingUntil:deadline}));
+    assertWorkflowAuthorized(stillAllowed);await require('./workflow-wait').waitFor(attempt.id,deadline,remaining=>reportProgress('动作链等待：剩余 '+Math.ceil(remaining/1000)+' 秒',{phase:'workflow-wait',source:active,workflowWaitId:attempt.id,waitingUntil:deadline}));
     await checkedActive(active,activeStat,activeFingerprint);complete(row,active,{waitCompleted:true});
     reportProgress('动作链等待完成',{phase:'workflow',source:active,workflowWaitId:null,waitingUntil:null});
    }else if(step.type==='notify'){
-    await notifyWorkflow(step.message,active);complete(row,active,{externalEffects:true});
+    assertWorkflowAuthorized(stillAllowed);await notifyWorkflow(step.message,active);complete(row,active,{externalEffects:true});
    }
   }
   // Whole-chain undo is not implied by the first archive fingerprint: extra
@@ -280,72 +293,97 @@ async function runWorkflow(item,{executePrimary,protectedRoots=[],watchRoots=[],
   record.workflowStatus='steps-completed';journal.update(attempt.id,'steps-completed',stepIndex,evidence);return record;
  }catch(error){
   const row=evidence.at(-1);if(row?.status==='running')Object.assign(row,{status:'failed',error:error.message,endedAt:new Date().toISOString(),...(row.type==='wait'&&row.resumeProof&&error.code==='WORKFLOW_WAIT_CANCELLED'?{resumeEligible:true}:{})});
-  else evidence.push({index:stepIndex,type:'preflight',input:active,status:'failed',error:error.message,endedAt:new Date().toISOString()});
+  else evidence.push({index:stepIndex,type:stepIndex===0?item.action:item.workflowPlan.steps[stepIndex-1]?.type||'preflight',input:active,status:'failed',error:error.message,endedAt:new Date().toISOString()});
+  if(error.code==='WORKFLOW_POLICY_CHANGED'){evidence.at(-1).policyBlocked=true;record.configurationChanged=true;}
   for(let i=stepIndex+1;i<=item.workflowPlan.steps.length;i++)evidence.push({index:i,type:item.workflowPlan.steps[i-1].type,status:'not-run'});
   try{journal.update(attempt.id,'failed',stepIndex,evidence);}catch(e){record.workflowJournalError=e.message;}
-  delete record.undoFingerprint;record.workflowStatus='partial';record.target=active===item.source?item.target:active;
+  delete record.undoFingerprint;delete record.copyRecovery;delete record.overwriteRecovery;record.workflowStatus='partial';record.target=active===item.source?item.target:active;
   record.error='动作链已停止，保留现存文件和恢复证据：'+error.message;record.undoUnavailable='动作链未完整完成，不允许盲目重试或整体撤销';
   if(error.retainedTarget)record.retainedTarget=error.retainedTarget;
   return record;
  }
 }
-async function cleanupWorkflowRecoveries(item,trash){
+async function cleanupWorkflowRecoveries(item,trash,protectedRoots=[]){
  for(const r of item.workflowRecoveries||[]){
-  if(r.copyRecovery?.id){const result=await finalizeVerifiedCopy(r);if(result?.complete===false)(item.replacementWarnings??=[]).push({file:r.target,reason:'动作链恢复登记尚未清理：'+result.reason});}
+  try{await chain.assertRegistration(r);}catch(error){(item.replacementWarnings??=[]).push({file:r.target,reason:error.message});continue;}
+  if(r.copyRecovery?.id){const result=await finalizeVerifiedCopy(structuredClone(r));if(result?.complete===false)(item.replacementWarnings??=[]).push({file:r.target,reason:'动作链恢复登记尚未清理：'+result.reason});}
   if(r.overwriteRecovery){
-   const result=await finalizeOverwrite(r,trash),oldTarget=path.join(path.dirname(r.overwriteRecovery.root),path.basename(r.overwriteRecovery.previous));
+   const result=await finalizeOverwrite(structuredClone(r),trash),oldTarget=path.join(path.dirname(r.overwriteRecovery.root),path.basename(r.overwriteRecovery.previous));
    if(!result.complete)(item.replacementWarnings??=[]).push({file:oldTarget,reason:result.reason});
    else{item.pendingRecycle=(item.pendingRecycle||[]).filter(p=>!samePath(p,oldTarget));(item.recycledDuplicates??=[]).push(oldTarget);}
   }
  }
- for(const stage of item.workflowStages||[]){try{const st=await optionalStat(fs,stage.root);if(!st)continue;if(!st.isDirectory()||st.isSymbolicLink()||!require('./safe-install').sameObjectId(st,stage.proof)|| (await fs.readdir(stage.root)).length)throw Error('恢复暂存尚有内容，未删除');await fs.rmdir(stage.root);}catch(error){(item.replacementWarnings??=[]).push({file:stage.root,reason:error.message});}}
+ if(item.workflowStages?.length)item.workflowStageRetention=[];
+ for(const stage of item.workflowStages||[]){try{const evidence=await require('./workflow-stage-audit').auditStage(item,stage,protectedRoots);(item.workflowStageRetention??=[]).push(evidence);if(evidence.state==='missing')continue;if(evidence.state==='retained'){(item.replacementWarnings??=[]).push({file:stage.root,reason:'生成暂存含已登记隔离负载，保留恢复证据：'+evidence.recoveryId});continue;}const st=await optionalStat(fs,stage.root);if(!st||!st.isDirectory()||st.isSymbolicLink()||!require('./safe-install').sameObjectId(st,stage.proof)||(await fs.readdir(stage.root)).length)throw Error('恢复暂存尚有内容或身份变化，未删除');await fs.rmdir(stage.root);evidence.state='removed-empty';}catch(error){(item.workflowStageRetention??=[]).push({root:stage.root,state:'blocked',reason:error.message});(item.replacementWarnings??=[]).push({file:stage.root,reason:error.message});}}
 }
-async function finalizeWorkflow(item,trash,protectedRoots=[]){
+async function finalizeWorkflow(item,trash,protectedRoots=[],stillAllowed=()=>true){
  if(item.workflowStatus!=='steps-completed')return false;
  const journal=getWorkflowJournal(),last=item.workflowSteps?.at(-1),step=item.workflowPlan.steps.length;
+ if(item.workflowChainVersion===1)try{
+  const checked=chain.assertChain(item,journal.get(item.workflowRunId));
+  for(const r of checked.records)await chain.assertRegistration(r);
+ }catch(error){
+  item.workflowStatus='partial';item.error='动作链历史证据未确认，保留全部登记：'+error.message;
+  try{journal.update(item.workflowRunId,'failed',step,item.workflowSteps);}catch(e){item.workflowJournalError=e.message;}
+  return true;
+ }
+ if(item.workflowRecoveries?.some(r=>r.copyRecovery?.copyPublication==='linux-rename-v1'&&mixedChain.eligible(item))){
+  try{
+   const outcome=await mixedChain.finalizeRegisteredMixed(item,journal.get(item.workflowRunId),protectedRoots);
+   journal.update(item.workflowRunId,'done',step,item.workflowSteps);item.workflowStatus='completed';item.workflowCustodyRetained=outcome.custodyRetained;item.cleanupWarning=outcome.reason;
+  }catch(error){item.workflowStatus='partial';item.error=error.message;try{journal.update(item.workflowRunId,'failed',step,item.workflowSteps);}catch(e){item.workflowJournalError=e.message;}}
+  return true;
+ }
+ if(item.workflowRecoveries?.some(r=>r.copyRecovery?.custodyVersion===2)){
+  try{
+   const outcome=await nativeChain.finalize(item,journal.get(item.workflowRunId),protectedRoots);
+   journal.update(item.workflowRunId,'done',step,item.workflowSteps);item.workflowStatus='completed';item.workflowCustodyRetained=outcome.custodyRetained;item.cleanupWarning=outcome.reason;
+  }catch(error){item.workflowStatus='partial';item.error=error.message;try{journal.update(item.workflowRunId,'failed',step,item.workflowSteps);}catch(e){item.workflowJournalError=e.message;}}
+  return true;
+ }
  // A pending native last step may change permissions and impede cleanup;
  // the first complete history record is durable before cleaning, and no
  // native write is performed until the recovery links are gone.
  if(last?.type==='finderMetadata'&&last.status==='pending-finalize'){
   try{
-   await cleanupWorkflowRecoveries(item,trash);
+   await cleanupWorkflowRecoveries(item,trash,protectedRoots);
    if(item.replacementWarnings?.length)throw Error('恢复暂存未完全清理，不修改Finder元数据');
    ensurePath(last.input,protectedRoots);await checkedParent(last.input);
    const before=await fs.lstat(last.input),intent=last.finderIntent;
    if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||!sameContentRevision(intent.proof,before)||before.mode!==intent.proof.mode||await fingerprint(last.input)!==intent.proof.fingerprint||!sameRevision(before,await fs.lstat(last.input)))throw changedError(last.input);
-   last.status='running';journal.update(item.workflowRunId,'steps-completed',step,item.workflowSteps);
+   assertWorkflowAuthorized(stillAllowed);last.status='running';journal.update(item.workflowRunId,'steps-completed',step,item.workflowSteps);
    last.finderEvidence=await require('./mac-finder-edit-journal').getFinderEditJournal().apply(item.workflowRunId,last.input,before,intent.action);
    last.output=last.input;last.status='completed';last.endedAt=new Date().toISOString();journal.update(item.workflowRunId,'done',step,item.workflowSteps);item.workflowStatus='completed';
   }catch(error){
-   last.status='failed';last.error=error.message;last.endedAt=new Date().toISOString();item.workflowStatus='partial';item.error='Finder元数据修改未确认，保留实际文件和私有登记，不自动重试：'+error.message;
+   last.status='failed';last.error=error.message;if(error.code==='WORKFLOW_POLICY_CHANGED'){last.policyBlocked=true;item.configurationChanged=true;}last.endedAt=new Date().toISOString();item.workflowStatus='partial';item.error='Finder元数据修改未确认，保留实际文件和私有登记，不自动重试：'+error.message;
    try{journal.update(item.workflowRunId,'failed',step,item.workflowSteps);}catch(e){item.workflowJournalError=e.message;}
   }
   return true;
  }
  if(last?.type==='hiddenExtension'&&last.status==='pending-finalize'){
   try{
-   await cleanupWorkflowRecoveries(item,trash);
+   await cleanupWorkflowRecoveries(item,trash,protectedRoots);
    if(item.replacementWarnings?.length)throw Error('恢复暂存未完全清理，不修改Finder属性');
-   ensurePath(last.input,protectedRoots);last.status='running';journal.update(item.workflowRunId,'steps-completed',step,item.workflowSteps);
+   ensurePath(last.input,protectedRoots);assertWorkflowAuthorized(stillAllowed);last.status='running';journal.update(item.workflowRunId,'steps-completed',step,item.workflowSteps);
    last.hiddenEvidence=await require('./native-hidden-extension').applyHiddenExtension(last.input,last.hiddenIntent);
    last.output=last.input;last.status='completed';last.endedAt=new Date().toISOString();journal.update(item.workflowRunId,'done',step,item.workflowSteps);item.workflowStatus='completed';
   }catch(error){
-   last.status='failed';last.error=error.message;last.endedAt=new Date().toISOString();item.workflowStatus='partial';item.error='Finder扩展名属性未确认完成，保留实际文件，不自动重试：'+error.message;
+   last.status='failed';last.error=error.message;if(error.code==='WORKFLOW_POLICY_CHANGED'){last.policyBlocked=true;item.configurationChanged=true;}last.endedAt=new Date().toISOString();item.workflowStatus='partial';item.error='Finder扩展名属性未确认完成，保留实际文件，不自动重试：'+error.message;
    try{journal.update(item.workflowRunId,'failed',step,item.workflowSteps);}catch(e){item.workflowJournalError=e.message;}
   }
   return true;
  }
  if(last?.type==='nativeReadonly'&&last.status==='pending-finalize'){
   try{
-   await cleanupWorkflowRecoveries(item,trash);
+   await cleanupWorkflowRecoveries(item,trash,protectedRoots);
    if(item.replacementWarnings?.length)throw Error('恢复暂存未完全清理，不修改文件属性');
    ensurePath(last.input,protectedRoots);
-   last.status='running';journal.update(item.workflowRunId,'steps-completed',step,item.workflowSteps);
+   assertWorkflowAuthorized(stillAllowed);last.status='running';journal.update(item.workflowRunId,'steps-completed',step,item.workflowSteps);
    last.nativeEvidence=last.nativeIntent.attribute==='macImmutable'?await require('./mac-immutable-action').applyMacImmutable(last.input,last.nativeIntent):await require('./native-readonly').applyNativeReadonly(last.input,last.nativeIntent);
    last.output=last.input;last.status='completed';last.endedAt=new Date().toISOString();
    journal.update(item.workflowRunId,'done',step,item.workflowSteps);item.workflowStatus='completed';
   }catch(error){
-   last.status='failed';last.error=error.message;last.endedAt=new Date().toISOString();item.workflowStatus='partial';item.error='系统只读或锁定属性未确认完成，保留实际文件，不自动重试：'+error.message;
+   last.status='failed';last.error=error.message;if(error.code==='WORKFLOW_POLICY_CHANGED'){last.policyBlocked=true;item.configurationChanged=true;}last.endedAt=new Date().toISOString();item.workflowStatus='partial';item.error='系统只读或锁定属性未确认完成，保留实际文件，不自动重试：'+error.message;
    try{journal.update(item.workflowRunId,'failed',step,item.workflowSteps);}catch(e){item.workflowJournalError=e.message;}
   }
   return true;
@@ -355,7 +393,7 @@ async function finalizeWorkflow(item,trash,protectedRoots=[]){
  // identity again before declaring the final step complete.
  if(last?.type==='macAlias'&&last.status==='completed'){
   try{
-   await cleanupWorkflowRecoveries(item,trash);
+   await cleanupWorkflowRecoveries(item,trash,protectedRoots);
    if(item.replacementWarnings?.length)throw Error('Finder替身恢复暂存未全部清理');
    const archived=await fs.lstat(last.input);
    if(!sameIdentity(archived,last.shortcutEvidence.targetIdentity)||await fingerprint(last.input)!==last.shortcutEvidence.targetFingerprint||await fingerprint(last.output)!==last.fingerprint)throw changedError(last.input);
@@ -371,6 +409,6 @@ async function finalizeWorkflow(item,trash,protectedRoots=[]){
  // Ordinary workflows preserve the existing journal-before-cleanup order.
  try{journal.update(item.workflowRunId,'done',step,item.workflowSteps);item.workflowStatus='completed';}
  catch(error){item.workflowStatus='history-pending';item.workflowJournalError=error.message;return true;}
- await cleanupWorkflowRecoveries(item,trash);return true;
+ await cleanupWorkflowRecoveries(item,trash,protectedRoots);return true;
 }
 module.exports={verifyShortcutTarget,workflowRevision,checkWorkflowPaths,preflightWorkflow,runWorkflow,finalizeWorkflow};

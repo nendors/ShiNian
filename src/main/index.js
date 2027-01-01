@@ -45,12 +45,13 @@ let main, configStore, dateNormalizer, duplicateIndex, contentRecognizer;
 let busy = false;
 let tray, quitting = false, exitWait, pdfVault, webdavProfiles;
 let checkingWatches = false, createMainWindow, updateInstalling=false;
+const {runConfigWrite,configurationPending}=require('./config-write');
 
 const fileTasks = new FileTasks(status => {
   busy = status.busy;
   contentRecognizer?.setBusy(status.busy);
   if (main && !main.isDestroyed()) main.webContents.send('tasks', status);
-});
+},{beforeStart:task=>{if(configStore?.recoveryBlocked&&!task.allowFrozenRead)throw Object.assign(Error('配置或历史结果未确认，当前队列已冻结；文件未执行'),{code:'CONFIG_BLOCKED'});}});
 
 function showMain() {
   if ((!main||main.isDestroyed())&&!quitting)createMainWindow?.();
@@ -70,14 +71,16 @@ function updateTray() {
     { type: 'separator' },
     {
       label: config.paused ? '启用自动整理' : '暂停自动整理',
+      enabled:!configStore.recoveryBlocked&&!configurationPending(configStore),
       click: async () => {
-        config.paused = !config.paused;
+        const paused=!configStore.config.paused;
         try {
-          await configStore.save();
-          broadcast();
-        } catch (e) {
-          dialog.showErrorBox('设置保存失败', e.message);
-        }
+          await runConfigWrite(configStore,fileTasks,async persist=>{
+            configStore.config.paused=paused;
+            await persist();broadcast();
+          },{label:paused?'暂停自动整理':'启用自动整理',onFrozen:broadcast});
+        } catch (e) {dialog.showErrorBox('设置保存失败', e.message);}
+        finally{broadcast();}
       },
     },
     { type: 'separator' },
@@ -151,12 +154,13 @@ function workflowServices(){return {
     reportProgress,
 };}
 
-function runPipeline(paths, preview = false, rules = true, automaticRetry = false) {
+function runPipeline(paths, preview = false, rules = true, automaticRetry = false, automaticExecution = false) {
   return processPathsNow({
     paths,
     preview,
     rules,
     automaticRetry,
+    automaticExecution,
     configStore,
     dateNormalizer,
     duplicateIndex,
@@ -177,13 +181,14 @@ function processPaths(paths, preview = false, rules = true, automatic=false) {
   return fileTasks.run(
     async () => {
       if(!automatic)return runPipeline(paths,preview,rules);
+      if(configStore.config.paused||configStore.recoveryBlocked||configurationPending(configStore))return [];
       const blocked=retryPolicy.manualStops(configStore.config.history),pending=new Set(retryPolicy.pendingGroups(configStore.config.history).keys()),ready=[];
       for(const source of paths){
         const key=pathKey(source);if(pending.has(key))continue;
         if(blocked.has(key)){let stat;try{stat=await filesystem.lstat(source);}catch{continue;}if(retryPolicy.unchangedManualStop(blocked,source,stat))continue;}
         ready.push(source);
       }
-      return ready.length?runPipeline(ready,preview,rules):[];
+      return ready.length?runPipeline(ready,preview,rules,false,true):[];
     },
     label,
     { scope: `${paths.length} 项文件或文件夹`, source: paths.length === 1 ? paths[0] : '' },
@@ -197,9 +202,10 @@ function scanPaths(preview, ruleId = null, automatic=false) {
   const label = preview ? '预览规则' : rule ? `运行规则 · ${rule.name}` : '运行整理规则';
   return fileTasks.run(
     async () => {
+      if(!preview&&(configStore.recoveryBlocked||configurationPending(configStore)||automatic&&configStore.config.paused))return [];
       reportProgress('正在读取监控目录…', { phase: 'listing', source: '', processed: null, total: null });
       const paths = await monitoredPaths(configStore.config, source => configStore.excluded(source), { ruleId,automatic });
-      return runPipeline(paths, preview, ruleId || true);
+      return runPipeline(paths, preview, ruleId || true,false,automatic);
     },
     label,
     { scope: rule ? `规则「${rule.name}」` : '监控文件夹' },
@@ -268,6 +274,7 @@ if (!app.requestSingleInstanceLock()) {
 
     registerIpc({
       app,
+      isTrustedSender:event=>require('./ipc-sender').isTrustedIpcSender(event,main&&!main.isDestroyed()?main.webContents:null,path.join(__dirname,'../renderer-dist/index.html')),
       configStore,
       fileTasks,
       contentRecognizer,
@@ -285,6 +292,7 @@ if (!app.requestSingleInstanceLock()) {
       scanPaths,
       reportProgress,
       broadcast,
+      refreshTray:updateTray,
       emitGraphHints:hints=>{if(main&&!main.isDestroyed())main.webContents.send('graph-hints',hints);},
       showMain,
       isQuitting: () => quitting || updateInstalling,
@@ -299,11 +307,11 @@ if (!app.requestSingleInstanceLock()) {
     if(!launchedAtStartup)createMainWindow();
 
     setInterval(async () => {
-      if (quitting || updateInstalling || busy || checkingWatches || configStore.config.paused || configStore.config.autoRetry === false) return;
+      if (quitting || updateInstalling || busy || checkingWatches || configStore.config.paused || configStore.recoveryBlocked || configurationPending(configStore) || configStore.config.autoRetry === false) return;
       const pending = retryPolicy.due(configStore.config.history,Date.now(),10,item=>!isPaused(item.source,configStore.config.pausedWatchRoots||[]));
       if (!pending.length) return;
       fileTasks.run(async () => {
-        if(configStore.config.paused)return [];
+        if(configStore.config.paused||configStore.recoveryBlocked||configurationPending(configStore))return [];
         const currentPending = retryPolicy.due(configStore.config.history,Date.now(),10,item=>!isPaused(item.source,configStore.config.pausedWatchRoots||[]));
         if (!currentPending.length) return [];
         const rules = new Map(currentPending.map(item => [item.source, item.rules]));
@@ -320,7 +328,7 @@ if (!app.requestSingleInstanceLock()) {
         if(deferred.length)await recordResults({configStore,results:deferred,rulesFor:source=>rules.get(source),automaticRetry:true,currentTask:fileTasks.current,broadcast});
         if(!ready.length)return [];
         try {
-          return await runPipeline(ready.map(item => item.source), false, rules, true);
+          return await runPipeline(ready.map(item => item.source), false, rules, true, true);
         } catch (error) {
           const results = ready.map(item => (
             retryPolicy.retryable(error)
@@ -343,7 +351,7 @@ if (!app.requestSingleInstanceLock()) {
     // Recheck lost sources in small idle batches, without reading content
     // or running a file action. The user sees fewer obsolete pending rows.
     const maintenance=new (require('./pending-maintenance').PendingMaintenance)();
-    const housekeepingAllowed=()=>!quitting&&!updateInstalling&&!checkingWatches&&!configStore.config.paused&&!configStore.recoveryBlocked;
+    const housekeepingAllowed=()=>!quitting&&!updateInstalling&&!checkingWatches&&!configStore.config.paused&&!configStore.recoveryBlocked&&!configurationPending(configStore);
     const housekeepingTimer=setInterval(()=>{
       if(busy||!housekeepingAllowed()||!configStore.config.history.some(h=>taskHistory.isPending(h)&&h.pendingParentProof))return;
       fileTasks.run(()=>maintenance.clean({configStore,check:filesystem.checkPendingAbsent,paused:source=>isPaused(source,configStore.config.pausedWatchRoots||[]),allowed:housekeepingAllowed,broadcast}),'自动核验失效待办').catch(e=>runtimeLog.write('warn','pending.housekeeping',e));
@@ -361,15 +369,16 @@ if (!app.requestSingleInstanceLock()) {
 
     const runWatchTick = async () => {
       const cfg = configStore.config;
-      if (cfg.paused || busy || quitting || updateInstalling || checkingWatches) return;
+      if (cfg.paused || busy || quitting || updateInstalling || checkingWatches || configStore.recoveryBlocked || configurationPending(configStore)) return;
       checkingWatches = true;
       try {
         if (cfg.schedule.mode !== 'realtime') {
           if (due(cfg.schedule, cfg.lastScheduleRun)) {
             cfg.lastScheduleRun = Date.now();
             try { await scanPaths(false,null,true); cfg.lastScheduleError = ''; } catch (e) { cfg.lastScheduleError = e.message; }
-            await configStore.save();
-            broadcast();
+            // Scheduled file processing and policy edits share a queue, but
+            // this status continuation may run after a configuration change.
+            if(configStore.config===cfg&&!configStore.recoveryBlocked&&!configurationPending(configStore)){await configStore.save();broadcast();}
           }
           return;
         }

@@ -272,7 +272,7 @@ app.whenReady().then(async()=>{
     const checkBeforeRetry=DuplicateIndex.prototype.check;let releaseRetry;const retryGate=new Promise(resolve=>{releaseRetry=resolve;});let retryChecks=0;
     DuplicateIndex.prototype.check=async function(...args){retryChecks++;await retryGate;return checkBeforeRetry.apply(this,args);};
     try{
-      await main.webContents.executeJavaScript("document.getElementById('retryPending').click();window.repeatedRetries=Promise.all([api.retryPending(),api.retryPending()]);true");
+      await main.webContents.executeJavaScript("(async()=>{document.querySelector('aside [data-tab=manual]').click();await new Promise(r=>setTimeout(r,30));document.querySelector('.manual-review-nav [data-tab=manual-pending]').click();for(let i=0;i<100&&!document.getElementById('retryPending');i++)await new Promise(r=>setTimeout(r,20));document.getElementById('retryPending').click();window.repeatedRetries=Promise.all([api.retryPending(),api.retryPending()]);return true;})()");
       await main.webContents.executeJavaScript(`(async()=>{for(let n=0;n<100;n++){const status=await api.tasks();if(status.tasks.some(t=>t.label==='重新处理待办')){await new Promise(r=>setTimeout(r,20));if(status.tasks.filter(t=>t.label==='重新处理待办').length!==1||!document.getElementById('retryPending').disabled)throw new Error('Bulk retry must be deduplicated and button disabled');return;}await new Promise(r=>setTimeout(r,20));}throw new Error('Bulk retry task missing');})()`);
       releaseRetry();await main.webContents.executeJavaScript('window.repeatedRetries');
       if(retryChecks!==1)throw new Error('Concurrent bulk retries must share one task');
@@ -282,7 +282,7 @@ app.whenReady().then(async()=>{
     if(recycledIndex<0||retired.includes(oldDuplicate)||!recycleHistory.some(h=>h.recycledDuplicates?.includes(oldDuplicate)&&!h.pendingRecycle?.length))throw new Error('Verified old duplicate must be quarantined, recycled and durably recorded');
     if(await fs.readFile(path.join(folder,'test-trash',recycledIndex+'-'+path.basename(oldDuplicate)),'utf8')!=='shared')throw new Error('Recycled private archive bytes differ');
     try{await fs.lstat(oldDuplicate);throw new Error('Old public duplicate still exists');}catch(error){if(error.code!=='ENOENT')throw error;}
-    const pendingVisible=await main.webContents.executeJavaScript(`(async()=>{document.querySelector('.filter-pill[data-filter="todo"]').click();await new Promise(r=>setTimeout(r,20));return document.getElementById('historyList').textContent;})()`);
+    const pendingVisible=await main.webContents.executeJavaScript(`(async()=>{document.querySelector('aside [data-tab=history]').click();for(let i=0;i<100&&!document.querySelector('.filter-pill[data-filter="todo"]');i++)await new Promise(r=>setTimeout(r,20));document.querySelector('.filter-pill[data-filter="todo"]').click();await new Promise(r=>setTimeout(r,40));return document.getElementById('historyList').textContent;})()`);
     if(!pendingVisible.includes('暂无'))throw new Error('Resolved verification must leave the to-do view');
     if((await main.webContents.executeJavaScript('api.tasks()')).busy)throw new Error('File task queue did not return to idle');
     // A stale close request can have been queued behind a successful retry.

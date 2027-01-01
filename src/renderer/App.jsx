@@ -267,6 +267,8 @@ export function App() {
           taskState={taskState}
           message={message}
           activityDay={activityDay}
+          pendingStatus={pendingStatus}
+          onOpenManual={()=>manualNavigate('manual')}
           onSelectActivityDay={selectActivityDay}
           onDropFiles={files => {
             setMessage('正在整理…');
@@ -284,7 +286,7 @@ export function App() {
           previewPending={previewPending}
           onTogglePause={()=>act(()=>saveState({paused:!state.paused}))}
         />
-  ), [state, taskState, message, activityDay, selectActivityDay, act, backend, handleResults, saveState, handlePreview, previewPending, todayKey]);
+  ), [state, taskState, message, activityDay, pendingStatus, manualNavigate, selectActivityDay, act, backend, handleResults, saveState, handlePreview, previewPending, todayKey]);
   const rulesVisible=tab==='rules';
   const rulesContent = useMemo(() => (
         <RulesTab
@@ -372,7 +374,8 @@ export function App() {
           visible={historyVisible}
           pendingStatus={pendingStatus}
           onOpenRecovery={()=>setTab('recovery')}
-          onOpenHistory={()=>{setActivityDay('');setHistoryView(v=>({filter:'todo',request:v.request+1}));setTab('history');}}
+          onOpenHistory={()=>{setActivityDay('');setHistoryView(v=>({filter:'all',request:v.request+1}));setTab('history');}}
+          onOpenManual={()=>manualNavigate('manual-pending')}
           taskState={taskState}
           recognition={recognition}
           activityDay={activityDay}
@@ -437,7 +440,7 @@ export function App() {
             });
           }}
         />
-  ), [state, pendingView, historyVisible, pendingStatus, taskState, recognition, activityDay, historyView, retryPendingBusy, act, backend, handleResults, todayKey]);
+  ), [state, pendingView, historyVisible, pendingStatus, taskState, recognition, activityDay, historyView, retryPendingBusy, act, backend, handleResults, todayKey, manualNavigate]);
   const settingsContent = useMemo(() => (
         <SettingsTab
           state={state}
@@ -470,16 +473,19 @@ export function App() {
           {[
             ['overview', '整理工作台'],
             ['rules', '自动化规则'],
+            ['files', '文件整理'],
             ['manual', '人工处理'],
             ['graph', '文件关系图'],
             ['history', '活动记录'],
             ['settings', '应用设置'],
             ...(state.developerMode ? [['developer', '开发者']] : []),
-          ].map(([id, label]) => (
-            <button key={id} className={`nav${tab === id||id==='manual'&&manualActive ? ' active' : ''}`} data-tab={id} aria-current={tab===id||id==='manual'&&manualActive?'page':undefined} aria-label={label} title={label} onClick={() => {if(id==='history'){setActivityDay('');setHistoryView(v=>({filter:'all',request:v.request+1}));}setTab(id);}}>
-              <NavIcon id={id}/><span className="nav-text">{label}</span>{id==='manual'&&manualCount>0&&<span className="nav-count" title="需要人工关注（不含自动重试）">{manualCount>99?'99+':manualCount}</span>}
-            </button>
-          ))}
+          ].map(([id,label])=>{
+            const reviewActive=tab==='names'||tab==='versions';
+            const active=tab===id||id==='files'&&reviewActive||id==='manual'&&manualActive&&!reviewActive;
+            return <button key={id} className={`nav${active?' active':''}`} data-tab={id} aria-current={active?'page':undefined} aria-label={label} title={label} onClick={()=>{if(id==='history'){setActivityDay('');setHistoryView(v=>({filter:'all',request:v.request+1}));}setTab(id==='files'?'names':id);}}>
+              <NavIcon id={id==='files'?'names':id}/><span className="nav-text">{label}</span>{id==='manual'&&manualCount>0&&<span className="nav-count" title="需要人工关注（不含自动重试）">{manualCount>99?'99+':manualCount}</span>}
+            </button>;
+          })}
         </nav>
         <div className="side-bottom" onClick={handleSideBottomClick} title="连续点击 5 次进入开发者模式">
           <span className="dot"></span> 本地处理 · 隐私优先

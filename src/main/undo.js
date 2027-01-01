@@ -35,22 +35,35 @@ async function undo(item) {
   if(item.workflowSteps?.some(s=>s.type==='nativeReadonly'&&s.nativeIntent?.attribute==='macImmutable'&&s.status==='completed'&&s.nativeEvidence?.after===true&&s.nativeEvidence.before!==s.nativeEvidence.after&&!s.nativeUndoAt))throw Error('归档文件已设置macOS锁定标志，请先在同一历史步骤明确恢复文件锁定，再撤销整理');
   let undoTagError,undoRecovery;
   if (!item.undoFingerprint || item.undoneAt || item.replacedAt || item.error || item.skipped) throw new Error('该记录不支持撤销、已经撤销或已被新文件替换');
+  const manual=item.nameReviewRecovery?.copyRecovery?.renameBinding?item.nameReviewRecovery:null;
+  const manualGuard=manual?async()=>{
+    if(manual.target!==item.target)throw Error('人工命名历史目标不一致，停止撤销');
+    if(item.renameBinding)await require('./verified-copy').assertDirectoryChain(item.renameBinding.parents);
+    await require('./in-place-rename-plan').assertRenameBinding(manual,true);
+  }:null;
   const confirmUnchanged = async () => {
+    if(manualGuard)await manualGuard();
     if (await fingerprint(item.target) !== item.undoFingerprint) throw new Error('归档内容已被修改，已停止撤销');
+    if(manualGuard)await manualGuard();
   };
   await confirmUnchanged();
   if(item.tagsAfter&&process.platform==='darwin'&&JSON.stringify(await readTags(item.target))!==JSON.stringify(item.tagsAfter))throw new Error('Finder 标签已被修改，已停止撤销');
   if (item.action === 'move') {
     try { await fs.lstat(item.source); throw new Error('原位置已有同名项目，已停止撤销'); }
     catch (e) { if (e.code !== 'ENOENT') throw e; }
-    if(item.nativeNameRename&&require('../shared/path-key').samePath(path.dirname(item.target),path.dirname(item.source))){
+    if(item.temporaryArchive===true){
+      const reversed=await require('./temporary-archive').reverseTemporaryArchive(item,confirmUnchanged);
+      undoRecovery={kind:'move',source:reversed.source,target:reversed.target,copyRecovery:reversed.copyRecovery,undoFingerprint:reversed.undoFingerprint};
+    }else if(item.nativeNameRename&&!manual&&require('../shared/path-key').samePath(path.dirname(item.target),path.dirname(item.source))){
       const before=await fs.lstat(item.target);await confirmUnchanged();
       if(!sameRevision(before,await fs.lstat(item.target)))throw Error('文件核验期间变化，停止撤销');
       const rows=await require('./rename-history').renameHistoryEntries([{...item,id:item.id||'native-undo'}],[{id:item.id||'native-undo',newName:path.basename(item.source),expectedRevision:require('../shared/file-signature').signature(before)}],null,{retainJournal:true,exclusiveMove:true});
       if(rows.length!==1||rows[0].target!==item.source||await fingerprint(item.source)!==item.undoFingerprint)throw Error('独占撤销未核验，请检查恢复中心');
       undoRecovery={kind:'rename',journal:rows.recoveryJournal,id:rows.recoveryTransactionId};
     }else{
-      const reversed=await execute({ source:item.target,target:item.source,action:'move',...(item.inPlaceRename?{inPlaceRename:true,conflictPolicy:'skip'}:{}) }, confirmUnchanged);
+      const bound=process.platform==='linux'&&(!manual&&(item.renameBinding||item.copyRecovery?.renameBinding)||manual&&require('../shared/path-key').samePath(path.dirname(item.target),path.dirname(item.source)));
+      const renameBinding=bound?await require('./in-place-rename-plan').reverseRenameBinding(manual||item,item.source):null;
+      const reversed=await execute({ source:item.target,target:item.source,action:'move',...(item.inPlaceRename||renameBinding?{inPlaceRename:true,conflictPolicy:'skip',...(renameBinding?{renameBinding}:{})}:{}) }, confirmUnchanged);
       if(reversed.copyRecovery?.id)undoRecovery={kind:'move',source:reversed.source,target:reversed.target,copyRecovery:reversed.copyRecovery,undoFingerprint:reversed.undoFingerprint};
     }
     if(item.tagsBefore&&process.platform==='darwin')try{await writeTags(item.source,item.tagsBefore);}catch(e){undoTagError=e.message;}
@@ -64,7 +77,7 @@ async function undo(item) {
       candidateProof=restoredFlag.nativeUndoEvidence?.postProof;
       if(!restoredFlag.nativeUndoAt||restoredFlag.nativeUndoEvidence?.contentVerified!==true||candidateProof?.expectedFlag!==false||candidateProof.fingerprint!==item.undoFingerprint||await require('./mac-immutable-action').readOwnerFlag(item.target,candidateProof))throw Error('恢复后的归档身份或锁定状态变化，保留文件');
     }
-    const retired=await require('./retire-copy').retireCopy(item,{candidateProof});
+    const retired=await require('./retire-copy').retireCopy(item,{candidateProof,...(manualGuard?{guard:manualGuard}:{})});
     if(retired?.id)undoRecovery={kind:'copy',...retired};
   }
   else throw new Error('不支持撤销该操作');

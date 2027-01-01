@@ -41,7 +41,7 @@ test('real unrecorded versions across folders: collision-safe explicit preview, 
  const f=await archiveFixture(t),occupied=path.join(f.archive,path.basename(f.old));await fs.writeFile(occupied,'existing independent');
  const c=await f.review.compare(f.oldId,f.newId);assert.equal(c.identical,false);const plan=await f.review.prepareArchive(c.comparisonId,'left',f.archive);
  assert.ok(plan.collisionRenamed);assert.notEqual(plan.target,occupied);assert.equal(f.saves(),0);assert.equal(await fs.readFile(f.old,'utf8'),'标题：归档方案\n第一版');assert.equal(await fs.readFile(f.latest,'utf8'),'标题：归档方案\n第二版');
- const result=await f.review.confirmArchive(plan.planId);assert.ok(result.record.versionArchive);assert.equal(f.saves(),1);assert.equal((await inspectRecoveryTransaction(result.record.copyRecovery.id)).phase,'completed');
+ const result=await f.review.confirmArchive(plan.planId);assert.ok(result.record.versionArchive);assert.equal(f.saves(),1);assert.equal((await inspectRecoveryTransaction(result.record.copyRecovery.id)).phase,'custody-retained');assert.equal(await fs.readFile(result.record.copyRecovery.quarantined,'utf8'),'标题：归档方案\n第一版');
  await assert.rejects(fs.access(f.old));assert.equal(await fs.readFile(plan.target,'utf8'),'标题：归档方案\n第一版');assert.equal(await fs.readFile(f.latest,'utf8'),'标题：归档方案\n第二版');assert.equal(await fs.readFile(occupied,'utf8'),'existing independent');
  const reversed=await undo(result.record);f.history[0]=reversed;await persistUndoHistory({save:async()=>{}},[reversed]);assert.equal(await fs.readFile(f.old,'utf8'),'标题：归档方案\n第一版');assert.equal(await fs.readFile(f.latest,'utf8'),'标题：归档方案\n第二版');
 });

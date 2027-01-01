@@ -98,13 +98,13 @@ function HistoryItemCard({ h, presence, autoRetry, disposition, onUndo, onRename
               重命名
             </button>
           )}
-          {h.verificationPending && !h.resolvedAt && !needsRecovery && (
+          {onRetryVerification && h.verificationPending && !h.resolvedAt && !needsRecovery && (
             <button className="btn-sm" onClick={e => { e.stopPropagation(); onRetryVerification(h.id); }}>重试核验</button>
           )}
-          {canDeleteRetry && (
+          {onDeleteExhaustedRetry && canDeleteRetry && (
             <button type="button" className="btn-sm btn-danger" disabled={retryClosing} onClick={async e => {e.stopPropagation();if(retryClosing)return;setRetryClosing(true);try{await onDeleteExhaustedRetry(h.id);}finally{setRetryClosing(false);}}}>{retryClosing?'正在关闭…':'关闭重试待办'}</button>
           )}
-          {h.duplicates?.length > 0 && h.skipped && !h.resolvedAt && !needsRecovery && (
+          {onReview && h.duplicates?.length > 0 && h.skipped && !h.resolvedAt && !needsRecovery && (
             <button className="btn-sm" onClick={e => { e.stopPropagation(); onReview(h); }}>{`核实 ${h.duplicates.length} 组重复`}</button>
           )}
         </div>
@@ -145,7 +145,8 @@ function HistoryItemCard({ h, presence, autoRetry, disposition, onUndo, onRename
           <button className="btn-sm" disabled={renameBusy} onClick={() => setRenaming(false)}>取消</button>
         </div>
       )}
-      {h.pendingRecycle?.length > 0 && <p>{`已隔离 ${h.pendingRecycle.length} 个旧件，尚未确认进入系统回收站，请检查恢复中心。`}</p>}
+      {h.overwriteRetained&&<p>覆盖移动完成，独立原件及旧目标已保留。待安全清理，请检查恢复中心。</p>}
+      {!h.overwriteRetained&&h.pendingRecycle?.length > 0 && <p>{`已隔离 ${h.pendingRecycle.length} 个旧件，尚未确认进入系统回收站，请检查恢复中心。`}</p>}
       {h.recycledDuplicates?.length > 0 && (
         <p>{`已回收 ${h.recycledDuplicates.length} 个旧重复副本（可从系统回收站恢复）`}</p>
       )}
@@ -257,6 +258,7 @@ export function HistoryTab({
   manualMode=false,
   visible=true,
   onOpenHistory,
+  onOpenManual,
   onOpenRecovery,
   pendingStatus,
   taskState,
@@ -373,14 +375,14 @@ export function HistoryTab({
 
       <div className="section-head">
         <div>
-          <h2>{manualMode?'处理当前待办':'整理结果与待办'}</h2>
+          <h2>{manualMode?'处理当前待办':'整理历史'}</h2>
           <p>{manualMode?'按来源汇总当前未处理状态，批量操作保留文件与历史；未确认恢复事务不会被关闭。':'按任务汇总，展开查看文件明细；长期保留全部已保存历史；按任务与文件分页展示。'}</p>
         </div>
-        <div className="actions pending-batch-actions"><button disabled={closingAll||closingMissing||closingRepeated||retryActive||!pendingStatus.closable} onClick={closeAll}>{closingAll?'正在关闭…':'一键关闭全部待办'}</button>
-        <button disabled={closingAll||closingMissing||closingRepeated||retryActive||!pendingStatus.closable} onClick={closeMissing}>{closingMissing?'核验中…':'仅清理失效待办'}</button>{state.developerMode&&<button disabled={closingAll||closingMissing||closingRepeated||retryActive||!repeatedCount} onClick={closeRepeated}>{closingRepeated?'关闭中…':'仅关闭三次失败（'+repeatedCount+'）'}</button>}</div>
+        {manualMode?<><div className="actions pending-batch-actions"><button disabled={closingAll||closingMissing||closingRepeated||retryActive||!pendingStatus.closable} onClick={closeAll}>{closingAll?'正在关闭…':'一键关闭全部待办'}</button>
+        <button disabled={closingAll||closingMissing||closingRepeated||retryActive||!pendingStatus.closable} onClick={closeMissing}>{closingMissing?'核验中…':'仅清理失效待办'}</button>{<button disabled={closingAll||closingMissing||closingRepeated||retryActive||!repeatedCount} onClick={closeRepeated}>{closingRepeated?'关闭中…':'仅关闭三次失败（'+repeatedCount+'）'}</button>}</div>
         <button id="retryPending" className="primary" disabled={closingAll||closingMissing||closingRepeated||retryActive || !pendingStatus.retryable} onClick={onRetryPending}>
           {retryActive ? '正在重新处理待办…' : `一键重新处理待办（${pendingStatus.retryable}）`}
-        </button>
+        </button></>:<button className="btn-ghost" onClick={onOpenManual}>去人工处理待办</button>}
       </div>
 
       <p className="muted" role="status">自动等待 {pendingStatus.automatic} · 需人工 {pendingStatus.manual} · 需恢复核验 {pendingStatus.recovery}。有文件修订证据、已明确关闭且未变化的待办不会重复进入自动整理。</p>
@@ -455,9 +457,9 @@ export function HistoryTab({
               onUndo={onUndo}
               onRename={onRename}
               onBatchRename={onBatchRename}
-              onRetryVerification={onRetryVerification}
-              onDeleteExhaustedRetry={onDeleteExhaustedRetry}
-              onReview={onReview}
+              onRetryVerification={undefined}
+              onDeleteExhaustedRetry={undefined}
+              onReview={undefined}
               onUndoTask={onUndoTask}
             />
           ))

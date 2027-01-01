@@ -3,11 +3,29 @@
 // a verified tree; a source directory is quarantined before any deletion.
 const path=require('node:path'),{randomUUID}=require('node:crypto');
 const fs=require('./filesystem'),{copy}=require('./io-watchdog');
-const {registerRecovery,markRecovery}=require('./recovery-registry'),{proofOf}=require('./recovery-format');
+const {registerRecovery,markRecovery,persistRetainedWitness}=require('./recovery-registry'),{proofOf:baseProof}=require('./recovery-format');
+const proofOf=st=>({...baseProof(st),birthtimeNsExact:st.birthtimeNsExact,nlink:st.nlink});
 const {optionalStat,sameIdentity,sameRevision,changedError,existsError}=require('./safe-install');
-const {checkedParent,recheck,matchesProof}=require('./verified-copy');
+const {checkedParent,recheck,assertDirectoryChain,matchesProof,independentRetirementBlocked}=require('./verified-copy');
 const {equalSnapshot,verifyCountEvidence}=require('./directory-tree'),quarantine=require('./private-quarantine');
 
+const parentProof=chain=>chain.map(({dir,st})=>({dir,st:{...proofOf(st),birthtimeNsExact:st.birthtimeNsExact}}));
+async function verifyRetainedDirectory(item,data){
+ const {root,sourceRoot,quarantined}=data,journal=path.join(root,'RECOVERY.json'),staged=path.join(root,'incoming');
+ if(!data.sourceParents||!data.targetParents||quarantined!==path.join(sourceRoot,'original'))throw changedError(root);
+ const guard=async()=>{await assertDirectoryChain(data.sourceParents);await assertDirectoryChain(data.targetParents);};
+ await guard();
+ const paths=[[root,data.rootProof],[journal,data.journalProof],[sourceRoot,data.sourceRootProof],[item.target,data.targetProof],[quarantined,data.quarantinedProof]],stats=[];
+ for(const [file,proof]of paths){const st=await fs.lstat(file);if(!matchesProof(st,proof))throw changedError(file);stats.push([file,st]);}
+ if(sameIdentity(stats[3][1],stats[4][1])||await optionalStat(fs,staged))throw changedError(root);
+ const trees=[];
+ for(const file of [item.target,quarantined])trees.push([file,await fs.treeSnapshot(file)]);
+ for(const [file]of trees)if(await fs.fingerprint(file)!==data.originalFingerprint)throw changedError(file);
+ for(const [file,before]of trees)if(!equalSnapshot(before,await fs.treeSnapshot(file)))throw changedError(file);
+ await guard();
+ for(const [file,st]of stats)if(!sameRevision(st,await optionalStat(fs,file)))throw changedError(file);
+ if(JSON.stringify(await fs.readdir(root))!==JSON.stringify(['RECOVERY.json'])||JSON.stringify(await fs.readdir(sourceRoot))!==JSON.stringify(['original']))throw changedError(root);
+}
 async function cleanupDirectory(item,data){
  const {root,sourceRoot,quarantined}=data,staged=path.join(root,'incoming'),journal=path.join(root,'RECOVERY.json');
  const parents=await checkedParent(item.target);await recheck(parents);
@@ -28,6 +46,7 @@ async function cleanupDirectory(item,data){
 async function executeVerifiedDirectory(item,sourceStat,validateSource,restoreDates,progress,verifyCopy){
  require('./cloud-files').assertMacCloudOutside(item.source,item.target);
  const {source,target}=item,moving=item.action==='move',operation=moving?'verified-move':'verified-copy';
+ if(moving&&!require('./recovery-registry').isRecoveryRegistryConfigured())throw independentRetirementBlocked();
  if(!['move','copy'].includes(item.action))throw Error('未知目录动作');
  const parents=await checkedParent(target,true),sourceParents=await checkedParent(source);
  if(moving&&sourceParents.at(-1).st.dev!==sourceStat.dev)throw changedError(source);
@@ -66,7 +85,7 @@ async function executeVerifiedDirectory(item,sourceStat,validateSource,restoreDa
   if(installed.warning)item.cleanupWarning=installed.warning;
   const targetProof=proofOf(installed.stat);
   if(!matchesProof(await fs.lstat(target),targetProof)||(verifyCopy?await verifyCopy():await fs.fingerprint(target))!==originalFingerprint)throw changedError(target);
-  await markRecovery(registration,'target-installed',{fingerprint:originalFingerprint});
+  if(registration&&!await markRecovery(registration,'target-installed',{fingerprint:originalFingerprint}))throw Error('目录目标安装未持久登记，保留全部路径');
   let isolatedFields={};
   if(moving){
    if(validateSource)await validateSource();
@@ -77,8 +96,8 @@ async function executeVerifiedDirectory(item,sourceStat,validateSource,restoreDa
    const isolated=await quarantine.isolate(source,quarantined,sourceStat,async()=>{await guard();if(!sameIdentity(sourceRootStat,await optionalStat(fs,sourceRoot)))throw changedError(sourceRoot);});
    if(isolated.warning)item.cleanupWarning=[item.cleanupWarning,isolated.warning].filter(Boolean).join('；');
    if(await fs.fingerprint(quarantined)!==originalFingerprint||await fs.fingerprint(target)!==originalFingerprint||!matchesProof(await fs.lstat(target),targetProof))throw changedError(quarantined);
-   isolatedFields={sourceRoot,quarantined,sourceRootProof:proofOf(sourceRootStat),quarantinedProof:proofOf(isolated.stat)};
-   await markRecovery(registration,'source-cleanup-finished',{fingerprint:originalFingerprint});
+   isolatedFields={sourceRoot,quarantined,sourceRootProof:proofOf(sourceRootStat),quarantinedProof:proofOf(isolated.stat),sourceParents:parentProof(sourceParents),targetParents:parentProof(parents)};
+   if(!await markRecovery(registration,'source-cleanup-finished',{fingerprint:originalFingerprint}))throw Error('目录来源隔离未持久登记，保留全部路径');
   }
   item.undoFingerprint=originalFingerprint;
   item.copyRecovery={directory:true,id:registration,root,rootProof:proofOf(rootStat),journalProof:proofOf(journalStat),targetProof,originalFingerprint,...isolatedFields};
@@ -96,8 +115,19 @@ async function executeVerifiedDirectory(item,sourceStat,validateSource,restoreDa
 }
 async function finalizeVerifiedDirectory(item){
  const data=item.copyRecovery;if(!data?.directory||!data.id)return;
+ delete item.directoryRetained;
  if(!await markRecovery(data.id,'history-saved'))return {complete:false,reason:'历史阶段登记失败，原件保留'};
- try{require('./cloud-files').assertMacCloudOutside(item.source,item.target,data.root,data.sourceRoot);await cleanupDirectory(item,data);await markRecovery(data.id,'completed');return {complete:true};}
+ try{
+  require('./cloud-files').assertMacCloudOutside(item.source,item.target,data.root,data.sourceRoot);
+  if(data.sourceRoot){
+   await verifyRetainedDirectory(item,data);
+   const reason='目录移动完成，已核验独立原件并保留；尚未执行显式清理';
+   if(!await markRecovery(data.id,'cleanup-pending',{note:reason}))throw Error('目录独立保留状态未持久登记');
+   await persistRetainedWitness(item,data);
+   item.cleanupWarning=reason;item.directoryRetained=true;return {complete:false,retained:true,moved:true,reason};
+  }
+  await cleanupDirectory(item,data);await markRecovery(data.id,'completed');return {complete:true};
+ }
  catch(error){await markRecovery(data.id,'cleanup-pending',{note:error.message});return {complete:false,reason:error.message};}
 }
 module.exports={executeVerifiedDirectory,finalizeVerifiedDirectory};

@@ -69,11 +69,11 @@
   },
   {
     "file": "tests/unit/verified-move.test.js",
-    "name": "new source name arrives after isolated original: preserve new file and remove only old private artifact"
+    "name": "new source name arrives after isolated original: preserve new file and retained old private original"
   },
   {
     "file": "tests/unit/verified-move.test.js",
-    "name": "same-volume stage must retain original bytes when public source is replaced before final publication"
+    "name": "same-volume recovery stage must retain original bytes when public source is replaced before final publication"
   },
   {
     "file": "tests/unit/verified-move.test.js",

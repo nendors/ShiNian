@@ -12,7 +12,7 @@ async function fixture(t,directory=false){
  const recycled=path.join(root,'recycled'),read=file=>fs.readFile(directory?path.join(file,'a.txt'):file,'utf8');
  let calls=0;
  const trash=async file=>{calls++;assert.match(file,/\.shinian-rule-trash-/);assert.notEqual(file,source);assert.equal(path.basename(file),path.basename(source));await fs.rename(file,recycled);};
- const run=(save,customTrash=trash)=>processPathsNow({paths:[source],rules:true,configStore:{config,save},dateNormalizer:dates,duplicateIndex:index,reportProgress:()=>{},currentTask:{id:'rule-trash',label:'规则回收'},broadcast:()=>{},trash:customTrash,cloudCheck:async()=>new Set()});
+ const run=(save,customTrash=trash,options={})=>processPathsNow({paths:[source],rules:true,configStore:{config,save},dateNormalizer:dates,duplicateIndex:index,reportProgress:()=>{},currentTask:{id:'rule-trash',label:'规则回收'},broadcast:()=>{},trash:customTrash,cloudCheck:async()=>new Set(),...options});
  return{root,source,config,recycled,run,read,trash,calls:()=>calls};
 }
 test('actual rule trash quarantines until durable history, then calls system recycle only with private name',async t=>{
@@ -42,4 +42,24 @@ test('new file at source path after isolation is preserved; only verified origin
 test('whole directory rule trash isolates complete tree and empty folders until history',async t=>{
  const f=await fixture(t,true);const [result]=await f.run(async()=>{const entry=f.config.history[0];if(entry.pendingTrash)assert.deepEqual(await fs.readdir(path.join(entry.trashRecovery.quarantined,'empty')),[]);});
  assert.equal(result.trashed,true);assert.equal(await f.read(f.recycled),'original');assert.deepEqual(await fs.readdir(path.join(f.recycled,'empty')),[]);
+});
+
+test('rule change after planning prevents the old trash action and preserves source',async t=>{
+ const f=await fixture(t),store={config:f.config,save:async()=>{}};
+ let changed=false;
+ const [result]=await f.run(async()=>{},async()=>assert.fail('must not recycle'),{configStore:store,reportProgress:(message,progress)=>{if(progress?.phase==='organizing'&&!changed){changed=true;store.config={...store.config,rules:[{...store.config.rules[0],enabled:false}]};}}});
+ assert.equal(changed,true);assert.equal(result.configurationChanged,true);assert.equal(await f.read(f.source),'original');assert.equal(f.calls(),0);
+ assert.equal((await fs.readdir(f.root)).some(x=>x.startsWith('.shinian-rule-trash-')),false);
+});
+test('automatic trash queued while paused is blocked, unlike explicit manual execution',async t=>{
+ const f=await fixture(t);f.config.paused=true;
+ const [result]=await f.run(async()=>{},async()=>assert.fail('must not recycle'),{automaticExecution:true});
+ assert.equal(result.configurationChanged,true);assert.equal(await f.read(f.source),'original');
+ const [manual]=await f.run(async()=>{});assert.equal(manual.trashed,true);assert.equal(await f.read(f.recycled),'original');
+});
+
+test('a newly pending policy write stops an old trash plan before source isolation',async t=>{
+ const f=await fixture(t),store={config:f.config,save:async()=>{},pendingPolicyWrites:0};
+ const [result]=await f.run(async()=>{},async()=>assert.fail('must not recycle'),{configStore:store,reportProgress:(message,progress)=>{if(progress?.phase==='organizing')store.pendingPolicyWrites=1;}});
+ assert.equal(result.configurationChanged,true);assert.equal(await f.read(f.source),'original');assert.equal(f.calls(),0);
 });

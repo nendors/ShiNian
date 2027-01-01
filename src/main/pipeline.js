@@ -163,6 +163,10 @@ function deferResult(item, error, stable) {
 }
 
 async function classifyFailure(item, error, stable) {
+  if(['MOVE_RETIREMENT_UNSAFE','MOVE_CUSTODY_CAPACITY'].includes(error?.code)){
+    stable?.delete(item.source);
+    return {...item,error:error.message,skipped:error.message,verificationPending:true,permanentSafetyBlock:true,verificationIssues:[{file:item.source,reason:error.message,code:error.code}],time:new Date().toISOString()};
+  }
   if (error?.code === 'ENOENT' && await sourceMissing(item.source)) {
     stable?.delete(item.source);
     return { source: item.source, missingSource: true };
@@ -178,7 +182,7 @@ async function classifyFailure(item, error, stable) {
     : { source: item.source, error: error.message, retainedTarget: error.retainedTarget, ...(error.ruleEvidence||item.ruleEvidence?{ruleEvidence:error.ruleEvidence||item.ruleEvidence}:{}), time: new Date().toISOString() };
 }
 
-async function recordResults({ configStore, results, rulesFor, automaticRetry, currentTask, broadcast, trash, continuationContext=null }) {
+async function recordResults({ configStore, results, rulesFor, automaticRetry, currentTask, broadcast, trash, continuationContext=null, authorizationStillAllowed=()=>true }) {
   if(continuationContext)for(const result of results){result.continuationFrom=continuationContext.parentId;result.continuationChainId=continuationContext.chainId;}
   const config = configStore.config;
   const missingKeys = new Set(results.filter(r => r.missingSource && r.source).map(r => pathKey(r.source)));
@@ -239,7 +243,7 @@ async function recordResults({ configStore, results, rulesFor, automaticRetry, c
   for(const item of recorded)if(item.syncProtection?.transactionId&&!item.error&&!item.skipped)await finalizeSyncArchive(item);
   let retirementChanged=false;
   for(const item of recorded)if(!item.error&&!item.skipped){
-    if(item.workflowPlan){if(await finalizeWorkflow(item,trash,[...(config.syncProtectedRoots||[]),...require('./cloud-files').syncRoots()]))retirementChanged=true;continue;}
+    if(item.workflowPlan){if(await finalizeWorkflow(item,trash,[...(config.syncProtectedRoots||[]),...require('./cloud-files').syncRoots()],()=>authorizationStillAllowed(item.source,rulesFor(item.source))))retirementChanged=true;continue;}
     if(item.pendingTrash&&item.trashRecovery){
       const outcome=await finalizeRuleTrash(item.trashRecovery,trash);
       if(outcome.complete){item.trashed=true;item.pendingTrash=false;}
@@ -247,8 +251,10 @@ async function recordResults({ configStore, results, rulesFor, automaticRetry, c
       retirementChanged=true;
     }
     if(item.overwriteRecovery){
+      delete item.overwriteRetained;
       const outcome=await finalizeOverwrite(item,trash);
       if(outcome.complete){item.pendingRecycle=(item.pendingRecycle||[]).filter(file=>!samePath(file,item.target));item.recycledDuplicates=[...(item.recycledDuplicates||[]),item.target];}
+      else if(outcome.retained)item.overwriteRetained=true;
       else (item.replacementWarnings??=[]).push({file:item.target,reason:'覆盖前原件保留于恢复目录：'+outcome.reason});
       retirementChanged=true;
     }
@@ -261,7 +267,12 @@ async function recordResults({ configStore, results, rulesFor, automaticRetry, c
       retirementChanged=true;
     }
     for(const reverse of item.postMoveRecoveries||[])await finalizeVerifiedCopy(reverse);
-    if(item.copyRecovery?.id){const outcome=await finalizeVerifiedCopy(item,{protectedRoots:()=>configStore.config.syncProtectedRoots||[]});if(item.renameAttemptId)ruleState.finishRename(item,outcome?.complete===true);}
+    if(item.copyRecovery?.id){
+      const outcome=await finalizeVerifiedCopy(item,{protectedRoots:()=>configStore.config.syncProtectedRoots||[]});
+      if(outcome?.complete===false&&!outcome.custodyRetained&&!outcome.retained){(item.replacementWarnings??=[]).push({file:item.target,reason:outcome.reason});retirementChanged=true;}
+      if(outcome?.custodyRetained||outcome?.retained)retirementChanged=true;
+      if(item.renameAttemptId)ruleState.finishRename(item,outcome?.complete===true||outcome?.moved===true&&outcome?.custodyRetained===true&&item.copyRecovery?.custodyVersion===2&&!!item.copyRecovery.renameBinding);
+    }
     else if(item.renameAttemptId)ruleState.finishRename(item,false);
   }
   for(const item of recorded)if(item.renameAttemptId&&(item.error||item.skipped))ruleState.finishRename(item,false);
@@ -276,6 +287,7 @@ async function processBatchNow({
   preview = false,
   rules = true,
   automaticRetry = false,
+  automaticExecution = false,
   configStore,
   dateNormalizer,
   duplicateIndex,
@@ -294,7 +306,19 @@ async function processBatchNow({
   const fullConfig=configStore.config,allRules=fullConfig.rules||[],allRuleHash=ruleHash(allRules);
   if(continuationContext&&(continuationContext.ruleHash!==allRuleHash||continuationContext.depth>continuationPolicy.MAX_DEPTH))throw Error('继续匹配规则已变化或超过限定深度');
   const config=continuationContext?{...fullConfig,rules:allRules.slice(continuationContext.afterIndex+1)}:fullConfig;
-  const continuationStillAllowed=source=>!continuationContext||ruleHash(configStore.config.rules||[])===continuationContext.ruleHash&&(continuationContext.initialPaused||!configStore.config.paused)&&!isPaused(source,configStore.config.pausedWatchRoots||[]);
+  // Freeze the user-authorized plan, not the changing history/UI preferences.
+  // Pause or policy changes stop subsequent not-yet-started file effects.
+  // A transaction already isolated/published is still finalized or recovered.
+  const policyHash=value=>ruleHash({rules:value.rules||[],destination:value.destination||'',keywords:value.keywords||[],datePolicy:value.datePolicy||{},watchExclusions:value.watchExclusions||{},syncProtectedRoots:value.syncProtectedRoots||[],watchArchive:value.watchArchive!==false});
+  const initialPolicy=policyHash(fullConfig),initialPaused=Boolean(fullConfig.paused);
+  const authorizationStillAllowed=(source,mode)=>{
+    const current=configStore.config;
+    if(configStore.recoveryBlocked||require('./config-write').configurationPending(configStore)||policyHash(current)!==initialPolicy)return false;
+    if(current.paused&&(automaticExecution||!initialPaused))return false;
+    if((mode||automaticRetry||continuationContext)&&isPaused(source,current.pausedWatchRoots||[]))return false;
+    return !continuationContext||ruleHash(current.rules||[])===continuationContext.ruleHash&&(continuationContext.initialPaused||!current.paused);
+  };
+  const policyStopped='规则、归档保护策略或暂停状态已变化，停止尚未执行的整理；保留原件';
   let preparedDates = false;
   try {
     const ruleMap = rules instanceof Map
@@ -457,7 +481,7 @@ async function processBatchNow({
         }
       }
     }
-    if(continuationContext)sources=sources.filter(source=>{if(continuationStillAllowed(source))return true;results.push({source,ignoredByRule:true,continuationBlocked:true,skipped:'规则或暂停状态变化，停止继续匹配'});return false;});
+    if(!preview)sources=sources.filter(source=>{if(authorizationStillAllowed(source,rulesFor(source)))return true;results.push({source,pauseBlocked:true,configurationChanged:true,continuationBlocked:!!continuationContext,skipped:policyStopped,time:new Date().toISOString()});return false;});
     let dates = new Map();
     if (sources.length) {
       try {
@@ -469,7 +493,7 @@ async function processBatchNow({
         for (const source of sources) {
           results.push(await classifyFailure({ source }, error, stable));
         }
-        if (!preview) await recordResults({ configStore, results, rulesFor, automaticRetry, currentTask, broadcast, trash, continuationContext });
+        if (!preview) await recordResults({ configStore, results, rulesFor, automaticRetry, currentTask, broadcast, trash, continuationContext, authorizationStillAllowed });
         return results;
       }
     }
@@ -561,7 +585,7 @@ async function processBatchNow({
         for (const item of plans) {
           results.push(item.skipped ? item : await classifyFailure(item, error, stable));
         }
-        if (!preview) await recordResults({ configStore, results, rulesFor, automaticRetry, currentTask, broadcast, trash, continuationContext });
+        if (!preview) await recordResults({ configStore, results, rulesFor, automaticRetry, currentTask, broadcast, trash, continuationContext, authorizationStillAllowed });
         return results;
       }
       delete config.indexError;
@@ -601,7 +625,7 @@ async function processBatchNow({
       });
       const duplicates = blocked.get(item.source);
       try {
-        if(!continuationStillAllowed(item.source)){results.push({...item,ignoredByRule:true,continuationBlocked:true,skipped:'规则或暂停状态变化，停止继续匹配'});continue;}
+        if(!preview&&!authorizationStillAllowed(item.source,rulesFor(item.source))){results.push({...item,pauseBlocked:true,configurationChanged:true,continuationBlocked:!!continuationContext,skipped:policyStopped});continue;}
         if (deferred.has(item.source)) {
           stable?.delete(item.source);
           const issuesList = deferred.get(item.source);
@@ -648,7 +672,9 @@ async function processBatchNow({
         }
         if(!item.skipped&&ruleState.configured()&&item.ruleId&&rulesFor(item.source)!=='archive'){const matched=(config.rules||[]).find(rule=>rule.id===item.ruleId);if(matched)try{item.ruleStateEvidence=ruleState.makeSuccessEvidence(matched,await filesystem.lstat(item.source));}catch(error){config.ruleStateWarning='无法记录该文件的规则状态：'+error.message;}}
         if (!item.skipped && item.action === 'trash') {
-          const trashRecovery=await prepareRuleTrash(item.source,()=>duplicateIndex.verifySource(item.source,snapshots.get(item.source)),item.ruleEvidence);
+          const validateTrash=async()=>{if(!authorizationStillAllowed(item.source,rulesFor(item.source)))throw Error(policyStopped);await duplicateIndex.verifySource(item.source,snapshots.get(item.source));if(!authorizationStillAllowed(item.source,rulesFor(item.source)))throw Error(policyStopped);};
+          if(!authorizationStillAllowed(item.source,rulesFor(item.source))){results.push({...item,pauseBlocked:true,configurationChanged:true,skipped:policyStopped});continue;}
+          const trashRecovery=await prepareRuleTrash(item.source,validateTrash,item.ruleEvidence);
           results.push({ ...item, trashed:false,pendingTrash:true,trashRecovery,time:new Date().toISOString(),id:randomUUID() });
           continue;
         }
@@ -671,15 +697,15 @@ async function processBatchNow({
           if (file === item.target) verifiedFiles.set(file, { hash, stamp: signature(stat) });
         };
 
-        const verifyPlannedSource=async()=>{if(!continuationStillAllowed(item.source))throw Error('规则或暂停状态变化，停止继续匹配');await duplicateIndex.verifySource(item.source,snapshots.get(item.source));if(item.counterProof)await require('./sequence-counter').verifyCounterSource(item.source,item.counterProof);};
+        const verifyPlannedSource=async()=>{if(!authorizationStillAllowed(item.source,rulesFor(item.source)))throw Error(policyStopped);await duplicateIndex.verifySource(item.source,snapshots.get(item.source));if(item.counterProof)await require('./sequence-counter').verifyCounterSource(item.source,item.counterProof);if(!authorizationStillAllowed(item.source,rulesFor(item.source)))throw Error(policyStopped);};
         if(item.workflowPlan&&!item.skipped){
           try{
-            const completed=await runWorkflow(item,{protectedRoots,watchRoots:config.watches||[],notifyWorkflow,desktopWorkflow,webdavWorkflow,reportProgress,executePrimary:()=>execute(
-              item,
+            const completed=await runWorkflow(item,{protectedRoots,watchRoots:config.watches||[],notifyWorkflow,desktopWorkflow,webdavWorkflow,reportProgress,stillAllowed:()=>authorizationStillAllowed(item.source,rulesFor(item.source)),executePrimary:(effect=item)=>execute(
+              effect,
               verifyPlannedSource,
-              ()=>dateNormalizer.restore(dates.get(item.source),item.source,item.target),
+              ()=>dateNormalizer.restore(dates.get(item.source),item.source,effect.target),
               progress=>reportProgress('正在复制动作链文件…',{phase:'copying',source:progress.file,bytesRead:progress.bytesRead,bytesTotal:progress.bytesTotal}),
-              ()=>fingerprint(item.target,item.directory?null:capture),trash
+              ()=>fingerprint(effect.target,effect.directory?null:capture),trash,false,{protectedRoots:()=>[...(configStore.config.syncProtectedRoots||[]),...require('./cloud-files').syncRoots()]}
             )});
             results.push({...completed,time:new Date().toISOString(),id:randomUUID()});
           }catch(error){
@@ -736,11 +762,13 @@ async function processBatchNow({
             }
           }
         }
-        if (!completed.noRetireCopies && rulesFor(item.source) !== 'archive' && !completed.suffixCleanup && !completed.syncProtection && !completed.skipSyncDuplicateIndex) {
+        const followupsAllowed=()=>authorizationStillAllowed(item.source,rulesFor(item.source));
+        if(!followupsAllowed())completed.replacementWarnings=[...(completed.replacementWarnings||[]),'归档后规则或保护策略变化；已完成的主事务保留，未启动的后续动作停止'];
+        if (followupsAllowed() && !completed.noRetireCopies && rulesFor(item.source) !== 'archive' && !completed.suffixCleanup && !completed.syncProtection && !completed.skipSyncDuplicateIndex) {
           await refreshArchive(completed, config.history, verifiedFiles, trash);
         }
 
-        if (!completed.skipped && completed.script) {
+        if (followupsAllowed() && !completed.skipped && completed.script) {
           reportProgress('正在执行归档后脚本…', { phase: 'script', source: completed.script, processed, total: plans.length });
           try {
             completed.scriptResult = await runScript(completed.script, completed.source, completed.target);
@@ -748,7 +776,7 @@ async function processBatchNow({
             completed.scriptError = e.message;
           }
         }
-        if (!completed.skipped && completed.tags.length && process.platform === 'darwin') {
+        if (followupsAllowed() && !completed.skipped && completed.tags.length && process.platform === 'darwin') {
           reportProgress('正在写入 Finder 标签…', { phase: 'tags', source: completed.target, processed, total: plans.length });
           try {
             completed.tagsBefore = await readTags(completed.target);
@@ -767,7 +795,7 @@ async function processBatchNow({
             completed.undoUnavailable = e.message;
           }
         }
-        if (!completed.skipped && duplicates && !completed.syncProtection && !completed.noRetireCopies) {
+        if (followupsAllowed() && !completed.skipped && duplicates && !completed.syncProtection && !completed.noRetireCopies) {
           reportProgress('新文件已归档，正在核实并回收旧重复副本…', { phase: 'replacing', source: completed.target, processed, total: plans.length });
           const replacement = await recycleDuplicates(completed, duplicates, {
             verifiedFiles,
@@ -813,7 +841,7 @@ async function processBatchNow({
       const archiveRoots = archiveRootsForConfig(config);
       for (const completed of results) {
         if (completed.skipped || completed.error || completed.missingSource) continue;
-        if(completed.inPlaceRename)continue;
+        if(completed.inPlaceRename||!authorizationStillAllowed(completed.source,rulesFor(completed.source)))continue;
         if (completed.action !== 'move' && !completed.trashed) continue;
         if (rulesFor(completed.source) === 'archive') {
           await pruneEmptyParentDirs(completed.source, archiveRoots);
@@ -824,7 +852,7 @@ async function processBatchNow({
           await pruneEmptyParentDirs(completed.source, matchedRule.sources);
         }
       }
-      await recordResults({ configStore, results, rulesFor, automaticRetry, currentTask, broadcast, trash, continuationContext });
+      await recordResults({ configStore, results, rulesFor, automaticRetry, currentTask, broadcast, trash, continuationContext, authorizationStillAllowed });
     }
     return results;
   } finally {

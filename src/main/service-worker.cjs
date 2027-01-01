@@ -14,9 +14,20 @@ function service(kind,options){
       prepareText:(text,expectedId,expectedDigest)=>archive.prepare(JSON.parse(text),{expectedId,expectedDigest}),
       assertAnchor:(expectedId,expectedDigest)=>archive.assertAnchor(expectedId,expectedDigest),
       commit:token=>archive.commit(token),
+      reconcileShadow:(text,expectedId,expectedDigest)=>{
+        archive.assertAnchor(expectedId,expectedDigest);
+        const current=archive.status().committed;if(!current||current.digest!==expectedDigest)throw Error('已确认历史摘要已变化');
+        // pageCommitted checks the ENTIRE ordered backup and every row hash,
+        // not just the one display page. Only then may the shadow be built.
+        const checked=archive.pageCommitted(current.id,0,expectedId);
+        if(checked.digest!==expectedDigest||checked.count!==current.count)throw Error('已确认备份对账失败');
+        archive.assertAnchor(expectedId,expectedDigest);
+        const {HistoryShadowIndex}=require('./history-shadow-index');
+        const result=new HistoryShadowIndex(options.file+'.shadow.sqlite').reconcile(text,{archiveId:expectedId,generation:current.id,digest:checked.digest,count:checked.count});
+        archive.assertAnchor(expectedId,expectedDigest);return result;
+      },
       status:(expectedId)=>{if(expectedId!=null)archive.assertAnchor(expectedId);return archive.status();},
-      page:(generation,offset,expectedId)=>{if(expectedId!=null)archive.assertAnchor(expectedId);const snapshot=archive.latestCommitted(generation),start=Math.max(0,Math.min(snapshot.count,Math.floor(Number(offset)||0))),limit=20;
-        return {generation:snapshot.id,count:snapshot.count,offset:start,nextOffset:start+limit<snapshot.count?start+limit:null,rows:snapshot.history.slice(start,start+limit).map((h,i)=>({index:start+i,id:h.id||null,source:h.source||null,target:h.target||null,time:h.time||null,action:h.action||null,undoneAt:h.undoneAt||null,replacedAt:h.replacedAt||null,error:h.error||null,skipped:h.skipped||null}))};},
+      page:(generation,offset,expectedId,options)=>archive.pageCommitted(generation,offset,expectedId,options),
       exportData:(generation,expectedId)=>{if(expectedId!=null)archive.assertAnchor(expectedId);const snapshot=archive.latestCommitted(generation);return {generation:snapshot.id,count:snapshot.count,digest:snapshot.digest,text:JSON.stringify({format:'shinian-history-archive',version:1,generation:snapshot.id,digest:snapshot.digest,count:snapshot.count,committedAt:snapshot.committedAt,history:snapshot.history},null,2)};}
     };
   }

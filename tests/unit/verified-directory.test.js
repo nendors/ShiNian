@@ -26,7 +26,7 @@ test('directory move keeps independent quarantined tree until history and never 
  const result=await execute(f.item),d=result.copyRecovery;
  assert.equal(await read(f.target),'alpha');assert.equal(await read(d.quarantined,'nested/b.txt'),'beta');assert.notEqual((await fs.stat(f.target,{bigint:true})).ino,(await fs.stat(d.quarantined,{bigint:true})).ino);await assert.rejects(fs.access(f.source));
  assert.equal((await inspectRecoveryTransaction(d.id)).phase,'source-cleanup-finished');
- await finalizeVerifiedCopy(result);await assert.rejects(fs.access(d.sourceRoot));await assert.rejects(fs.access(d.root));assert.equal(await read(f.target,'nested/b.txt'),'beta');assert.equal((await inspectRecoveryTransaction(d.id)).phase,'completed');
+ const final=await finalizeVerifiedCopy(result);assert.equal(final.retained,true);assert.equal(final.complete,false);assert.equal(result.directoryRetained,true);assert.ok((await fs.stat(d.sourceRoot)).isDirectory());assert.ok((await fs.stat(d.root)).isDirectory());assert.equal(await read(d.quarantined,'nested/b.txt'),'beta');assert.equal(await read(f.target,'nested/b.txt'),'beta');assert.equal((await inspectRecoveryTransaction(d.id)).phase,'cleanup-pending');
 });
 test('empty competing directory arriving at publish cannot be overwritten or populated',async t=>{
  const f=await fixture(t),move=quarantine.moveExclusive;let staged;
@@ -62,7 +62,7 @@ test('nested symlink or junction stops directory copy before any target is insta
 test('cross-volume directory move uses complete independent copy and source-volume isolation',{skip:!process.env.HAZEL_CROSS_VOLUME_TEST_ROOT},async t=>{
  const f=await fixture(t,true),result=await execute(f.item),d=result.copyRecovery;
  assert.notEqual(d.targetProof.dev,d.quarantinedProof.dev);assert.equal(await read(d.quarantined),'alpha');assert.equal(await read(f.target,'nested/b.txt'),'beta');
- await finalizeVerifiedCopy(result);await assert.rejects(fs.access(d.sourceRoot));assert.equal(await read(f.target),'alpha');
+ const final=await finalizeVerifiedCopy(result);assert.equal(final.retained,true);assert.equal(final.complete,false);assert.ok((await fs.stat(d.sourceRoot)).isDirectory());assert.equal(await read(d.quarantined),'alpha');assert.equal(await read(f.target),'alpha');assert.equal((await inspectRecoveryTransaction(d.id)).phase,'cleanup-pending');
 });
 test('actual pipeline directory move failed history persistence retains complete private original and target',async t=>{
  const f=await fixture(t),{processPathsNow}=require('../../src/main/pipeline'),{DateNormalizer}=require('../../src/main/dates-service'),{DuplicateIndex}=require('../../src/main/duplicate-index-service');
@@ -72,4 +72,23 @@ test('actual pipeline directory move failed history persistence retains complete
   entry=config.history[0];assert.ok(entry.copyRecovery?.directory);assert.equal(await read(entry.copyRecovery.quarantined,'nested/b.txt'),'beta');assert.equal(await read(entry.target),'alpha');throw Error('synthetic directory history disk full');
  }},dateNormalizer:dates,duplicateIndex:index,reportProgress:()=>{},currentTask:{id:'directory-move',label:'整理'},broadcast:()=>{},trash:async()=>assert.fail('unexpected recycle'),cloudCheck:async()=>new Set()}),/synthetic directory history disk full/);
  assert.equal(await read(entry.copyRecovery.quarantined),'alpha');assert.equal(await read(entry.target,'nested/b.txt'),'beta');assert.equal((await inspectRecoveryTransaction(entry.copyRecovery.id)).phase,'source-cleanup-finished');
+});
+test('directory move target event write failure preserves public source and target without isolation',async t=>{
+ const f=await fixture(t),{RecoveryRegistry}=require('../../src/main/recovery-registry'),mark=RecoveryRegistry.prototype.mark;
+ t.mock.method(RecoveryRegistry.prototype,'mark',async function(id,phase,detail){if(phase==='target-installed')throw Error('injected event write failure');return mark.call(this,id,phase,detail);});
+ let recovery;await assert.rejects(execute(f.item),e=>{recovery=e.retainedTarget;return e.code==='SOURCE_CLEANUP_FAILED'&&!!recovery;});
+ assert.equal(await read(f.source),'alpha');assert.equal(await read(f.target,'nested/b.txt'),'beta');
+ const id=path.basename(recovery).slice('.shinian-verified-move-'.length),tx=await inspectRecoveryTransaction(id);assert.equal(tx.phase,'recovery-required');assert.equal(tx.locations.quarantined.status,'missing');
+});
+test('directory move source isolation event write failure preserves original in private tree and reports uncertainty',async t=>{
+ const f=await fixture(t),{RecoveryRegistry}=require('../../src/main/recovery-registry'),mark=RecoveryRegistry.prototype.mark;
+ t.mock.method(RecoveryRegistry.prototype,'mark',async function(id,phase,detail){if(phase==='source-cleanup-finished')throw Error('injected event write failure');return mark.call(this,id,phase,detail);});
+ let recovery;await assert.rejects(execute(f.item),e=>{recovery=e.retainedTarget;return e.code==='SOURCE_CLEANUP_FAILED'&&!!recovery;});
+ const id=path.basename(recovery).slice('.shinian-verified-move-'.length),tx=await inspectRecoveryTransaction(id);
+ await assert.rejects(fs.access(f.source));assert.equal(await read(f.target),'alpha');assert.equal(await read(tx.locations.quarantined.file,'nested/b.txt'),'beta');assert.equal(tx.phase,'recovery-required');
+});
+test('directory verified retention refuses a target child edit during isolated-tree verification',async t=>{
+ const f=await fixture(t),result=await execute(f.item),d=result.copyRecovery,fp=filesystem.fingerprint;let hit=0;
+ t.mock.method(filesystem,'fingerprint',async(file,...args)=>{if(file===d.quarantined){hit++;await fs.writeFile(path.join(f.target,'nested','b.txt'),'external edit');}return fp(file,...args);});
+ const state=await finalizeVerifiedCopy(result);assert.equal(hit,1);assert.equal(state.retained,undefined);assert.notEqual(result.directoryRetained,true);assert.equal(await read(f.target,'nested/b.txt'),'external edit');assert.equal(await read(d.quarantined,'nested/b.txt'),'beta');
 });

@@ -1,11 +1,11 @@
 const path = require('node:path');
 const { samePath, pathKey } = require('../shared/path-key');
-const {hasExactIdentity,reliableIdentity,sameObjectId,sameContentRevision}=require('./safe-install');
+const {hasExactIdentity,reliableIdentity,sameObjectId,sameContentRevision,sameRevision}=require('./safe-install');
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const PHASES = new Set([
   'registered', 'stage-verified', 'old-target-staged', 'target-installed', 'source-cleanup-started',
   'source-cleanup-finished', 'staging-started', 'staging-finished', 'installation-started', 'installation-finished',
-  'history-saved', 'rolled-back', 'recovery-required', 'cleanup-pending', 'completed',
+  'history-saved', 'rolled-back', 'recovery-required', 'cleanup-pending', 'custody-verified', 'custody-retained', 'completed',
 ]);
 const MAX_RECORD_BYTES = 2 * 1024 * 1024;
 const MAX_EVENTS_BYTES = 256 * 1024;
@@ -43,6 +43,17 @@ function validProof(value) {
     && (value.devExact===undefined&&value.inoExact===undefined||hasExactIdentity(value)&&Number(value.devExact)===value.dev&&Number(value.inoExact)===value.ino)
     && ['sizeExact','mtimeNsExact','ctimeNsExact'].every(k=>value[k]===undefined||typeof value[k]==='string'&&/^-?\d{1,32}$/.test(value[k]));
 }
+function validCopyObjectProof(value){return validProof(value)&&value.kind==='file'&&hasExactIdentity(value)&&Number.isSafeInteger(value.size)&&value.size>=0&&['sizeExact','mtimeNsExact','ctimeNsExact'].every(key=>typeof value[key]==='string')&&typeof value.birthtimeNsExact==='string'&&/^-?\d{1,32}$/.test(value.birthtimeNsExact)&&value.birthtimeNsExact!=='0'&&(value.targetAncestorDigest===undefined||validFingerprint(value.targetAncestorDigest));}
+function nativeCopyEventProof(log){
+ if(!log?.valid||!Array.isArray(log.events))return null;
+ const [stage,second,...rest]=log.events;
+ if(stage?.phase!=='stage-verified'||!validCopyObjectProof(stage.copyObjectProof)||!validFingerprint(stage.fingerprint))return null;
+ const target=second?.phase==='target-installed'?second:null,tail=target?rest:second?[second,...rest]:rest;
+ if(target&&(!validCopyObjectProof(target.copyObjectProof)||target.fingerprint!==stage.fingerprint||!sameContentRevision(stage.copyObjectProof,target.copyObjectProof)||stage.copyObjectProof.birthtimeNsExact!==target.copyObjectProof.birthtimeNsExact))return null;
+ const phases=tail.map(e=>e.phase).join(',');
+ if(!(target?['','recovery-required','history-saved,cleanup-pending','history-saved,recovery-required','history-saved,cleanup-pending,recovery-required']:['','recovery-required']).includes(phases))return null;
+ return {stage,target};
+}
 function validFingerprint(value) { return typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value); }
 function compareProof(expected, observed) {
   if (!validProof(expected) || !validProof(observed)) return 'unverified';
@@ -53,9 +64,29 @@ function compareProof(expected, observed) {
   if (!sameContentRevision(expected,observed)) return 'identity-same-metadata-changed';
   return 'identity-and-metadata-same';
 }
+function isCustodyRecord(record){return record?.operation==='verified-move'&&(record.custodyVersion===1||record.custodyVersion===3)||record?.operation==='native-move'&&record.custodyVersion===2||record?.operation==='retire-copy'&&record.custodyVersion===4&&record.recycle!==true;}
+function multipartCustody(record,requested){return requested===4?record?.operation==='retire-copy'&&record.custodyVersion===4&&!record.recycle:requested===undefined&&record?.operation==='verified-move'&&[1,3].includes(record.custodyVersion);}
+function multipartRoot(record){return record.custodyVersion===4?record.root:record.sourceRoot;}
+function multipartOriginalProof(record){return record.custodyVersion===4?record.previousProof:record.sourceProof;}
+function nativeCustodyMapping(record,other){return record.custodyVersion===other.custodyVersion&&(!isCustodyRecord(record)||same(record.custody,other.custody)&&record.custodyBytes===other.custodyBytes&&record.custodyPayloadBytes===other.custodyPayloadBytes);}
+function validParentChain(file,chain){
+  const parent=path.dirname(file),base=path.parse(parent).root,expected=[base];let current=base;
+  for(const part of path.relative(base,parent).split(path.sep).filter(Boolean)){current=path.join(current,part);expected.push(current);}
+  return Array.isArray(chain)&&chain.length===expected.length&&chain.every((v,i)=>v.dir===expected[i]&&validProof(v.st)&&v.st.kind==='directory'&&hasExactIdentity(v.st)&&typeof v.st.birthtimeNsExact==='string'&&/^-?\d{1,32}$/.test(v.st.birthtimeNsExact)&&v.st.birthtimeNsExact!=='0');
+}
+function multipartBindingOf(sourceParents,targetParents){
+ const encode=chain=>chain.map(({dir,st})=>({dir,st:{...proofOf(st),birthtimeNsExact:st.birthtimeNsExact}}));
+ return {version:1,sourceParents:encode(sourceParents),targetParents:encode(targetParents)};
+}
 function validateRecord(record, expectedId) {
   ensure(record && record.version === 1 && UUID.test(record.id) && (!expectedId || record.id === expectedId), '登记编号或版本无效');
   ensure(timestamp(record.createdAt) && absolute(record.journal), '登记时间或清单路径无效');
+  if(['custodyVersion','custody','custodyBytes','custodyPayloadBytes'].some(key=>record[key]!==undefined))ensure(isCustodyRecord(record),'独立保管类型与操作不匹配');
+  if(record.multipartBinding!==undefined)ensure(multipartCustody(record,record.custodyVersion===4?4:undefined)&&record.multipartBinding.version===1&&validParentChain(record.source,record.multipartBinding.sourceParents)&&validParentChain(record.target,record.multipartBinding.targetParents),'多件完整原始双父链绑定无效');
+  if(record.renameBinding!==undefined)ensure(record.operation==='native-move'&&record.custodyVersion===2,'原地改名绑定仅适用于独立原生移动');
+  if(record.exportTargetAncestors!==undefined)ensure(record.operation==='recovery-copy'&&validFingerprint(record.relocationIntentDigest)&&validParentChain(record.target,record.exportTargetAncestors),'独立另存原目标完整父链绑定无效');
+  if(record.copyPublication!==undefined)ensure(record.operation==='verified-copy'&&record.copyPublication==='linux-rename-v1'&&record.workflowBinding&&validCopyObjectProof(record.sourceProof),'独立复制发布类型或身份无效');
+  if(record.workflowBinding!==undefined)ensure((record.operation==='native-move'&&record.custodyVersion===2||record.operation==='verified-copy'&&record.copyPublication==='linux-rename-v1')&&!record.renameBinding&&record.workflowBinding.version===1&&validParentChain(record.source,record.workflowBinding.sourceParents)&&validParentChain(record.target,record.workflowBinding.targetParents),'工作流完整双父链绑定无效');
   if (record.operation === 'overwrite') {
     const { root, source, target, staged, previous, action } = record;
     ensure([root, source, target, staged, previous].every(absolute), '覆盖登记路径无效');
@@ -83,6 +114,7 @@ function validateRecord(record, expectedId) {
     if(record.recycle)ensure(record.recycle===true&&validFingerprint(record.witnessFingerprint)&&record.previousProof?.kind==='file','回收见证凭据无效');
     ensure(!same(source,target)&&!contains(source,target)&&!contains(target,source)&&!contains(root,source),'见证副本和待撤销件重叠');
     ensure(validProof(record.sourceProof)&&validProof(record.previousProof)&&record.sourceProof.kind===record.previousProof.kind,'副本撤销身份无效');
+    if(record.custodyVersion!==undefined)ensure(record.custodyVersion===4&&!record.recycle&&record.sourceProof.kind==='file'&&hasExactIdentity(record.sourceProof)&&hasExactIdentity(record.previousProof)&&!sameObjectId(record.sourceProof,record.previousProof)&&Number.isSafeInteger(record.previousProof.size)&&record.previousProof.size>=0&&record.sourceProof.size===record.previousProof.size&&same(record.custody,path.join(root,'custody'))&&Number.isSafeInteger(record.custodyPayloadBytes)&&record.custodyPayloadBytes===record.previousProof.size+256*1024*1024&&record.custodyBytes===record.custodyPayloadBytes*2,'撤销独立保管登记无效');
   } else if (record.operation === 'native-move') {
     const {root,source,target,quarantined}=record;
     ensure([root,source,target,quarantined].every(absolute),'原生移动恢复登记路径无效');
@@ -90,6 +122,12 @@ function validateRecord(record, expectedId) {
     ensure(same(record.journal,path.join(root,'RECOVERY.json'))&&same(quarantined,path.join(root,'original')),'原生移动暂存映射无效');
     ensure(!same(source,target)&&!contains(source,target)&&!contains(target,source)&&!same(root,target)&&!contains(root,target)&&!same(source,root)&&!contains(root,source),'原生移动路径互相覆盖');
     ensure(validProof(record.sourceProof)&&record.sourceProof.kind==='file'&&hasExactIdentity(record.sourceProof),'原生移动来源身份无效');
+    if(record.custodyVersion!==undefined||record.custody!==undefined||record.custodyBytes!==undefined||record.custodyPayloadBytes!==undefined)ensure(record.custodyVersion===2&&same(record.custody,quarantined)&&Number.isSafeInteger(record.custodyPayloadBytes)&&record.custodyPayloadBytes===record.sourceProof.size+256*1024*1024&&record.custodyBytes===record.custodyPayloadBytes,'原生独立保管登记无效');
+    if(record.renameBinding!==undefined){
+      const b=record.renameBinding,parent=path.dirname(source),base=path.parse(parent).root,chain=[base];let cur=base;
+      for(const part of path.relative(base,parent).split(path.sep).filter(Boolean)){cur=path.join(cur,part);chain.push(cur);}
+      ensure(record.custodyVersion===2&&b?.version===1&&same(b.source,source)&&same(b.target,target)&&path.dirname(target)===parent&&validProof(b.sourceProof)&&sameRevision(b.sourceProof,record.sourceProof)&&typeof b.sourceProof.birthtimeNsExact==='string'&&Array.isArray(b.parents)&&b.parents.length===chain.length&&b.parents.every((v,i)=>v.dir===chain[i]&&validProof(v.st)&&v.st.kind==='directory'&&hasExactIdentity(v.st)&&typeof v.st.birthtimeNsExact==='string'),'原地改名历史父链绑定无效');
+    }
   } else if (record.operation === 'verified-move') {
     const {root,source,target,staged,sourceRoot,quarantined}=record;
     ensure([root,source,target,staged,sourceRoot,quarantined].every(absolute),'普通移动恢复登记路径无效');
@@ -99,6 +137,9 @@ function validateRecord(record, expectedId) {
     ensure(same(record.journal,path.join(root,'RECOVERY.json'))&&same(staged,path.join(root,'incoming'))&&same(quarantined,path.join(sourceRoot,'original')),'移动暂存映射无效');
     ensure(validProof(record.sourceProof),'移动来源身份无效');
     if(record.publication!==undefined)ensure(record.publication==='native-rename-v1'&&record.sourceProof.kind==='file'&&hasExactIdentity(record.sourceProof),'原生跨卷发布协议无效');
+    if(record.custodyVersion!==undefined||record.custody!==undefined||record.custodyBytes!==undefined||record.custodyPayloadBytes!==undefined){
+      ensure((record.custodyVersion===1&&record.publication===undefined||record.custodyVersion===3&&record.publication==='native-rename-v1')&&record.sourceProof.kind==='file'&&hasExactIdentity(record.sourceProof)&&same(record.custody,path.join(sourceRoot,'custody'))&&Number.isSafeInteger(record.custodyPayloadBytes)&&record.custodyPayloadBytes>=record.sourceProof.size&&record.custodyPayloadBytes<=record.sourceProof.size+256*1024*1024&&(record.custodyVersion!==3||record.custodyPayloadBytes===record.sourceProof.size+256*1024*1024)&&Number.isSafeInteger(record.custodyBytes)&&record.custodyBytes===record.custodyPayloadBytes*3,'独立保管登记无效');
+    }
   } else if (record.operation === 'verified-copy') {
     const {root,source,target,staged}=record;
     ensure([root,source,target,staged].every(absolute),'普通复制恢复登记路径无效');
@@ -121,6 +162,7 @@ function validateRecord(record, expectedId) {
     ensure(!same(source, target) && !same(source, staged) && !contains(root, source), '另存源与目标互相覆盖');
     ensure(validProof(record.sourceProof) && record.sourceProof.kind === 'file' && validFingerprint(record.expectedCurrentSha256), '另存身份或摘要无效');
     ensure(['historical-content-matches', 'current-bytes-only'].includes(record.historicalStatus), '另存凭据状态无效');
+    if(record.relocationIntentDigest!==undefined)ensure(validFingerprint(record.relocationIntentDigest)&&record.historicalStatus==='historical-content-matches'&&validCopyObjectProof(record.sourceProof),'移交负载独立另存凭据无效');
   } else if (record.operation === 'batch-rename') {
     ensure(Array.isArray(record.entries) && record.entries.length > 0 && record.entries.length <= 2000, '重命名登记项数无效');
     ensure(path.basename(record.journal) === '.shinian-rename-recovery-' + record.id + '.json'
@@ -153,14 +195,14 @@ function journalMatches(record, manifest) {
     return ['source', 'target', 'staged', 'previous',...(record.rollbackNew?['rollbackNew']:[]),...(record.sourceRoot?['sourceRoot','quarantined']:[])].every(key => same(record[key], manifest[key]));
   }
   if (record.operation === 'rule-trash') return ['source','quarantined'].every(key=>same(record[key],manifest[key]));
-  if (record.operation === 'retire-copy') return ['source','target','quarantined'].every(key=>same(record[key],manifest[key]))&&Boolean(record.recycle)===Boolean(manifest.recycle)&&(!record.recycle||record.witnessFingerprint===manifest.witnessFingerprint);
-  if (record.operation === 'native-move') return ['source','target','quarantined'].every(key=>same(record[key],manifest[key]));
-  if (record.operation === 'verified-move') return ['source','target','staged','sourceRoot','quarantined'].every(key=>same(record[key],manifest[key]))&&record.publication===manifest.publication;
-  if (record.operation === 'verified-copy') return ['source','target','staged'].every(key=>same(record[key],manifest[key]));
+  if (record.operation === 'retire-copy') return ['source','target','quarantined'].every(key=>same(record[key],manifest[key]))&&Boolean(record.recycle)===Boolean(manifest.recycle)&&(!record.recycle||record.witnessFingerprint===manifest.witnessFingerprint)&&nativeCustodyMapping(record,manifest)&&JSON.stringify(record.multipartBinding)===JSON.stringify(manifest.multipartBinding);
+  if (record.operation === 'native-move') return ['source','target','quarantined'].every(key=>same(record[key],manifest[key]))&&nativeCustodyMapping(record,manifest)&&JSON.stringify(record.renameBinding)===JSON.stringify(manifest.renameBinding)&&JSON.stringify(record.workflowBinding)===JSON.stringify(manifest.workflowBinding)&&(!record.sourceProof.birthtimeNsExact||JSON.stringify(record.sourceProof)===JSON.stringify(manifest.sourceProof));
+  if (record.operation === 'verified-move') return ['source','target','staged','sourceRoot','quarantined'].every(key=>same(record[key],manifest[key]))&&record.publication===manifest.publication&&JSON.stringify(record.multipartBinding)===JSON.stringify(manifest.multipartBinding)&&record.custodyVersion===manifest.custodyVersion&&(!record.custodyVersion||same(record.custody,manifest.custody)&&record.custodyBytes===manifest.custodyBytes&&record.custodyPayloadBytes===manifest.custodyPayloadBytes);
+  if (record.operation === 'verified-copy') return ['source','target','staged'].every(key=>same(record[key],manifest[key]))&&record.copyPublication===manifest.copyPublication&&(!record.copyPublication||JSON.stringify(record.workflowBinding)===JSON.stringify(manifest.workflowBinding)&&JSON.stringify(record.sourceProof)===JSON.stringify(manifest.sourceProof));
   if (record.operation === 'sync-archive') return ['source','target','staged','protectedRoot'].every(key=>same(record[key],manifest[key]));
   if (record.operation === 'recovery-copy') return manifest.sourceTransactionId === record.sourceTransactionId
-    && ['source','target','staged'].every(key => same(record[key], manifest[key]));
+    && ['source','target','staged'].every(key => same(record[key], manifest[key]))&&JSON.stringify(record.exportTargetAncestors)===JSON.stringify(manifest.exportTargetAncestors);
   return Array.isArray(manifest.entries) && manifest.entries.length === record.entries.length
     && record.entries.every((entry, i) => ['original', 'staging', 'destination'].every(key => same(entry[key], manifest.entries[i]?.[key])));
 }
-module.exports = { UUID, PHASES, MAX_RECORD_BYTES, MAX_EVENTS_BYTES, absolute, same, getKind, proofOf, validProof, compareProof, validFingerprint, validateRecord, journalMatches, timestamp };
+module.exports = { multipartBindingOf,validParentChain,nativeCopyEventProof,validCopyObjectProof,UUID, PHASES, MAX_RECORD_BYTES, MAX_EVENTS_BYTES, absolute, same, getKind, proofOf, validProof, compareProof, validFingerprint, isCustodyRecord, multipartCustody, multipartRoot, multipartOriginalProof, validateRecord, journalMatches, timestamp };

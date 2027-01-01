@@ -27,3 +27,16 @@ test('日期清单落盘后跨进程核验，主进程不接收逐项 Stat；变
    await execute(item,()=>index.verifySource(source,report.snapshot),()=>dates.restore(report,source,item.target));assert.equal((await fs.stat(path.join(item.target,'document-2020年.txt'))).birthtime.getFullYear(),2020);assert.ok(item.undoFingerprint);
  }
 });
+
+test('bounded process service refuses excess queued requests and expires waiting operations without executing them',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-service-queue-')),file=path.join(root,'fixture');await fs.writeFile(file,'safe');
+ const service=new ProcessService('filesystem',{},()=>{},{maxPending:2,queueTimeoutMs:25});
+ t.after(async()=>{await service.close();await fs.rm(root,{recursive:true,force:true});});
+ let release;service.tail=new Promise(r=>release=r);
+ const first=service.call('lstat',[file]);const second=service.call('unlink',[file]);
+ await assert.rejects(service.call('unlink',[file]),{code:'SERVICE_QUEUE_FULL'});
+ await new Promise(r=>setTimeout(r,40));await assert.rejects(first,{code:'SERVICE_QUEUE_TIMEOUT'});await assert.rejects(second,{code:'SERVICE_QUEUE_TIMEOUT'});assert.equal(await fs.readFile(file,'utf8'),'safe');
+ release();await service.tail;assert.equal(service.pending,0);
+ // Restore normal timeout for the worker handshake; no expired mutation ran.
+ service.queueTimeoutMs=5000;assert.equal((await service.call('lstat',[file])).size,4);
+});

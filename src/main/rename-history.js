@@ -23,7 +23,8 @@ function validateFileName(newName) {
   return clean;
 }
 
-async function renameHistoryEntries(history, entries, _legacyFingerprint, { retainJournal = false, exclusiveMove = false } = {}) {
+async function renameHistoryEntries(history, entries, _legacyFingerprint, { retainJournal = false, exclusiveMove = false, expectedParents = null } = {}) {
+  if(expectedParents!==null&&(!exclusiveMove||entries.length!==1))throw Error('目录选择凭证仅限单文件独占改名');
   const plan = [];
   const sourceKeys = new Set();
   const targetKeys = new Set();
@@ -53,7 +54,11 @@ async function renameHistoryEntries(history, entries, _legacyFingerprint, { reta
     targetKeys.add(nextKey);
     sourceKeys.add(sourceKey);
     const stat = await fs.lstat(currentPath);
-    const parents=exclusiveMove?await require('./verified-copy').checkedParent(currentPath):null;
+    const parents=exclusiveMove?(expectedParents||await require('./verified-copy').checkedParent(currentPath)):null;
+    if(expectedParents){
+      if(pathKey(parents.at(-1)?.dir||'')!==pathKey(path.dirname(currentPath)))throw Error('目录选择凭证与原位置不一致');
+      await require('./verified-copy').assertDirectoryChain(parents);
+    }
     if(entry.expectedRevision && signature(stat)!==entry.expectedRevision)throw new Error('文件内容已变化，请重新预览');
     if (stat.isSymbolicLink() || (!stat.isFile() && !stat.isDirectory())) throw new Error('暂不支持重命名符号链接或特殊文件');
     plan.push({
@@ -96,7 +101,7 @@ async function renameHistoryEntries(history, entries, _legacyFingerprint, { reta
     if(!expected?.isFile()||expected.isSymbolicLink()||expected.nlink!==1||
         !require('./safe-install').hasExactIdentity(expected)||
         pathKey(path.dirname(from))!==pathKey(path.dirname(to)))throw Error('独占重命名只支持同一目录的独立普通文件');
-    const guard=()=>require('./verified-copy').recheck(step.parents);
+    const guard=()=>expectedParents?require('./verified-copy').assertDirectoryChain(step.parents):require('./verified-copy').recheck(step.parents);
     await guard();
     const result=await require('./private-quarantine').isolate(from,to,expected,guard);
     await guard();
@@ -109,6 +114,7 @@ async function renameHistoryEntries(history, entries, _legacyFingerprint, { reta
   const recovery = () => plan.map(step => ({
     original: step.currentPath, staging: step.stagedPath, destination: step.nextPath, state: step.state,
   }));
+  if(expectedParents)await require('./verified-copy').assertDirectoryChain(expectedParents);
   const recoveryId = await registerRecovery({
     id: transactionId, operation: 'batch-rename', journal,
     entries: plan.map(step => ({
@@ -119,6 +125,7 @@ async function renameHistoryEntries(history, entries, _legacyFingerprint, { reta
   if(exclusiveMove&&!recoveryId)throw Error('恢复登记不可用，未执行独占重命名');
   const manifest = extra => ({ version: 2, transactionId, operation: 'batch-rename', entries: recovery(), ...extra });
   try {
+    if(expectedParents)await require('./verified-copy').assertDirectoryChain(expectedParents);
     await fs.writeFile(journal, JSON.stringify(manifest(), null, 2), { mode: 0o600, flag: 'wx' });
   } catch (error) {
     await markRecovery(recoveryId, 'rolled-back', { note: '尚未暂存任何项目：' + error.message });

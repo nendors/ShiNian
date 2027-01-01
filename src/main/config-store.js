@@ -71,6 +71,7 @@ class ConfigStore {
     this.config = structuredClone(DEFAULTS);
     this.saveQueue = Promise.resolve();
     this.recoveryBlocked = false;
+    this.pendingPolicyWrites=0;
     this.historyArchive=new HistoryArchive(configFile+'.history.sqlite');this.historyArchiveService=null;this.archiveEnabled=false;this.lastArchiveDigest=null;this.lastArchiveId=null;this.diskProof=null;this.diskDigest=null;
     this.destinationAncestors = new Set();
     this.destinationSubtrees = new Set();
@@ -252,8 +253,30 @@ class ConfigStore {
 
   historyArchiveCall(method,args=[]) {
     if(!this.historyArchiveService)this.historyArchiveService=new (require('./process-service').ProcessService)('history-archive',{file:this.historyArchive.file},()=>{},{idleMs:60000});
-    if(['status','page','exportData'].includes(method))args=[...args,this.lastArchiveId];
+    if(method==='page')args=[args[0],args[1],this.lastArchiveId,args[2]];
+    else if(['status','exportData'].includes(method))args=[...args,this.lastArchiveId];
     return this.historyArchiveService.call(method,args,{timeout:120000});
+  }
+  // Explicit migration rehearsal only, not an automatic write or read source.
+  // Serial with settings saves; compare exact persisted bytes, never the
+  // mutable in-memory history. Existing settings and backup stay authoritative.
+  reconcileHistoryShadow(){
+    const operation=this.saveQueue.catch(()=>{}).then(async()=>{
+      if(this.recoveryBlocked||!this.archiveEnabled||!this.lastArchiveId||!this.lastArchiveDigest||!this.diskProof||!this.diskDigest)throw Error('设置或已确认历史不可核验，禁止影子迁移');
+      const parents=await settingsParents(this.configFile),before=await lstatExact(this.configFile);
+      if(!before.isFile()||before.isSymbolicLink()||!sameIdentity(this.diskProof,before))throw Error('设置身份变化，禁止影子迁移');
+      const bytes=await fs.readFile(this.configFile);
+      if(historyDigest(bytes)!==this.diskDigest||!sameRevision(before,await lstatExact(this.configFile)))throw Error('设置内容变化，禁止影子迁移');
+      await recheckSettingsParents(parents);
+      const parsed=JSON.parse(bytes.toString('utf8')),text=JSON.stringify(parsed.history||[]);
+      if(parsed.historyArchiveId!==this.lastArchiveId||parsed.historyArchiveVersion!==1||historyDigest(text)!==this.lastArchiveDigest)throw Error('持久设置与已确认备份不一致，不创建影子索引');
+      const result=await this.historyArchiveCall('reconcileShadow',[text,this.lastArchiveId,this.lastArchiveDigest]);
+      if(!sameRevision(before,await lstatExact(this.configFile)))throw Error('对账期间原设置变化，影子结果不可作为当前状态');
+      await recheckSettingsParents(parents);
+      return result;
+    });
+    this.saveQueue=operation;
+    return operation;
   }
   closeArchive(){return this.historyArchiveService?.close();}
   save() {

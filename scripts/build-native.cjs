@@ -13,6 +13,7 @@ if(platform==='darwin'){
  const arch={x64:'x86_64',arm64:'arm64'}[process.arch];if(!arch)throw Error('Unsupported macOS architecture');
  const args=['clang','-arch',arch,'-mmacosx-version-min=11.0'];
  compile('macos','rename-exclusive','rename-exclusive.c','/usr/bin/xcrun',args);
+ compile('macos','handoff-rename','../linux/handoff-rename.c','/usr/bin/xcrun',args);
  compile('macos','set-birthtime','set-birthtime.c','/usr/bin/xcrun',args);
  compile('macos','finder-alias','finder-alias.m','/usr/bin/xcrun',[...args,'-fobjc-arc','-Wno-deprecated-declarations','-framework','Foundation']);
  compile('macos','hidden-extension','hidden-extension.m','/usr/bin/xcrun',[...args,'-fobjc-arc','-framework','Foundation']);
@@ -21,4 +22,5 @@ if(platform==='darwin'){
  compile('posix','xattr-helper','xattrs.c','/usr/bin/xcrun',args);
 }else if(platform==='linux'){
  compile('posix','xattr-helper','xattrs.c','/usr/bin/cc',[]);
+ compile('linux','handoff-rename','handoff-rename.c','/usr/bin/cc',[]);
 }

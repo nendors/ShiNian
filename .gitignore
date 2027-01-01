@@ -27,3 +27,9 @@ src/main/platform/macos/automator-runner.tmp-*
 
 src/main/platform/macos/registered-type
 src/main/platform/macos/registered-type.tmp-*
+
+src/main/platform/linux/handoff-rename
+src/main/platform/linux/handoff-rename.tmp-*
+
+src/main/platform/macos/handoff-rename
+src/main/platform/macos/handoff-rename.tmp-*

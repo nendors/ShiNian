@@ -7,7 +7,7 @@ const {sameIdentity,hasExactIdentity,optionalStat}=require('./safe-install');
 const filesystem=require('./filesystem');
 const {pathPolicy,intersectsProtected,contains}=require('./sync-protection');
 const {findOnlineOnly,syncRoots}=require('./cloud-files');
-const {checkedParent,finalizeVerifiedCopy}=require('./verified-copy');
+const {checkedParent,assertDirectoryChain,finalizeVerifiedCopy}=require('./verified-copy');
 const {execute,availableTarget}=require('./organizer');
 const taskHistory=require('../shared/task-history');
 const {versionAdvice}=require('./version-advice');
@@ -63,18 +63,6 @@ function textDifferences(a,b,{leftTruncated=false,rightTruncated=false}={}){
  return {removed:removedEntries.map(x=>x.text),added:addedEntries.map(x=>x.text),removedEntries,addedEntries,
   leftCount:m,rightCount:n,matched:common,removedCount:m-common,addedCount:n-common,
   similarity:Math.round(200*common/Math.max(1,m+n)),available:!!(m||n),limited:true,sampleTruncated:l.truncated||r.truncated};
-}
-// A version comparison/confirmation must refer to the same directory objects
-// as the user's original selection. Do not silently bind a fresh pathname if
-// another process moved the selected directory and recreated it in place.
-// Unrelated directory entry changes are allowed; the final target is checked
-// separately for collisions by the existing verified transaction.
-async function assertDirectoryChain(chain,fileSystem){
- if(!Array.isArray(chain)||!chain.length)throw Error('目录选择凭证缺失，请重新比较或预览');
- for(const {dir,st} of chain){
-  const current=await fileSystem.lstat(dir);
-  if(!hasExactIdentity(st)||!hasExactIdentity(current)||!current.isDirectory()||current.isSymbolicLink()||!sameIdentity(st,current)||typeof st.birthtimeNsExact==='string'&&st.birthtimeNsExact!==current.birthtimeNsExact)throw Error('原始目录身份已变化，请重新比较或预览；保留全部版本');
- }
 }
 class VersionReview{
  constructor({history,recognizer,settings=()=>({}),fileSystem=filesystem,nameReview=null,saveHistory=async()=>{},broadcast=()=>{},trash=null}){Object.assign(this,{history,recognizer,settings,fileSystem,nameReview,saveHistory,broadcast,trash});this.comparisons=new Map();this.plans=new Map();this.keepPlans=new Map();}

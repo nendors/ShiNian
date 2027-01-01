@@ -1,7 +1,8 @@
 import React from 'react';
+import {SyncProtectionPanel} from './SyncProtectionPanel.jsx';
 import {ReleaseCheckPanel} from './ReleaseCheckPanel.jsx';
 
-export function SettingsTab({ state, onSavePreferences, onOpenAdvanced }) {
+export function SettingsTab({ state, onSavePreferences, onOpenAdvanced, onSaveDatePolicy }) {
   const updatePref = patch => onSavePreferences(patch);
 
 
@@ -47,8 +48,51 @@ export function SettingsTab({ state, onSavePreferences, onOpenAdvanced }) {
       <article className="panel">
         <h3>整理与数据安全</h3>
         <p>采用当前已保存的整理策略；文件冲突默认按规则安全处理，历史和恢复记录不会因为升级而清空。</p>
-        <p>已配置 {(state.syncProtectedRoots||[]).length} 个同步保护目录。同步目录及日期归档策略可在高级设置调整。</p>
+        <p>已配置 {(state.syncProtectedRoots||[]).length} 个同步保护目录。请将真实同步目录标记为保护根；普通归档与保护可在下方调整。</p>
       </article>
+      <details className="panel"><summary>归档日期与同步保护</summary>
+      <article className="panel">
+        <h3>日期归档</h3>
+        <label className="preference-row">
+          <div>
+            按文件名中的年份归档
+            <p>仅当文件名包含「YYYY年」（如「2024年_发票.pdf」）时优先按该年份归档；不含「年」字样或关闭时按文件日期归档。{state.startupPlatform==='linux'?' Linux 原生文件系统通常不允许写创建日期，仅根据名称归档，不伪造文件系统创建时间。':''}</p>
+          </div>
+          <input
+            id="date_enabled"
+            type="checkbox"
+            checked={!!state.datePolicy?.enabled}
+            onChange={e => onSaveDatePolicy({ enabled: e.target.checked })}
+          />
+        </label>
+        <label className="preference-row">
+          <div>
+            照片优先使用拍摄日期
+            <p>读取 JPG / TIFF 的 EXIF 拍摄时间；文件名含年份时仍以名称年份为准，不会改写文件时间。</p>
+          </div>
+          <input
+            id="date_exif"
+            type="checkbox"
+            checked={state.datePolicy?.exif !== false}
+            onChange={e => onSaveDatePolicy({ exif: e.target.checked })}
+          />
+        </label>
+        <label className="preference-row">
+          <div>
+            自动监测归档目录并纠偏
+            <p>持续监测归档目录内的文件；当发现年份、关键词分类不对或直接放入根目录的文件时，自动移至正确位置并清理空目录。</p>
+          </div>
+          <input
+            id="watchArchive"
+            type="checkbox"
+            checked={state.watchArchive !== false}
+            onChange={e => updatePref({ watchArchive: e.target.checked })}
+          />
+        </label>
+      </article>
+
+      <SyncProtectionPanel state={state} onSavePreferences={onSavePreferences}/>
+      </details>
       <ReleaseCheckPanel/>
       <article className="panel">
         <h3>关于拾年 · 开源许可</h3>

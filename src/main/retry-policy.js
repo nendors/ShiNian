@@ -9,7 +9,7 @@ function schedule(history,results,automatic=false,now=Date.now(),maxAttempts=MAX
     const previous=result.source?history.find(item=>item.source&&samePath(item.source,result.source)&&isPending(item)):null;
     if(result.verificationPending){
       result.retryAttempts=automatic?(previous?.retryAttempts||0)+1:0;
-      result.retryExhausted=Boolean(result.retainedTarget||result.continuationFrom)||result.retryAttempts>=limit;
+      result.retryExhausted=Boolean(result.retainedTarget||result.continuationFrom||result.permanentSafetyBlock)||result.retryAttempts>=limit;
       result.retryAfter=result.retryExhausted?null:now+Math.min(300000,30000*2**result.retryAttempts);
     }else if(result.source&&(result.error||result.skipped&&result.skipped!=='已位于目标目录')){
       // A permanent error or changed rule needs manual attention; don't keep

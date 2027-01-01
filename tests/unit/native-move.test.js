@@ -28,7 +28,7 @@ test('native move durable real exclusive rename preserves original inode and ver
  assert.equal(recovered.operation,'native-move');assert.equal(recovered.locations.target.comparison,'identity-and-metadata-same');assert.equal(recovered.locations.quarantined.status,'present');assert.equal(await fs.readFile(recovered.locations.quarantined.file,'utf8'),'actual-original');assert.notEqual((await actual.lstat(recovered.locations.quarantined.file)).inoExact,identity.inoExact);
  assert.ok(recovered.copyCandidates.some(c=>c.key==='target'&&c.verification==='historical-fingerprint-required'));
  const plan=await f.registry.prepareCopy(id,'target',f.restore);assert.equal(plan.historicalStatus,'historical-content-matches');const copied=await f.registry.confirmCopy(plan.token);assert.ok(copied);assert.deepEqual(await fs.readFile(path.join(f.restore,path.basename(f.source))),original);
- assert.equal((await finalizeVerifiedCopy(result)).complete,true);assert.equal((await inspectRecoveryTransaction(id)).phase,'completed');
+ const finalized=await finalizeVerifiedCopy(result);assert.equal(finalized.complete,false);assert.equal(finalized.moved,true);assert.equal(finalized.custodyRetained,true);assert.equal((await inspectRecoveryTransaction(id)).phase,'custody-retained');assert.deepEqual(await fs.readFile(result.copyRecovery.quarantined),original);assert.notEqual((await actual.lstat(result.copyRecovery.quarantined)).inoExact,stat.inoExact);
  assert.deepEqual(await fs.readFile(f.target),original);assert.equal((await actual.lstat(f.target)).nlink,1);
 });
 test('collision before stage leaves original; collision after stage preserves candidate and unrelated target',async t=>{
@@ -44,7 +44,7 @@ test('collision before stage leaves original; collision after stage preserves ca
 test('response loss after actual move is verified and never repeats a rename',async t=>{
  const f=await fixture(t);let count=0;
  const move=async(a,b)=>{count++;await quarantine.moveExclusive(a,b);throw Error('injected response loss');};
- const r=await executeNativeMove(f.item,f.stat,null,null,options(f,{moveExclusive:move}));assert.equal(count,1);assert.match(r.cleanupWarning,/响应异常/);assert.equal((await finalizeVerifiedCopy(r)).complete,true);assert.equal(await fs.readFile(f.target,'utf8'),'actual-original');
+ const r=await executeNativeMove(f.item,f.stat,null,null,options(f,{moveExclusive:move}));assert.equal(count,1);assert.match(r.cleanupWarning,/响应异常/);const finalized=await finalizeVerifiedCopy(r);assert.equal(finalized.complete,false);assert.equal(finalized.moved,true);assert.equal(finalized.custodyRetained,true);assert.equal((await inspectRecoveryTransaction(r.copyRecovery.id)).phase,'custody-retained');assert.equal(count,1);assert.equal(await fs.readFile(r.copyRecovery.quarantined,'utf8'),'actual-original');assert.equal(await fs.readFile(f.target,'utf8'),'actual-original');
 });
 test('target modified before history cleanup retains transaction and does not remove edited target',async t=>{
  const f=await fixture(t),r=await executeNativeMove(f.item,f.stat,null,null,options(f));
@@ -103,4 +103,49 @@ test('new sync protection before historical cleanup preserves independent recove
  assert.equal(result.complete,false);assert.match(result.reason,/同步位置变化/);
  assert.equal(await fs.readFile(f.target,'utf8'),'actual-original');assert.equal(await fs.readFile(r.copyRecovery.quarantined,'utf8'),'actual-original');
  assert.equal((await inspectRecoveryTransaction(r.copyRecovery.id)).phase,'cleanup-pending');
+});
+
+test('native independent recovery survives public deletion in final private retirement window',async t=>{
+ const f=await fixture(t),r=await executeNativeMove(f.item,f.stat,null,null,options(f));const backup=r.copyRecovery.quarantined;
+ const h=await fs.open(path.join(f.root,'history.json'),'wx');try{await h.writeFile(JSON.stringify(r));await h.sync();}finally{await h.close();}
+ const unlink=actual.unlink;let hit=false;
+ t.mock.method(actual,'unlink',async(file,...args)=>{if(file===backup){hit=true;await fs.unlink(f.target);}return unlink(file,...args);});
+ const result=await finalizeVerifiedCopy(r);console.log('native retirement evidence',JSON.stringify({complete:result.complete,hit,targetPresent:await fs.access(f.target).then(()=>true,()=>false),backupPresent:await fs.access(backup).then(()=>true,()=>false)}));assert.equal(result.complete,false);assert.equal(await fs.readFile(backup,'utf8'),'actual-original');assert.equal(hit,false);
+});
+
+test('admitted native backup capacity remains charged and changed backup is not exported as original',async t=>{
+ const f=await fixture(t),r=await executeNativeMove(f.item,f.stat,null,null,options(f)),d=r.copyRecovery;
+ const result=await finalizeVerifiedCopy(r);assert.equal(result.custodyRetained,true);assert.equal(result.complete,false);
+ assert.equal((await inspectRecoveryTransaction(d.id)).phase,'custody-retained');
+ const ledger=new (require('node:sqlite').DatabaseSync)(path.join(f.root,'private','.move-custody-capacity.sqlite'),{readOnly:true});
+ assert.equal(ledger.prepare('SELECT bytes FROM reservations WHERE id=?').get(d.id).bytes,d.custodyBytes);ledger.close();
+ await fs.appendFile(d.quarantined,'changed backup');
+ await assert.rejects(f.registry.prepareCopy(d.id,'quarantined',f.restore),/身份或元数据已改变/);
+ const source=path.join(path.dirname(f.source),'next.txt'),target=path.join(path.dirname(f.target),'next.txt');await fs.writeFile(source,'next source');
+ await assert.rejects(executeNativeMove({...f.item,source,target},await actual.lstat(source),null,null,options(f)),{code:'MOVE_CUSTODY_CAPACITY'});
+ assert.equal(await fs.readFile(source,'utf8'),'next source');await assert.rejects(fs.access(target));assert.equal(await fs.readFile(f.target,'utf8'),'actual-original');
+});
+
+test('legacy native backup without custody authorization cannot be retired on successful final checks',async t=>{
+ const f=await fixture(t),r=await executeNativeMove(f.item,f.stat,null,null,options(f)),backup=r.copyRecovery.quarantined;
+ delete r.copyRecovery.custodyVersion;const result=await finalizeVerifiedCopy(r);assert.equal(result.complete,false);assert.match(result.reason,/旧原生移动/);
+ assert.equal(await fs.readFile(backup,'utf8'),'actual-original');assert.equal((await inspectRecoveryTransaction(r.copyRecovery.id)).phase,'cleanup-pending');
+});
+
+test('native custody proof survives actual target deletion after final target fingerprint',async t=>{
+ const f=await fixture(t),r=await executeNativeMove(f.item,f.stat,null,null,options(f)),fp=actual.fingerprint;let hit=false;
+ t.mock.method(actual,'fingerprint',async(file,...args)=>{const hash=await fp(file,...args);if(file===f.target&&!hit){hit=true;await fs.unlink(f.target);}return hash;});
+ const done=await finalizeVerifiedCopy(r);assert.equal(done.complete,false);assert.ok(hit);await assert.rejects(fs.access(f.target));
+ assert.equal(await fs.readFile(r.copyRecovery.quarantined,'utf8'),'actual-original');
+ const plan=await f.registry.prepareCopy(r.copyRecovery.id,'quarantined',f.restore);assert.equal(plan.historicalStatus,'historical-content-matches');await f.registry.confirmCopy(plan.token);
+ assert.equal(await fs.readFile(path.join(f.restore,path.basename(f.source)),'utf8'),'actual-original');
+});
+
+test('native custody recovery is usable if process loses acknowledgment before stage event',async t=>{
+ const f=await fixture(t),mark=f.registry.mark.bind(f.registry);let id;
+ t.mock.method(f.registry,'mark',async(i,phase,detail)=>{await mark(i,phase,detail);if(phase==='custody-verified'){id=i;throw Error('durable acknowledgement lost');}});
+ await assert.rejects(executeNativeMove(f.item,f.stat,null,null,options(f)),/保留原件/);assert.ok(id);
+ assert.equal(await fs.readFile(f.source,'utf8'),'actual-original');await assert.rejects(fs.access(f.target));
+ const result=await inspectRecoveryTransaction(id);assert.ok(result.copyCandidates.some(x=>x.key==='quarantined'));
+ const plan=await f.registry.prepareCopy(id,'quarantined',f.restore);await f.registry.confirmCopy(plan.token);assert.equal(await fs.readFile(path.join(f.restore,path.basename(f.source)),'utf8'),'actual-original');
 });

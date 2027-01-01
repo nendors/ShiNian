@@ -9,18 +9,33 @@ test('大量拖入路径按祖先集合去重，保留同前缀的独立项目',
 });
 test('私有来源隔离响应超时但实际已完成时，复核后记为完成并保留可撤销副本',async t=>{
  const root=await fixture(t),source=path.join(root,'source.txt');await fs.writeFile(source,'safe');const item=await plan(source,{destination:path.join(root,'out'),rules:[]},false),quarantine=require('../../src/main/private-quarantine'),move=quarantine.moveExclusive;
- t.mock.method(quarantine,'moveExclusive',async(from,to)=>{await move(from,to);if(from===source)throw Object.assign(new Error('late response'),{code:'FILE_TIMEOUT'});});
- item.allowFastMove=false;const result=await execute(item);assert.ok(result.cleanupWarning);assert.ok(result.undoFingerprint);assert.equal(await fs.readFile(result.target,'utf8'),'safe');await assert.rejects(fs.lstat(source),{code:'ENOENT'});
+ let calls=0;
+ if(process.platform==='linux'){
+  const handoff=require('../../src/main/custody-handoff'),bound=handoff.moveBound;
+  t.mock.method(handoff,'moveBound',async args=>{calls++;await bound(args);if(args.source===source)throw Object.assign(new Error('late response'),{code:'FILE_TIMEOUT'});});
+ }else t.mock.method(quarantine,'moveExclusive',async(from,to)=>{calls++;await move(from,to);if(from===source)throw Object.assign(new Error('late response'),{code:'FILE_TIMEOUT'});});
+ item.allowFastMove=true;const result=await execute(item);assert.ok(result.cleanupWarning);assert.ok(result.undoFingerprint);assert.equal(await fs.readFile(result.target,'utf8'),'safe');await assert.rejects(fs.lstat(source),{code:'ENOENT'});assert.equal(calls,1);
+ if(process.platform==='linux'){
+  const retained=result.copyRecovery.quarantined;assert.equal(await fs.readFile(retained,'utf8'),'safe');assert.notEqual((await fs.stat(retained)).ino,(await fs.stat(result.target)).ino);
+ }
 });
 
 test('移动打开的文件时，来源隔离被拒绝则保留已核实副本与原文件，不盲目回滚或重试',async t=>{
   const root=await fixture(t),source=path.join(root,'open.txt');await fs.writeFile(source,'original');
   const config={destination:path.join(root,'archive'),rules:[]},item=await plan(source,config,false);
   const quarantine=require('../../src/main/private-quarantine');
-  t.mock.method(quarantine,'moveExclusive',async()=>{throw Object.assign(new Error('locked'),{code:'EBUSY'});});
-  await assert.rejects(execute({...item,allowFastMove:false}),error=>error.code==='SOURCE_CLEANUP_FAILED'&&!!error.retainedTarget);
+  let calls=0,recoveryRoot;
+  const locked=async()=>{calls++;throw Object.assign(new Error('locked'),{code:'EBUSY'});};
+  if(process.platform==='linux')t.mock.method(require('../../src/main/custody-handoff'),'moveBound',locked);
+  else t.mock.method(quarantine,'moveExclusive',locked);
+  await assert.rejects(execute({...item,allowFastMove:true}),error=>{recoveryRoot=error.retainedTarget;return error.code==='SOURCE_CLEANUP_FAILED'&&!!recoveryRoot;});
+  assert.equal(calls,1);
   assert.equal(await fs.readFile(source,'utf8'),'original');
-  assert.equal(await fs.readFile(item.target,'utf8'),'original');
+  if(process.platform==='linux'){
+   await assert.rejects(fs.lstat(item.target),{code:'ENOENT'});
+   const retained=path.join(recoveryRoot,'original');assert.equal(await fs.readFile(retained,'utf8'),'original');assert.notEqual((await fs.stat(retained)).ino,(await fs.stat(source)).ino);
+   const records=(await require('../../src/main/recovery-registry').listRecoveryTransactions()).transactions;assert.ok(records.some(r=>r.phase==='recovery-required'&&r.locations.quarantined.status==='present'));
+  }else assert.equal(await fs.readFile(item.target,'utf8'),'original');
 });
 
 test('同一来源修改后再次整理会更新原归档路径，并回收上一份', async t => {
@@ -28,6 +43,7 @@ test('同一来源修改后再次整理会更新原归档路径，并回收上�
   const { DateNormalizer } = require('../../src/main/dates-service');
   const { DuplicateIndex } = require('../../src/main/duplicate-index-service');
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'shinian-revision-'));
+  require('../../src/main/recovery-registry').configureRecoveryRegistry(path.join(root,'.user-data','recovery-registry'));
   const source = path.join(root, '2026年A.txt');
   const config = { destination: path.join(root, 'archive'), rules: [], watches: [], history: [] };
   const dateNormalizer = new DateNormalizer(() => {});
@@ -49,7 +65,14 @@ test('同一来源修改后再次整理会更新原归档路径，并回收上�
   await fs.writeFile(source, 'second revision');
   const [second] = await organize();
   assert.equal(second.target, first.target);
-  assert.deepEqual(await fs.readdir(path.dirname(first.target)), [path.basename(first.target)]);
+  const reverseRecovery=second.postMoveRecoveries?.[0]?.copyRecovery;
+  if(process.platform==='linux'){
+    assert.ok(reverseRecovery?.id);
+    assert.deepEqual((await fs.readdir(path.dirname(first.target))).sort(),[path.basename(first.target),path.basename(reverseRecovery.root)].sort());
+    assert.equal(await fs.readFile(reverseRecovery.quarantined,'utf8'),'second revision');
+    assert.notEqual((await fs.stat(reverseRecovery.quarantined)).ino,(await fs.stat(second.target)).ino);
+    const registry=require('../../src/main/recovery-registry');assert.equal((await registry.inspectRecoveryTransaction(reverseRecovery.id)).phase,'custody-retained');
+  }else assert.deepEqual(await fs.readdir(path.dirname(first.target)), [path.basename(first.target)]);
   assert.equal(await fs.readFile(first.target, 'utf8'), 'second revision');
   assert.equal(await fs.readFile(recycled, 'utf8'), 'first revision');
   assert.ok(first.replacedAt);
@@ -96,7 +119,7 @@ test('关键词文件夹整体归档，非法路径被拒绝，非年份规则�
   const {validateKeywords}=require('../../src/main/organizer');for(const key of ['../逃逸','CON','a/b','a\\b','a.'])assert.throws(()=>validateKeywords([key]));assert.deepEqual(validateKeywords([' 合同 ','合同','']),['合同']);
   const file=path.join(root,'合同.pdf');await fs.writeFile(file,'pdf');config.rules=[{enabled:true,kind:'any',grouping:'extension'}];assert.equal((await plan(file,config)).keyword,null);
 });
-async function fixture(t) { const root = await fs.mkdtemp(path.join(os.tmpdir(), 'shinian-')); t.after(()=>fs.rm(root,{recursive:true,force:true})); return root; }
+async function fixture(t) { const root = await fs.mkdtemp(path.join(os.tmpdir(), 'shinian-')); t.after(()=>fs.rm(root,{recursive:true,force:true})); require('../../src/main/recovery-registry').configureRecoveryRegistry(path.join(root,'.user-data','recovery-registry')); return root; }
 test('按创建年份移动、预览无副作用，同名保留', async t=>{
   const root=await fixture(t), source=path.join(root,'note.txt'); await fs.writeFile(source,'original');
   const config={destination:path.join(root,'archive'),rules:[]};
@@ -193,6 +216,7 @@ test('归档目录自动纠偏：仅筛选位置错误的文件，移动至正�
   const { DateNormalizer } = require('../../src/main/dates');
   const { DuplicateIndex } = require('../../src/main/duplicate-index');
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'shinian-archive-'));
+  require('../../src/main/recovery-registry').configureRecoveryRegistry(path.join(root,'.user-data','recovery-registry'));
   const archive = path.join(root, 'archive');
   const correctDir = path.join(archive, '2025', '发票');
   const wrongDir = path.join(archive, '2024', '旧分类');
@@ -254,6 +278,13 @@ test('归档目录自动纠偏：仅筛选位置错误的文件，移动至正�
   assert.equal(results[0].target, path.join(archive, '2025', '合同', '2025年合同.pdf'));
   assert.equal(await fs.readFile(results[0].target, 'utf8'), 'contract');
   await assert.rejects(fs.lstat(misplacedFile), { code: 'ENOENT' });
-  await assert.rejects(fs.lstat(wrongDir), { code: 'ENOENT' });
+  if(process.platform==='linux'){
+    const retained=results[0].copyRecovery;assert.ok(retained?.id);
+    assert.equal(path.dirname(retained.root),wrongDir);
+    assert.deepEqual(await fs.readdir(wrongDir),[path.basename(retained.root)]);
+    assert.equal(await fs.readFile(retained.quarantined,'utf8'),'contract');
+    assert.notEqual((await fs.stat(retained.quarantined)).ino,(await fs.stat(results[0].target)).ino);
+    const registry=require('../../src/main/recovery-registry');assert.equal((await registry.inspectRecoveryTransaction(retained.id)).phase,'custody-retained');
+  }else await assert.rejects(fs.lstat(wrongDir), { code: 'ENOENT' });
   assert.deepEqual(await filterMisplacedArchiveFiles([correctFile, results[0].target], config), []);
 });

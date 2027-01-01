@@ -11,6 +11,7 @@ const { readExifDate } = require('../../src/main/exif-date');
 const { DateNormalizer, analyze } = require('../../src/main/dates');
 const PinyinSearch = require('../../src/shared/pinyin-search');
 const HistoryModel = require('../../src/shared/task-history');
+const registry = require('../../src/main/recovery-registry');
 
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'shinian-p01-'));
@@ -34,28 +35,25 @@ function jpegWithExif(text) {
   return Buffer.concat([Buffer.from([0xFF, 0xD8]), header, app1, Buffer.from([0xFF, 0xD9])]);
 }
 
-test('同盘普通文件以无覆盖链接移动，不复制内容且保留修改时间和撤销指纹', async t => {
-  const root = await fixture(t);
-  const source = path.join(root, 'a.txt');
-  await fs.writeFile(source, 'fast move');
-  const before = await fs.stat(source);
-  const item = await plan(source, { destination: path.join(root, 'out'), rules: [] }, false);
-  const result = await execute(item);
-  assert.equal(result.fastMove, true);
-  assert.ok(result.undoFingerprint);
-  assert.equal(await fs.readFile(result.target, 'utf8'), 'fast move');
-  assert.equal((await fs.stat(result.target)).mtimeMs, before.mtimeMs);
-  await assert.rejects(fs.lstat(source), { code: 'ENOENT' });
-});
-
-test('关闭快速通道时仍走校验复制；来源核验失败时不移动也不留下目标', async t => {
+test('关闭移动快速通道时保留原件，显式复制仍可用；来源核验失败时不移动也不留下目标', async t => {
   const root = await fixture(t);
   const copyFile = path.join(root, 'b.txt');
   await fs.writeFile(copyFile, 'copied');
-  const copied = await execute({ ...(await plan(copyFile, { destination: path.join(root, 'out'), rules: [] }, false)), allowFastMove: false });
+  const planned=await plan(copyFile,{destination:path.join(root,'out'),rules:[]},false);
+  assert.equal(registry.isRecoveryRegistryConfigured(),false);
+  await assert.rejects(execute({...planned,allowFastMove:false}),{code:'MOVE_RETIREMENT_UNSAFE'});
+  assert.equal(await fs.readFile(copyFile,'utf8'),'copied');
+  await assert.rejects(fs.lstat(planned.target),{code:'ENOENT'});
+  const copied = await execute({...planned,action:'copy',allowFastMove:false});
   assert.equal(copied.fastMove, undefined);
   assert.equal(await fs.readFile(copied.target, 'utf8'), 'copied');
+  assert.equal(await fs.readFile(copyFile,'utf8'),'copied');
 
+  registry.configureRecoveryRegistry(path.join(root,'.user-data','recovery-registry'));
+  const disabled=await plan(copyFile,{destination:path.join(root,'other'),rules:[]},false);
+  await assert.rejects(execute({...disabled,allowFastMove:false,allowCustodyMove:false}),{code:'MOVE_RETIREMENT_UNSAFE'});
+  assert.equal(await fs.readFile(copyFile,'utf8'),'copied');
+  await assert.rejects(fs.lstat(disabled.target),{code:'ENOENT'});
   const guarded = path.join(root, 'c.txt');
   await fs.writeFile(guarded, 'keep me');
   const item = await plan(guarded, { destination: path.join(root, 'out'), rules: [] }, false);
@@ -64,8 +62,29 @@ test('关闭快速通道时仍走校验复制；来源核验失败时不移动�
   await assert.rejects(fs.lstat(item.target), { code: 'ENOENT' });
 });
 
-test('文件夹移动不走重命名快速通道，仍整体复制后删除源', async t => {
+test('同盘普通文件保留公开移动inode、修改时间和撤销指纹及可恢复独立副本', async t => {
   const root = await fixture(t);
+  registry.configureRecoveryRegistry(path.join(root,'.user-data','recovery-registry'));
+  const source = path.join(root, 'a.txt');
+  await fs.writeFile(source, 'fast move');
+  const before = await fs.stat(source);
+  const item = await plan(source, { destination: path.join(root, 'out'), rules: [] }, false);
+  const result = await execute(item);
+  assert.equal(result.fastMove, true);
+  assert.ok(result.undoFingerprint);
+  if(process.platform==='linux'){
+    assert.equal((await fs.stat(result.target)).ino,before.ino);
+    assert.equal(await fs.readFile(result.copyRecovery.quarantined,'utf8'),'fast move');
+    assert.notEqual((await fs.stat(result.copyRecovery.quarantined)).ino,before.ino);
+  }
+  assert.equal(await fs.readFile(result.target, 'utf8'), 'fast move');
+  assert.equal((await fs.stat(result.target)).mtimeMs, before.mtimeMs);
+  await assert.rejects(fs.lstat(source), { code: 'ENOENT' });
+});
+
+test('文件夹移动完整保留子项与独立恢复原件', async t => {
+  const root = await fixture(t);
+  registry.configureRecoveryRegistry(path.join(root,'.user-data','recovery-registry'));
   const folder = path.join(root, 'pack');
   await fs.mkdir(folder);
   await fs.writeFile(path.join(folder, 'in.txt'), 'inside');
@@ -73,6 +92,11 @@ test('文件夹移动不走重命名快速通道，仍整体复制后删除源',
   assert.equal(result.fastMove, undefined);
   assert.equal(await fs.readFile(path.join(result.target, 'in.txt'), 'utf8'), 'inside');
   await assert.rejects(fs.lstat(folder), { code: 'ENOENT' });
+  if(process.platform==='linux'){
+    assert.ok(result.copyRecovery?.id);
+    assert.equal(await fs.readFile(path.join(result.copyRecovery.quarantined,'in.txt'),'utf8'),'inside');
+    assert.notEqual((await fs.stat(result.copyRecovery.quarantined)).ino,(await fs.stat(result.target)).ino);
+  }
 });
 
 test('同名冲突编号用一次目录列表计算，跳过已占用的编号', async t => {

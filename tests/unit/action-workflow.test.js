@@ -13,8 +13,9 @@ async function fixture(t,action='copy',sourceName='source.txt'){
  t.after(async()=>{try{closeWorkflowJournal();require('../../src/main/local-metadata').closeLocalMetadata();await dates.close();}finally{try{await index.close();}finally{await fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});}}});
  const rule={id:'chain',name:'chain',enabled:true,kind:'file',sources:[root],destination,grouping:'year',action,conflictPolicy:'rename',workflowVersion:1,workflow:[{id:'copy',type:'copy',directory:backup,conflictPolicy:'rename'},{id:'rename',type:'rename',name:'finished_{name}{ext}'}]};
  const config={rules:[rule],watches:[root],history:[],destination,datePolicy:{enabled:false}};
- const run=(preview=false,save=async()=>{},notifyWorkflow,desktopWorkflow,reportProgress=()=>{})=>processPathsNow({paths:[source],rules:true,preview,configStore:{config,save},dateNormalizer:dates,duplicateIndex:index,reportProgress,currentTask:{id:'workflow',label:'动作链'},broadcast:()=>{},trash:async()=>assert.fail('unexpected recycle'),cloudCheck:async()=>new Set(),notifyWorkflow,desktopWorkflow});
- return {root,source,destination,backup,journalFile,rule,config,run};
+ const store={config,save:async()=>{}};
+ const run=(preview=false,save=async()=>{},notifyWorkflow,desktopWorkflow,reportProgress=()=>{})=>{store.save=save;return processPathsNow({paths:[source],rules:true,preview,configStore:store,dateNormalizer:dates,duplicateIndex:index,reportProgress,currentTask:{id:'workflow',label:'动作链'},broadcast:()=>{},trash:async()=>assert.fail('unexpected recycle'),cloudCheck:async()=>new Set(),notifyWorkflow,desktopWorkflow});};
+ return {root,source,destination,backup,journalFile,rule,config,store,run};
 }
 test('actual preview shows ordered chain without creating workflow SQLite or modifying files/history',async t=>{
  const f=await fixture(t),[p]=await f.run(true,async()=>assert.fail('preview must not save history'));
@@ -26,8 +27,8 @@ test('real copy then copy then rename workflow is ordered, durable, leaves origi
  const [result]=await f.run(false,async()=>{if(++saves===1){assert.equal(getWorkflowJournal().get(f.config.history[0].workflowRunId).phase,'steps-completed');assert.ok(f.config.history[0].workflowRecoveries.length===3);} });
  assert.equal(result.workflowStatus,'completed');assert.equal(result.workflowSteps.length,3);assert.ok(result.workflowSteps.every(s=>s.status==='completed'));assert.equal(result.target,path.join(f.backup,'finished_source.txt'));assert.equal(await fs.readFile(result.target,'utf8'),'workflow content');assert.equal(await fs.readFile(f.source,'utf8'),'workflow content');assert.equal(await fs.readFile(result.workflowSteps[0].output,'utf8'),'workflow content');
  assert.equal(result.undoFingerprint,undefined);assert.match(result.undoUnavailable,/完整链路/);assert.equal(getWorkflowJournal().get(result.workflowRunId).phase,'done');assert.equal(saves,2);
- for(const data of result.workflowRecoveries){assert.equal((await inspectRecoveryTransaction(data.copyRecovery.id)).phase,'completed');}
- const oldCount=f.config.history.length;const [again]=await f.run();assert.equal(again.workflowStatus,'already-done');assert.equal(f.config.history.length,oldCount);assert.deepEqual(await fs.readdir(f.backup),['finished_source.txt']);
+ for(const data of result.workflowRecoveries){const d=data.copyRecovery,report=await inspectRecoveryTransaction(d.id);if(d.nativeMove){assert.equal(report.phase,'custody-retained');assert.equal(await fs.readFile(d.quarantined,'utf8'),'workflow content');}else{assert.equal(report.phase,'cleanup-pending');assert.deepEqual(await fs.readdir(d.root),['RECOVERY.json']);}}
+ const oldCount=f.config.history.length;const [again]=await f.run();assert.equal(again.workflowStatus,'already-done');assert.equal(f.config.history.length,oldCount);const retained=result.workflowRecoveries.flatMap(r=>[r.copyRecovery.root,r.copyRecovery.sourceRoot].filter(p=>p&&path.dirname(p)===f.backup).map(p=>path.basename(p)));assert.deepEqual((await fs.readdir(f.backup)).sort(),['finished_source.txt',...retained].sort());
 });
 test('script failing after primary cannot automatically rerun or execute the remaining copy, even after journal restart',async t=>{
  const f=await fixture(t),counter=path.join(f.root,'counter.txt'),script=path.join(f.root,'fail.cjs');
@@ -40,7 +41,8 @@ test('workflow history write failure blocks restart replay and preserves real ou
  const f=await fixture(t);await assert.rejects(f.run(false,async()=>{throw Error('synthetic workflow history save failed');}),/synthetic workflow history save failed/);
  const row=f.config.history[0];assert.equal(getWorkflowJournal().get(row.workflowRunId).phase,'steps-completed');assert.equal(await fs.readFile(path.join(f.backup,'finished_source.txt'),'utf8'),'workflow content');
  for(const data of row.workflowRecoveries){assert.notEqual((await inspectRecoveryTransaction(data.copyRecovery.id)).phase,'completed');}
- closeWorkflowJournal();configureWorkflowJournal(f.journalFile);const [again]=await f.run();assert.equal(again.workflowStatus,'blocked');assert.deepEqual((await fs.readdir(f.backup)).sort(),['.shinian-verified-copy-'+row.workflowRecoveries[1].copyRecovery.id,'.shinian-verified-move-'+row.workflowRecoveries[2].copyRecovery.id,'.shinian-verified-move-source-'+row.workflowRecoveries[2].copyRecovery.id,'finished_source.txt'].sort());
+ closeWorkflowJournal();configureWorkflowJournal(f.journalFile);const [again]=await f.run();assert.equal(again.workflowStatus,'blocked');const retained=row.workflowRecoveries.flatMap(r=>[r.copyRecovery.root,r.copyRecovery.sourceRoot].filter(p=>p&&path.dirname(p)===f.backup).map(p=>path.basename(p)));assert.deepEqual((await fs.readdir(f.backup)).sort(),['finished_source.txt',...retained].sort());
+ for(const r of row.workflowRecoveries){const d=r.copyRecovery;assert.ok((await fs.stat(d.root)).isDirectory());assert.ok((await fs.stat(path.join(d.root,'RECOVERY.json'))).isFile());if(d.quarantined)assert.equal(await fs.readFile(d.quarantined,'utf8'),'workflow content');}assert.equal(await fs.readFile(f.source,'utf8'),'workflow content');
 });
 test('preflight prevents primary movement if a secondary path is a protected sync directory',async t=>{
  const f=await fixture(t,'move');f.config.syncProtectedRoots=[f.backup];
@@ -81,12 +83,13 @@ test('journal recovery listing finds interrupted work even when ordinary history
  assert.equal(await fs.readFile(path.join(f.backup,'finished_source.txt'),'utf8'),'workflow content');
 });
 
-test('actual copy to ZIP then secure extract workflow preserves the original, ZIP and extracted bytes; stages clean only after history',async t=>{
+test('actual copy to ZIP then secure extract workflow preserves the original, ZIP and extracted bytes; registered stages remain after history',async t=>{
  const f=await fixture(t),unpacked=path.join(f.root,'unpacked');await fs.mkdir(unpacked);f.rule.workflow=[{id:'zip',type:'zip',directory:f.backup,conflictPolicy:'skip'},{id:'unzip',type:'unzip',directory:unpacked,conflictPolicy:'skip'}];
  const [preview]=await f.run(true);assert.equal(preview.workflowPlan.preview[0].target,path.join(f.backup,'source.txt.zip'));assert.ok(preview.workflowPlan.preview[1].target.endsWith('source.txt-解压'));assert.deepEqual(await fs.readdir(f.backup),[]);
  const [result]=await f.run();assert.equal(result.workflowStatus,'completed',JSON.stringify({error:result.error,steps:result.workflowSteps}));assert.equal(result.workflowSteps.length,3);const zip=result.workflowSteps[1].output,extraction=result.workflowSteps[2].output;
  assert.equal(await fs.readFile(path.join(extraction,'source.txt'),'utf8'),'workflow content');assert.equal(await fs.readFile(f.source,'utf8'),'workflow content');assert.equal(await fs.readFile(result.workflowSteps[0].output,'utf8'),'workflow content');assert.equal(require('../../src/main/secure-zip').inspectZip(await fs.readFile(zip)).entries.length,1);
- assert.ok(result.workflowStages.length===2);for(const p of result.workflowStages)await assert.rejects(fs.access(p.root));
+ assert.equal(result.workflowStages.length,2);assert.equal(result.workflowStageRetention.length,2);
+ for(const stage of result.workflowStages){const evidence=await require('../../src/main/workflow-stage-audit').auditStage(result,stage);assert.equal(evidence.state,'retained');assert.ok(await fs.stat(evidence.payload));}
  assert.equal((await f.run())[0].workflowStatus,'already-done');
 });
 test('malicious ZIP workflow stops at extraction, never publishes external path or later action, retains real source and private evidence',async t=>{
@@ -179,7 +182,10 @@ test('explicit resume after journal restart preserves completed effects and orig
  assert.ok(j);assert.equal(require('../../src/main/workflow-wait').cancelWait(j.id),true);const [partial]=await pending;assert.equal(partial.workflowSteps[1].resumeEligible,true);
  const original=partial.workflowSteps[0].output,deadline=partial.workflowSteps[1].waitingUntil;
  closeWorkflowJournal();configureWorkflowJournal(f.journalFile);
- const runner=require('../../src/main/workflow-runner'),result=await runner.runWorkflow(partial,{resume:true,executePrimary:()=>assert.fail('must not replay primary')});
+ const runner=require('../../src/main/workflow-runner');
+ await assert.rejects(runner.runWorkflow(partial,{resume:true,stillAllowed:()=>false}),{code:'WORKFLOW_POLICY_CHANGED'});
+ assert.equal(getWorkflowJournal().get(j.id).phase,'failed');assert.deepEqual(await fs.readdir(f.backup),[]);
+ const result=await runner.runWorkflow(partial,{resume:true,executePrimary:()=>assert.fail('must not replay primary')});
  assert.equal(result.workflowStatus,'steps-completed',JSON.stringify(result.workflowSteps));assert.equal(result.workflowSteps[1].waitingUntil,deadline);assert.equal(result.workflowSteps[1].resumeAttempts.length,1);assert.equal(result.workflowSteps[0].output,original);
  assert.equal(await fs.readFile(original,'utf8'),'workflow content');assert.equal(await fs.readFile(result.target,'utf8'),'workflow content');await runner.finalizeWorkflow(result,()=>assert.fail('unexpected trash'));assert.equal(result.workflowStatus,'completed');assert.equal(getWorkflowJournal().get(j.id).phase,'done');assert.deepEqual(await fs.readdir(f.backup),['source.txt']);
  await assert.rejects(runner.runWorkflow(partial,{resume:true}),/禁止恢复/);
@@ -335,4 +341,34 @@ test('native Finder terminal workflow preview is read-only; real Mac executes af
  assert.equal(restored.status,'undone');assert.equal(attrs.list(r.target).includes(tag),false);
  await assert.rejects(journal.undo(r.workflowRunId,{confirmNative:true}),/禁止自动重试/);
  const [again]=await f.run();assert.equal(again.workflowStatus,'already-done');
+});
+
+test('real primary copy then queued policy disable stops all later workflow steps and preserves durable recovery',async t=>{
+ const f=await fixture(t),{FileTasks}=require('../../src/main/file-tasks'),{runConfigWrite,configurationPending}=require('../../src/main/config-write');
+ const tasks=new FileTasks();let pending,notifications=0;
+ f.rule.workflow=[{id:'later',type:'copy',directory:f.backup,conflictPolicy:'rename'},{id:'notify',type:'notify',message:'done'}];
+ const [preview]=await f.run(true),target=preview.target,link=filesystem.link;
+ t.mock.method(filesystem,'link',async(from,to)=>{const result=await link(from,to);if(to===target&&!pending){
+  pending=runConfigWrite(f.store,tasks,async persist=>{f.rule.enabled=false;await persist();});
+  assert.equal(configurationPending(f.store),true);assert.equal(f.rule.enabled,true);
+ }return result;});
+ const [r]=await tasks.run(()=>f.run(false,async()=>{},async()=>{notifications++;}),'automatic workflow');
+ assert.ok(pending,'real target publication must trigger queued policy change');await pending;
+ assert.equal(f.rule.enabled,false);assert.equal(r.workflowStatus,'partial');assert.equal(r.configurationChanged,true);
+ assert.equal(r.workflowSteps[0].status,'completed');assert.equal(r.workflowSteps[1].policyBlocked,true);
+ assert.equal(r.workflowSteps[2].status,'not-run');assert.equal(notifications,0);
+ assert.equal(await fs.readFile(f.source,'utf8'),'workflow content');assert.equal(await fs.readFile(target,'utf8'),'workflow content');
+ assert.deepEqual(await fs.readdir(f.backup),[]);assert.equal(getWorkflowJournal().get(r.workflowRunId).phase,'failed');
+ assert.equal(f.config.history[0].workflowRunId,r.workflowRunId);assert.ok(r.workflowRecoveries.length);
+ assert.notEqual((await inspectRecoveryTransaction(r.workflowRecoveries[0].copyRecovery.id)).phase,'completed');
+});
+test('policy change during first durable history save blocks deferred native readonly but completes primary copy recovery',async t=>{
+ const f=await fixture(t);f.rule.workflow=[{id:'readonly',type:'nativeReadonly',readonly:true,attribute:'writeBits',confirmNative:true}];
+ let saves=0;
+ const [r]=await f.run(false,async()=>{if(++saves===1){assert.equal(f.config.history[0].workflowSteps[1].status,'pending-finalize');f.rule.enabled=false;}});
+ assert.equal(r.workflowStatus,'partial');assert.equal(r.workflowSteps[1].policyBlocked,true);assert.equal(r.configurationChanged,true);
+ assert.ok((await fs.stat(r.target)).mode&0o222);assert.equal(await fs.readFile(r.target,'utf8'),'workflow content');
+ assert.equal(await fs.readFile(f.source,'utf8'),'workflow content');
+ assert.equal((await inspectRecoveryTransaction(r.workflowRecoveries[0].copyRecovery.id)).phase,'completed');
+ assert.equal(getWorkflowJournal().get(r.workflowRunId).phase,'failed');assert.equal(saves,2);
 });
