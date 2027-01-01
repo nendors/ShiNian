@@ -10,12 +10,12 @@ test('大量拖入路径按祖先集合去重，保留同前缀的独立项目',
 test('私有来源隔离响应超时但实际已完成时，复核后记为完成并保留可撤销副本',async t=>{
  const root=await fixture(t),source=path.join(root,'source.txt');await fs.writeFile(source,'safe');const item=await plan(source,{destination:path.join(root,'out'),rules:[]},false),quarantine=require('../../src/main/private-quarantine'),move=quarantine.moveExclusive;
  let calls=0;
- if(process.platform==='linux'){
+ if(['linux','darwin'].includes(process.platform)){
   const handoff=require('../../src/main/custody-handoff'),bound=handoff.moveBound;
   t.mock.method(handoff,'moveBound',async args=>{calls++;await bound(args);if(args.source===source)throw Object.assign(new Error('late response'),{code:'FILE_TIMEOUT'});});
  }else t.mock.method(quarantine,'moveExclusive',async(from,to)=>{calls++;await move(from,to);if(from===source)throw Object.assign(new Error('late response'),{code:'FILE_TIMEOUT'});});
  item.allowFastMove=true;const result=await execute(item);assert.ok(result.cleanupWarning);assert.ok(result.undoFingerprint);assert.equal(await fs.readFile(result.target,'utf8'),'safe');await assert.rejects(fs.lstat(source),{code:'ENOENT'});assert.equal(calls,1);
- if(process.platform==='linux'){
+ if(['linux','darwin'].includes(process.platform)){
   const retained=result.copyRecovery.quarantined;assert.equal(await fs.readFile(retained,'utf8'),'safe');assert.notEqual((await fs.stat(retained)).ino,(await fs.stat(result.target)).ino);
  }
 });
@@ -26,12 +26,12 @@ test('移动打开的文件时，来源隔离被拒绝则保留已核实副本�
   const quarantine=require('../../src/main/private-quarantine');
   let calls=0,recoveryRoot;
   const locked=async()=>{calls++;throw Object.assign(new Error('locked'),{code:'EBUSY'});};
-  if(process.platform==='linux')t.mock.method(require('../../src/main/custody-handoff'),'moveBound',locked);
+  if(['linux','darwin'].includes(process.platform))t.mock.method(require('../../src/main/custody-handoff'),'moveBound',locked);
   else t.mock.method(quarantine,'moveExclusive',locked);
   await assert.rejects(execute({...item,allowFastMove:true}),error=>{recoveryRoot=error.retainedTarget;return error.code==='SOURCE_CLEANUP_FAILED'&&!!recoveryRoot;});
   assert.equal(calls,1);
   assert.equal(await fs.readFile(source,'utf8'),'original');
-  if(process.platform==='linux'){
+  if(['linux','darwin'].includes(process.platform)){
    await assert.rejects(fs.lstat(item.target),{code:'ENOENT'});
    const retained=path.join(recoveryRoot,'original');assert.equal(await fs.readFile(retained,'utf8'),'original');assert.notEqual((await fs.stat(retained)).ino,(await fs.stat(source)).ino);
    const records=(await require('../../src/main/recovery-registry').listRecoveryTransactions()).transactions;assert.ok(records.some(r=>r.phase==='recovery-required'&&r.locations.quarantined.status==='present'));
@@ -64,10 +64,10 @@ test('同一来源修改后再次整理会更新原归档路径，并回收上�
   const [first] = await organize();
   await fs.writeFile(source, 'second revision');
   const [second] = await organize();
-  assert.equal(second.target, first.target);
+  assert.equal(second.target, first.target,JSON.stringify({firstError:first.error,secondError:second.error,warning:second.replacementWarnings}));
   const reverseRecovery=second.postMoveRecoveries?.[0]?.copyRecovery;
-  if(process.platform==='linux'){
-    assert.ok(reverseRecovery?.id);
+  if(['linux','darwin','win32'].includes(process.platform)){
+    assert.ok(reverseRecovery?.id);assert.equal(reverseRecovery.custodyVersion,2);
     assert.deepEqual((await fs.readdir(path.dirname(first.target))).sort(),[path.basename(first.target),path.basename(reverseRecovery.root)].sort());
     assert.equal(await fs.readFile(reverseRecovery.quarantined,'utf8'),'second revision');
     assert.notEqual((await fs.stat(reverseRecovery.quarantined)).ino,(await fs.stat(second.target)).ino);
@@ -278,8 +278,8 @@ test('归档目录自动纠偏：仅筛选位置错误的文件，移动至正�
   assert.equal(results[0].target, path.join(archive, '2025', '合同', '2025年合同.pdf'));
   assert.equal(await fs.readFile(results[0].target, 'utf8'), 'contract');
   await assert.rejects(fs.lstat(misplacedFile), { code: 'ENOENT' });
-  if(process.platform==='linux'){
-    const retained=results[0].copyRecovery;assert.ok(retained?.id);
+  if(['linux','darwin','win32'].includes(process.platform)){
+    const retained=results[0].copyRecovery;assert.ok(retained?.id);assert.equal(retained.custodyVersion,2);
     assert.equal(path.dirname(retained.root),wrongDir);
     assert.deepEqual(await fs.readdir(wrongDir),[path.basename(retained.root)]);
     assert.equal(await fs.readFile(retained.quarantined,'utf8'),'contract');

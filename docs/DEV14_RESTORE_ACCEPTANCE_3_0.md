@@ -230,3 +230,13 @@ dev.56 新增正常完成并保存历史的 Linux 整体目录移动、覆盖移
 沿用 dev.56 持久原见证、角色、同卷、完整树和无覆盖条件。Windows 本地 NTFS 的候选桥接使用固定 PowerShell/C# 原生程序（不修改系统执行策略、不拼接用户路径为代码），持完整两侧祖先目录句柄且不共享删除访问，每层核对设备/文件索引/出生时间及非重解析、非离线状态；根目录原对象以独占删除访问打开，使用目标目录句柄及相对叶名调用 FileRenameInfo，禁止覆盖、复制回退或重放。持久凭据使用绑定中央目录链的 CREATE_NEW、WRITE_THROUGH、FlushFileBuffers 及实际读回。Windows 不假装支持 POSIX 目录 fsync；响应不明仅复核实际原件位置、原生对象及耐久回执，不释放磁盘、不删除原件。macOS 候选复用 POSIX 完整两侧目录描述符，原生 renameatx_np(RENAME_EXCL)，无 path-only 回退；本地同步保护及目录身份变化仍拒绝。
 
 此为待平台验收候选：实际 Linux 编译和跨卷回归不代表 Windows/macOS 原生实现已成功；新增真实 Windows handle 相对移动、竞争目标、父链替换、写穿独占 marker 的非模拟实际测试，在 Windows CI 必须运行；macOS 双架构必须实际编译及运行完整目录移交测试。目录/覆盖原件在任何失败下仍保留，平台不受信拒绝，不以 mock 或跳过代替正式验收。尚未发行。
+
+## dev.58 实际平台失败门禁修复候选
+
+dev.57 实际托管 CI 确认 Windows 原生目录移交相对名称 Win32 API 返回 87；Windows 安装升级实际通过，macOS 两架构原生目录移交和第二卷通过，但 Windows 15 项、macOS 各 7 项及 Linux Electron 工作流重复检查仍失败。dev.58 不将失败测试视为已验收。Windows 采用微软文档明确描述的用户态 NtSetInformationFile + FileRenameInformation（10），目标父目录句柄、相对单一叶名、ReplaceIfExists=false；持完整两侧父链和源对象身份句柄，不使用路径移动或复制回退，非零状态保留登记。普通文件候选同样绑定完整父链、精确独立文件、出生时间、长度及修改时间；核对原生移动后的身份与附加流、创建时间，禁止覆盖。原来的独立保管数据始终保留。原生协议说明：https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntsetinformationfile 和 https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information 。此修改必须在实际 Windows 目录、文件、冲突及父链替换测试确认，不将 Linux 传输契约视为原生通过。
+
+macOS 普通同卷及明确命名改名复用双祖先描述符无覆盖原生移动；生成的独立恢复副本先核验再移动原对象，撤销绑定原父链。旧自动移动及同步保护约束不变。Windows/macOS 明确版本归档、改名与撤销通过相应原生链，非独立共享保管不得冒称独立。Finder 替身候选仅在档案目标为独立单链接、原生替身验证及精准生成件保留证明全部成立时确认；生成件共享暂存继续显示保留，不自动删除；额外内容或登记/身份/摘要异常继续停止。桌面重复检查必须比较首次动作的精确登记保留路径及公开输出、确证 already-done，不把合法保留目录视为重复副本。各平台日期 fixture 必须使用真实恢复登记，旧期待自动清理改为确认独立保留的字节及身份；不放宽移交竞争、源对象、历史或无覆盖断言。以上是尚未实际平台验收的候选，不是正式发行。
+
+## dev.59 受保护子项读边界与跨平台回归契约
+
+Windows 完整保管树在目录枚举、摘要读取前后增加有界递归驻留元数据查询，任一子项重解析/离线/未知或超过查询限额拒绝，原目录及中央登记保留；普通负载直接属性未知同样拒绝。测试真实 Windows junction 及未知属性注入不读取隔离负载。查询并非原子化全树访问锁，不宣称可阻挡所有并发驻留变化或同步客户端行为，真实 Windows 仍需验证。按 macOS 新独立原子移动、Windows有原生策略的归档路径更新受影响的旧测试注入点，保持原冲突/超时/竞态/独立字节与撤销断言，不以条件跳过代替实际平台。dev.58 的实际全量及 dev.59 精确回归另记录；未正式发布。

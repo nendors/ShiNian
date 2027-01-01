@@ -149,20 +149,20 @@ test('same-volume fast move keeps its original inode and durable recovery until 
  t.mock.method(filesystem,'unlink',async(file,...args)=>{assert.notEqual(file,f.source);assert.notEqual(file,f.target);return unlink(file,...args);});
  const result=await execute({...f.item,allowFastMove:true}),info=result.copyRecovery;
  assert.equal(result.fastMove,true);assert.ok(info.id);assert.equal((await fs.stat(f.target,{bigint:true})).ino,original.ino);
- if(process.platform==='linux'){assert.ok(info.nativeMove&&info.custodyVersion===2);assert.notEqual(info.quarantinedProof.inoExact,String(original.ino));assert.equal(info.targetProof.inoExact,String(original.ino));}
+ if(['linux','darwin'].includes(process.platform)){assert.ok(info.nativeMove&&info.custodyVersion===2);assert.notEqual(info.quarantinedProof.inoExact,String(original.ino));assert.equal(info.targetProof.inoExact,String(original.ino));}
  else{assert.equal(info.quarantinedProof.inoExact,String(original.ino));assert.equal(info.stagedProof.inoExact,String(original.ino));assert.equal(info.stagedProof.devExact,String(original.dev));}
  assert.equal(info.quarantinedProof.devExact,String(original.dev));
  assert.equal(await read(info.quarantined),'verified original');await assert.rejects(fs.access(f.source));
  assert.equal((await inspectRecoveryTransaction(info.id)).phase,'source-cleanup-finished');
  const history=await fs.open(path.join(f.root,'fast-history.json'),'wx');try{await history.writeFile(JSON.stringify(result));await history.sync();}finally{await history.close();}
  const final=await finalizeVerifiedCopy(result);assert.equal(final.complete,false);assert.equal(await read(f.target),'verified original');assert.equal(await read(info.quarantined),'verified original');
- if(process.platform==='linux'){assert.equal(final.custodyRetained,true);assert.equal((await fs.stat(f.target)).nlink,1);assert.equal((await inspectRecoveryTransaction(info.id)).phase,'custody-retained');}
+ if(['linux','darwin'].includes(process.platform)){assert.equal(final.custodyRetained,true);assert.equal((await fs.stat(f.target)).nlink,1);assert.equal((await inspectRecoveryTransaction(info.id)).phase,'custody-retained');}
  else{assert.equal((await fs.stat(f.target)).nlink,3);assert.equal((await inspectRecoveryTransaction(info.id)).phase,'cleanup-pending');}
 });
 test('same-volume recovery stage must retain original bytes when public source is replaced before final publication',async t=>{
  const f=await fixture(t),fingerprint=filesystem.fingerprint;let staged;
  t.mock.method(filesystem,'fingerprint',async(file,...args)=>{
-  if((process.platform==='linux'?path.basename(file)==='original'&&file.includes('.shinian-verified-move-native-'):path.basename(file)==='incoming')&&!staged){staged=file;await fs.unlink(f.source);await fs.writeFile(f.source,'replacement');}
+  if((['linux','darwin'].includes(process.platform)?path.basename(file)==='original'&&file.includes('.shinian-verified-move-native-'):path.basename(file)==='incoming')&&!staged){staged=file;await fs.unlink(f.source);await fs.writeFile(f.source,'replacement');}
   return fingerprint(file,...args);
  });
  await assert.rejects(execute({...f.item,allowFastMove:true}),e=>e.code==='SOURCE_CLEANUP_FAILED'&&!!e.retainedTarget);

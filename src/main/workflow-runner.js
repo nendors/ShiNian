@@ -304,17 +304,34 @@ async function runWorkflow(item,{executePrimary,protectedRoots=[],watchRoots=[],
  }
 }
 async function cleanupWorkflowRecoveries(item,trash,protectedRoots=[]){
+ const outcomes=[];
  for(const r of item.workflowRecoveries||[]){
-  try{await chain.assertRegistration(r);}catch(error){(item.replacementWarnings??=[]).push({file:r.target,reason:error.message});continue;}
-  if(r.copyRecovery?.id){const result=await finalizeVerifiedCopy(structuredClone(r));if(result?.complete===false)(item.replacementWarnings??=[]).push({file:r.target,reason:'动作链恢复登记尚未清理：'+result.reason});}
+  try{await chain.assertRegistration(r);}catch(error){outcomes.push({record:r,error:error.message});(item.replacementWarnings??=[]).push({file:r.target,reason:error.message});continue;}
+  if(r.copyRecovery?.id){const result=await finalizeVerifiedCopy(structuredClone(r));outcomes.push({record:r,result});if(result?.complete===false)(item.replacementWarnings??=[]).push({file:r.target,reason:'动作链恢复登记尚未清理：'+result.reason});}
   if(r.overwriteRecovery){
-   const result=await finalizeOverwrite(structuredClone(r),trash),oldTarget=path.join(path.dirname(r.overwriteRecovery.root),path.basename(r.overwriteRecovery.previous));
+   const result=await finalizeOverwrite(structuredClone(r),trash),oldTarget=path.join(path.dirname(r.overwriteRecovery.root),path.basename(r.overwriteRecovery.previous));outcomes.push({record:r,result});
    if(!result.complete)(item.replacementWarnings??=[]).push({file:oldTarget,reason:result.reason});
    else{item.pendingRecycle=(item.pendingRecycle||[]).filter(p=>!samePath(p,oldTarget));(item.recycledDuplicates??=[]).push(oldTarget);}
   }
  }
  if(item.workflowStages?.length)item.workflowStageRetention=[];
  for(const stage of item.workflowStages||[]){try{const evidence=await require('./workflow-stage-audit').auditStage(item,stage,protectedRoots);(item.workflowStageRetention??=[]).push(evidence);if(evidence.state==='missing')continue;if(evidence.state==='retained'){(item.replacementWarnings??=[]).push({file:stage.root,reason:'生成暂存含已登记隔离负载，保留恢复证据：'+evidence.recoveryId});continue;}const st=await optionalStat(fs,stage.root);if(!st||!st.isDirectory()||st.isSymbolicLink()||!require('./safe-install').sameObjectId(st,stage.proof)||(await fs.readdir(stage.root)).length)throw Error('恢复暂存尚有内容或身份变化，未删除');await fs.rmdir(stage.root);evidence.state='removed-empty';}catch(error){(item.workflowStageRetention??=[]).push({root:stage.root,state:'blocked',reason:error.message});(item.replacementWarnings??=[]).push({file:stage.root,reason:error.message});}}
+ return outcomes;
+}
+async function verifiedRetainedAliasArtifact(item,last,outcomes){
+ const incomplete=outcomes.filter(x=>x.error||x.result?.complete!==true);
+ if(!incomplete.length)return false;
+ if(incomplete.length!==1||incomplete[0].error)throw Error('Finder替身有未确认的恢复暂存');
+ const {record:r}=incomplete[0],d=r.copyRecovery,stage=item.workflowStageRetention?.find(x=>x.stepIndex===last.index);
+ if(!d?.sourceRoot||d.nativeMove||d.custodyMove||d.nativePublication||d.directory||r.stepIndex!==last.index||r.target!==last.output||stage?.state!=='retained'||stage.recoveryId!==d.id||stage.payload!==d.quarantined||!stage.shared||stage.root!==path.dirname(r.source))throw Error('Finder替身暂存不是已核验的生成负载');
+ const info=await chain.assertRegistration(r);
+ if(info.phase!=='cleanup-pending'||info.locations.quarantined.status!=='present'||info.locations.staged?.status!=='present')throw Error('Finder替身生成负载登记尚未确认');
+ const staged=path.join(d.root,'incoming'),journal=path.join(d.root,'RECOVERY.json'),paths=[[d.root,d.rootProof],[journal,d.journalProof],[d.sourceRoot,d.sourceRootProof],[d.quarantined,d.quarantinedProof],[staged,d.stagedProof],[r.target,d.stagedProof]],stats=await Promise.all(paths.map(([file])=>fs.lstat(file))),{matchesProof}=require('./verified-copy');
+ if(paths.some(([,proof],i)=>!matchesProof(stats[i],proof))||!sameIdentity(stats[3],stats[4])||!sameIdentity(stats[3],stats[5])||stats[3].nlink<2||JSON.stringify((await fs.readdir(d.root)).sort())!==JSON.stringify(['RECOVERY.json','incoming'].sort())||JSON.stringify(await fs.readdir(d.sourceRoot))!==JSON.stringify(['original']))throw Error('Finder替身生成负载身份或清单变化');
+ for(const file of [d.quarantined,staged,r.target])if(await fingerprint(file)!==r.undoFingerprint)throw changedError(file);
+ for(let i=0;i<paths.length;i++)if(!sameRevision(stats[i],await optionalStat(fs,paths[i][0])))throw changedError(paths[i][0]);
+ if((item.replacementWarnings||[]).some(w=>![r.target,stage.root].includes(w.file))||(item.workflowStageRetention||[]).some(x=>['blocked','retained'].includes(x.state)&&x!==stage))throw Error('Finder替身以外存在未确认恢复暂存');
+ return true;
 }
 async function finalizeWorkflow(item,trash,protectedRoots=[],stillAllowed=()=>true){
  if(item.workflowStatus!=='steps-completed')return false;
@@ -393,12 +410,14 @@ async function finalizeWorkflow(item,trash,protectedRoots=[],stillAllowed=()=>tr
  // identity again before declaring the final step complete.
  if(last?.type==='macAlias'&&last.status==='completed'){
   try{
-   await cleanupWorkflowRecoveries(item,trash,protectedRoots);
-   if(item.replacementWarnings?.length)throw Error('Finder替身恢复暂存未全部清理');
-   const archived=await fs.lstat(last.input);
-   if(!sameIdentity(archived,last.shortcutEvidence.targetIdentity)||await fingerprint(last.input)!==last.shortcutEvidence.targetFingerprint||await fingerprint(last.output)!==last.fingerprint)throw changedError(last.input);
+   if(item.replacementWarnings?.length)throw Error('Finder替身已有未确认恢复警告');
+   const outcomes=await cleanupWorkflowRecoveries(item,trash,protectedRoots),retainedArtifact=await verifiedRetainedAliasArtifact(item,last,outcomes);
+   if(item.replacementWarnings?.length&&!retainedArtifact)throw Error('Finder替身恢复暂存未全部核验');
+   const archived=await fs.lstat(last.input),alias=await fs.lstat(last.output);
+   if(archived.nlink!==1||!sameIdentity(archived,last.shortcutEvidence.targetIdentity)||await fingerprint(last.input)!==last.shortcutEvidence.targetFingerprint||await fingerprint(last.output)!==last.fingerprint)throw changedError(last.input);
    const result=await require('./platform-link').verify('macAlias',last.input,last.output);
-   last.shortcutEvidence={...last.shortcutEvidence,...result,postCleanupVerified:true};
+   if(!sameRevision(archived,await optionalStat(fs,last.input))||!sameRevision(alias,await optionalStat(fs,last.output)))throw changedError(last.output);
+   last.shortcutEvidence={...last.shortcutEvidence,...result,postCleanupVerified:true,recoveryArtifactRetained:retainedArtifact};
    journal.update(item.workflowRunId,'done',step,item.workflowSteps);item.workflowStatus='completed';
   }catch(error){
    last.status='failed';last.error=error.message;item.workflowStatus='partial';item.error='Finder替身清理后未通过原生核验；保留全部实际文件：'+error.message;
@@ -411,4 +430,4 @@ async function finalizeWorkflow(item,trash,protectedRoots=[],stillAllowed=()=>tr
  catch(error){item.workflowStatus='history-pending';item.workflowJournalError=error.message;return true;}
  await cleanupWorkflowRecoveries(item,trash,protectedRoots);return true;
 }
-module.exports={verifyShortcutTarget,workflowRevision,checkWorkflowPaths,preflightWorkflow,runWorkflow,finalizeWorkflow};
+module.exports={verifyShortcutTarget,workflowRevision,checkWorkflowPaths,preflightWorkflow,runWorkflow,finalizeWorkflow,verifiedRetainedAliasArtifact};

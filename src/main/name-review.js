@@ -236,12 +236,12 @@ class NameReview{
   await this.assertPending(token);this.tokens.delete(token);
   const check=()=>this.verifyBinding(pending);
   let result,nativeJournal=null;
-  if(process.platform==='linux'){
+  if(['linux','darwin','win32'].includes(process.platform)){
    const bound=require('./in-place-rename-plan'),binding=bound.renameBinding(file,target,stat,pending.parents),item={source:file,target,action:'move',directory:false,conflictPolicy:'skip',inPlaceRename:true,renameBinding:binding};
    if(!pending.birthtimeNsExact||!hasExactIdentity(stat)||stat.nlink!==1)throw Error('人工命名缺少独立精确文件身份，保留原件');
    await bound.assertRenameBinding(item);await check();
    result=await execute(item,check,null,()=>{},null,null,false,{protectedRoots:()=>[...this.roots(),...this.privateRoots()]});
-  }else try{result=await execute({source:file,target,action:'move',directory:false,conflictPolicy:'skip',allowCustodyMove:false},check);}
+  }else try{result=await execute({source:file,target,action:'move',directory:false,conflictPolicy:'skip',allowCustodyMove:false},check,null,()=>{},null,null,false,{protectedRoots:()=>[...this.roots(),...this.privateRoots()]});}
   catch(error){
    const cause=error.code==='MOVE_RETIREMENT_UNSAFE'?error.cause:error;
    const linkError=['UNKNOWN','ENOTSUP','EOPNOTSUPP','EXDEV','EPERM','EACCES','EINVAL'].includes(cause?.code)&&(cause.syscall==='link'||/\blink ['"]/i.test(cause.message||''));

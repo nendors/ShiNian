@@ -68,7 +68,7 @@ test('actual Windows production organizer chooses strict no-link NTFS move and e
  const item=await execute(f.item,null,null,()=>{},()=>actual.fingerprint(f.target),null,false,{protectedRoots:()=>[]});
  assert.equal(item.copyRecovery?.nativeMove,true);assert.equal(item.fastMove,true);assert.equal(item.undoFingerprint,fp);
  const after=await actual.lstat(f.target);assert.equal(after.inoExact,original.inoExact);assert.equal(after.devExact,original.devExact);assert.equal(after.nlink,1);
- assert.equal(await fs.readFile(f.target+':shinian-native','utf8'),'ADS preserved');assert.equal(await actual.fingerprint(f.target),fp);assert.equal((await finalizeVerifiedCopy(item)).complete,true);
+ assert.equal(await fs.readFile(f.target+':shinian-native','utf8'),'ADS preserved');assert.equal(await actual.fingerprint(f.target),fp);const retained=await finalizeVerifiedCopy(item);assert.equal(retained.complete,false,JSON.stringify(retained));assert.equal(retained.custodyRetained,true,JSON.stringify(retained));assert.equal(await actual.fingerprint(item.copyRecovery.quarantined),fp);assert.notEqual((await actual.lstat(item.copyRecovery.quarantined)).inoExact,after.inoExact);assert.equal(await fs.readFile(item.copyRecovery.quarantined+':shinian-native','utf8'),'ADS preserved');
  const deadline=Date.now()+6000;while(!notifications.has(path.basename(f.target))&&Date.now()<deadline)await new Promise(r=>setTimeout(r,50));
  assert.ok(notifications.has(path.basename(f.target)),'real Windows target-directory notification missing');
  console.log('REAL WINDOWS ORGANIZER STRICT NATIVE MOVE AND TARGET EVENT PASS');

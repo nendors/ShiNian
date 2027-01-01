@@ -765,7 +765,7 @@ async function processBatchNow({
         const followupsAllowed=()=>authorizationStillAllowed(item.source,rulesFor(item.source));
         if(!followupsAllowed())completed.replacementWarnings=[...(completed.replacementWarnings||[]),'归档后规则或保护策略变化；已完成的主事务保留，未启动的后续动作停止'];
         if (followupsAllowed() && !completed.noRetireCopies && rulesFor(item.source) !== 'archive' && !completed.suffixCleanup && !completed.syncProtection && !completed.skipSyncDuplicateIndex) {
-          await refreshArchive(completed, config.history, verifiedFiles, trash);
+          await refreshArchive(completed, config.history, verifiedFiles, trash,()=>configStore.config.syncProtectedRoots||[]);
         }
 
         if (followupsAllowed() && !completed.skipped && completed.script) {
@@ -804,6 +804,7 @@ async function processBatchNow({
             removed,
             previous,
             sources: unique,
+            protectedRoots:()=>configStore.config.syncProtectedRoots||[],
           });
           completed.recycledDuplicates = [...(completed.recycledDuplicates || []), ...replacement.recycled];
           completed.replacementWarnings = [...(completed.replacementWarnings || []), ...replacement.warnings];

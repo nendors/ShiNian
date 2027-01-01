@@ -201,7 +201,7 @@ class VersionReview{
    this.guardPath(p.target);if((this.settings().watches||[]).some(root=>contains(root,path.dirname(p.target))||contains(path.dirname(p.target),root)))throw Error('监控范围已变化，不归档');
    await assertDirectoryChain(p.targetParents,this.fileSystem);await this.assertEvidence(p.older);await this.assertEvidence(p.keep);
   };
-  const moved=await execute({source:p.older.file,target:p.target,action:'move',directory:false,conflictPolicy:'skip'},check);
+  const moved=await execute({source:p.older.file,target:p.target,action:'move',directory:false,conflictPolicy:'skip'},check,null,()=>{},null,null,false,{protectedRoots:()=>[...this.roots(),...this.privateRoots()]});
   if(moved.undoFingerprint!==p.older.hash||moved.target!==p.target||moved.skipped)throw Error('旧版本归档未核验成功，请检查恢复中心');
   let keepWarning='';try{await this.assertEvidence(p.keep);}catch{keepWarning='保留版本在归档过程中被外部修改或移走，请重新比较；旧版本已安全归档。';}
   const row={...moved,id:randomUUID(),ruleName:'手动版本归档',versionArchive:true,versionSourceRecordId:p.older.id,versionRelatedKeep:p.keep.file,versionComparedHash:p.keep.hash,versionKeepWarning:keepWarning||undefined,time:new Date().toISOString()};

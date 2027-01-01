@@ -51,7 +51,7 @@ async function cleanupPrivate(info){
 
 async function executeVerifiedCopy(item,sourceStat,validateSource,restoreDates,progress,verifyCopy,{fast=false,requireExistingParent=false,protectedRoots=[]}={}){
  if(item.action==='move'&&fast&&!require('./recovery-registry').isRecoveryRegistryConfigured())throw independentRetirementBlocked();
- if(item.action==='move'&&fast&&process.platform==='linux'&&!item.workflowPlan&&(!item.inPlaceRename||item.renameBinding)&&item.allowCustodyMove!==false&&require('./recovery-registry').isRecoveryRegistryConfigured()){const shared=await require('./native-move').tryLinuxSharedMove(item,sourceStat,validateSource,verifyCopy,{protectedRoots,progress});if(shared)return shared;throw independentRetirementBlocked();}
+ if(item.action==='move'&&fast&&['linux','darwin'].includes(process.platform)&&!item.workflowPlan&&(!item.inPlaceRename||item.renameBinding)&&item.allowCustodyMove!==false&&require('./recovery-registry').isRecoveryRegistryConfigured()){const shared=await require('./native-move').tryPosixBoundMove(item,sourceStat,validateSource,verifyCopy,{protectedRoots,progress});if(shared)return shared;throw independentRetirementBlocked();}
  if(item.action==='move'&&!fast)return require('./custody-move').executeCustodyMove(item,sourceStat,validateSource,restoreDates,progress,verifyCopy,{requireExistingParent});
  require('./cloud-files').assertMacCloudOutside(item.source,item.target);
  const {source,target}=item,parent=path.dirname(target),moving=item.action==='move',operation=moving?'verified-move':'verified-copy';

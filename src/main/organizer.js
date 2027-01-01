@@ -388,7 +388,7 @@ async function execute(item, validateSource = null, restoreDates = null, progres
   if(item.inPlaceRename){
     const current=await fs.lstat(item.source);
     if(!current.isFile()||current.isSymbolicLink()||current.nlink!==1||!require('./safe-install').hasExactIdentity(current)||!samePath(path.dirname(item.source),path.dirname(item.target))||item.action!=='move'||item.conflictPolicy!=='skip'||item.syncProtection||await optionalStat(fs,item.target))throw Error('原地改名执行条件变化，保留原件');
-    if(process.platform==='linux'&&item.renameBinding){
+    if(['linux','darwin'].includes(process.platform)&&item.renameBinding){
       if(item.workflowPlan||item.allowCustodyMove===false)throw require('./verified-copy').independentRetirementBlocked();
       const check=async()=>{await require('./in-place-rename-plan').assertRenameBinding(item);if(validateSource)await validateSource();await require('./in-place-rename-plan').assertRenameBinding(item);};
       await check();return executeVerifiedCopy(item,current,check,null,progress,verifyCopy,{fast:true,requireExistingParent:true,protectedRoots:nativeMovePolicy?.protectedRoots||[]});
@@ -396,7 +396,9 @@ async function execute(item, validateSource = null, restoreDates = null, progres
     if(nativeMovePolicy&&process.platform==='win32'){
       const native=await require('./native-move').tryWindowsNativeMove(item,current,validateSource,verifyCopy,{...nativeMovePolicy,progress});
       if(native)return native;
+      if(item.renameBinding)throw require('./verified-copy').independentRetirementBlocked();
     }
+    if(process.platform==='win32'&&item.renameBinding)throw require('./verified-copy').independentRetirementBlocked();
     return executeVerifiedCopy(item,current,validateSource,null,progress,verifyCopy,{fast:true});
   }
   if(item.syncProtection)return executeSyncArchive(item,validateSource,restoreDates,progress,verifyCopy);
@@ -410,7 +412,7 @@ async function execute(item, validateSource = null, restoreDates = null, progres
   if(item.requireNativeCustody){
     if(process.platform!=='linux'||item.action!=='move'||!stat.isFile()||item.workflowPlan||item.allowFastMove===false||item.allowCustodyMove===false||item.syncProtection||item.conflictPolicy==='overwrite')throw require('./verified-copy').independentRetirementBlocked();
     await require('./verified-copy').checkedParent(item.target,true);
-    const result=await require('./native-move').tryLinuxSharedMove(item,stat,validateSource,verifyCopy,{protectedRoots:nativeMovePolicy?.protectedRoots||[],progress});
+    const result=await require('./native-move').tryPosixBoundMove(item,stat,validateSource,verifyCopy,{protectedRoots:nativeMovePolicy?.protectedRoots||[],progress});
     if(!result||result.copyRecovery?.custodyVersion!==2)throw require('./verified-copy').independentRetirementBlocked();
     return result;
   }

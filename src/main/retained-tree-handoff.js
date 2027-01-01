@@ -31,10 +31,16 @@ async function checked(file,expected,kind){
  return seen.stat;
 }
 function snapshotDigest(tree){return digest(tree.map((entry,i)=>i?entry:Object.fromEntries(Object.entries(entry).filter(([key])=>!['ctimeMs','ctimeNsExact'].includes(key)))));}
+async function assertResident(file,directory){
+ if(process.platform!=='win32')return;
+ const cloud=require('./cloud-files'),attrs=await cloud.readAttributes([file],{recursiveDirectories:directory,timeoutMs:20000});
+ assert(attrs.length===1&&!cloud.isStrictUnknown(attrs[0])&&!cloud.isOnlineOnly(attrs[0]),'Windows保管对象/子项驻留、重解析或离线状态未知，拒绝读取或移交');
+}
 async function treeWitness(file,expected=null,renamed=false){
+ await assertResident(file,true);
  const before=await checked(file,expected?.proof,'directory');
  if(expected)assert(revision(expected.proof,before,renamed),'原保管目录修订变化：'+file);
- const first=await fs.treeSnapshot(file),fingerprint=await fs.fingerprint(file),last=await fs.treeSnapshot(file);
+ const first=await fs.treeSnapshot(file);await assertResident(file,true);const fingerprint=await fs.fingerprint(file),last=await fs.treeSnapshot(file);await assertResident(file,true);
  assert(equalSnapshot(first,last)&&revision(before,await checked(file,before,'directory')),'完整目录读取期间变化');
  const observation={proof:fullProof(before),treeDigest:snapshotDigest(first),fingerprint};
  if(expected)assert(expected.treeDigest===observation.treeDigest&&expected.fingerprint===fingerprint,'完整目录内容或子项身份变化：'+file);
@@ -43,8 +49,9 @@ async function treeWitness(file,expected=null,renamed=false){
 async function payload(file,proof,fingerprint){
  const before=await checked(file,proof);
  assert((before.isFile()||before.isDirectory())&&sameContentRevision(before,proof)&&validFingerprint(fingerprint),'历史对象凭据缺失');
- const tree=before.isDirectory()?await treeWitness(file):null;
- assert((tree?tree.fingerprint:await fs.fingerprint(file))===fingerprint&&revision(before,await checked(file,before)),'历史内容或对象修订变化：'+file);
+ const directory=before.isDirectory(),tree=directory?await treeWitness(file):null;if(!directory)await assertResident(file,false);
+ const actual=tree?tree.fingerprint:await fs.fingerprint(file);if(!directory)await assertResident(file,false);
+ assert(actual===fingerprint&&revision(before,await checked(file,before)),'历史内容或对象修订变化：'+file);
  return fullProof(before);
 }
 async function rawBinding(root,id){

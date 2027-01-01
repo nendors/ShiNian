@@ -72,6 +72,6 @@ async function planInPlaceRename(source,rule,{protectedRoots=[],tokens={}}={}){
  if((await fs.readdir(parent)).some(x=>nameKey(x)===nameKey(next))||await optionalStat(fs,target))return {...base,skipped:'目标同名或等价名称已存在，原件保持不变'};
  for(const {dir,stat} of chain)if(!sameIdentity(stat,await optionalStat(fs,dir)))throw Error('读取期间父目录身份变化');
  if(!sameRevision(current,await optionalStat(fs,source)))throw Error('读取期间原件变化');
- return process.platform==='linux'?{...base,renameBinding:renameBinding(source,target,current,chain)}:base;
+ return ['linux','darwin','win32'].includes(process.platform)?{...base,renameBinding:renameBinding(source,target,current,chain)}:base;
 }
 module.exports={checkedName,validateRenameRule,planInPlaceRename,renameBinding,assertRenameBinding,reverseRenameBinding};

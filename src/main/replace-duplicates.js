@@ -13,7 +13,7 @@ const {changedError}=require('./safe-install');
 function wrappedFingerprint(hash){if(!/^[a-f0-9]{64}$/i.test(hash))throw Error('重复摘要无效');return createHash('sha256').update(JSON.stringify(['','file'])).update(Buffer.from(hash,'hex')).digest('hex');}
 function rememberRetirement(item,data,file){if(data){(item.retireRecoveries??=[]).push(data);(item.pendingRecycle??=[]).push(file);return false;}return true;}
 
-async function refreshArchive(item, history, verifiedFiles, trash) {
+async function refreshArchive(item, history, verifiedFiles, trash,protectedRoots=()=>[]) {
   if (item.skipped || item.directory || item.conflictPolicy !== 'rename' || !item.undoFingerprint) return;
   const active = entry => entry.target && !entry.error && !entry.skipped && !entry.undoneAt && !entry.replacedAt;
   const old = history.find(entry => entry.source && samePath(entry.source, item.source) && active(entry));
@@ -40,14 +40,14 @@ async function refreshArchive(item, history, verifiedFiles, trash) {
     return;
   }
   if (!samePath(item.target, item.preferredTarget)) {
-    await restoreName(item, old.target, verifiedFiles, item.replacementWarnings ??= []);
+    await restoreName(item, old.target, verifiedFiles, item.replacementWarnings ??= [],protectedRoots);
   }
   old.replacedAt = item.time;
   old.replacement = item.target;
 
 }
 
-async function restoreName(item, target, verifiedFiles, warnings) {
+async function restoreName(item, target, verifiedFiles, warnings,protectedRoots=()=>[]) {
   const staged = item.target;
   const proof = verifiedFiles.get(staged);
   try {
@@ -56,7 +56,7 @@ async function restoreName(item, target, verifiedFiles, warnings) {
     const expected=wrappedFingerprint(proof.hash);
     const reverse=await execute({source:staged,target,action:'move'},async()=>{
       if(signature(await filesystem.lstat(staged))!==proof.stamp||await filesystem.fingerprint(staged)!==expected)throw changedError(staged);
-    });
+    },null,()=>{},null,null,false,{protectedRoots});
     if(reverse.undoFingerprint!==expected)throw changedError(target);
     const actual=await filesystem.lstat(target);if(await filesystem.fingerprint(target)!==expected)throw changedError(target);
     item.target=target;
@@ -68,7 +68,7 @@ async function restoreName(item, target, verifiedFiles, warnings) {
 }
 
 // Only run after the new copy is verified. Recycling failures leave both copies.
-async function recycleDuplicates(item,groups,{verifiedFiles,index,trash,removed=new Set(),previous=new Map(),sources=[]}){
+async function recycleDuplicates(item,groups,{verifiedFiles,index,trash,removed=new Set(),previous=new Map(),sources=[],protectedRoots=()=>[]}){
   const recycled=[],retired=[],warnings=[];
   if(!groups?.length)return{recycled,retired,warnings};
   const proof=verifiedFiles.get(item.target);
@@ -93,7 +93,7 @@ async function recycleDuplicates(item,groups,{verifiedFiles,index,trash,removed=
   if (item.conflictPolicy === 'rename' && desiredName
       && !samePath(item.target, desiredName)
       && [...recycled,...retired].some(file => samePath(file, desiredName))) {
-    await restoreName(item, desiredName, verifiedFiles, warnings);
+    await restoreName(item, desiredName, verifiedFiles, warnings,protectedRoots);
     if (samePath(item.target, desiredName)) removed.delete(pathKey(item.target));
   }
   return{recycled,retired,warnings};

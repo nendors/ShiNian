@@ -59,7 +59,7 @@ test('move undo retains reverse transaction and finalizes it after history persi
  assert.equal(r.kind,'move');assert.ok(r.copyRecovery.id);assert.equal(await f.read(f.source),'original');await assert.rejects(fs.access(f.target));assert.equal(await f.read(r.copyRecovery.quarantined),'original');
  await assert.rejects(persistUndoHistory({save:async()=>{throw Error('history pending');}},[result]),/history pending/);assert.equal(await f.read(r.copyRecovery.quarantined),'original');
  await persistUndoHistory({save:async()=>{}},[result]);assert.ok((await fs.stat(r.copyRecovery.root)).isDirectory());assert.equal(await f.read(r.copyRecovery.quarantined),'original');assert.equal(await f.read(f.source),'original');
- if(process.platform==='linux'){assert.notEqual((await fs.stat(r.copyRecovery.quarantined)).ino,(await fs.stat(f.source)).ino);assert.equal((await inspectRecoveryTransaction(r.copyRecovery.id)).phase,'custody-retained');}
+ if(['linux','darwin'].includes(process.platform)){assert.notEqual((await fs.stat(r.copyRecovery.quarantined)).ino,(await fs.stat(f.source)).ino);assert.equal((await inspectRecoveryTransaction(r.copyRecovery.id)).phase,'custody-retained');}
  else{assert.ok((await fs.stat(r.copyRecovery.sourceRoot)).isDirectory());assert.equal((await inspectRecoveryTransaction(r.copyRecovery.id)).phase,'cleanup-pending');}
 });
 test('directory move undo preserves reverse original until history and handles empty directories',async t=>{

@@ -22,6 +22,7 @@ test('日期清单落盘后跨进程核验，主进程不接收逐项 Stat；变
  const checked=await index.check([{source,target:path.join(root,'archive','input')}],new Map([[source,report.snapshot]]));assert.equal(checked.issues.length,0);await index.verifySource(source,checked.snapshots.get(source));
  await fs.appendFile(path.join(source,'file-1.txt'),'changed');await assert.rejects(index.verifySource(source,checked.snapshots.get(source)),{code:'FILE_CHANGED'});
  if(process.platform==='win32'){
+   require('../../src/main/recovery-registry').configureRecoveryRegistry(path.join(root,'recovery-registry'));
    const named=path.join(source,'document-2020年.txt');await fs.writeFile(named,'dated');const report=(await dates.prepare([source],{},false)).get(source);assert.deepEqual(report.errors,[]);
    const {plan,execute}=require('../../src/main/organizer');const item=await plan(source,{destination:path.join(root,'archive'),keywords:[]},false,null,report.info);
    await execute(item,()=>index.verifySource(source,report.snapshot),()=>dates.restore(report,source,item.target));assert.equal((await fs.stat(path.join(item.target,'document-2020年.txt'))).birthtime.getFullYear(),2020);assert.ok(item.undoFingerprint);

@@ -19,11 +19,12 @@ test('名称年份优先，仅匹配带「年」字的独立年份及闰年日�
 test('预览不改时间；实际写回创建日期并在迁移副本中保留，修改日期独立开关',{skip:process.platform!=='win32'},async t=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-dates-')),source=path.join(root,'report-2020年.txt');
   const normalizer=new DateNormalizer();t.after(async()=>{normalizer.close();await fs.rm(root,{recursive:true,force:true});});
+  require('../../src/main/recovery-registry').configureRecoveryRegistry(path.join(root,'recovery-registry'));
   await fs.writeFile(source,'date test');const before=await fs.stat(source);
   const preview=await normalizer.prepare([source],{},true);assert.equal(preview.get(source).proposed,1);assert.equal((await fs.stat(source)).birthtimeMs,before.birthtimeMs);
   const reports=await normalizer.prepare([source]);assert.deepEqual(reports.get(source).errors,[]);assert.equal((await fs.stat(source)).birthtime.getFullYear(),2020);assert.equal((await fs.stat(source)).mtimeMs,before.mtimeMs);
   const item=await plan(source,{destination:path.join(root,'archive'),keywords:[]},false,null,reports.get(source).info);
-  await execute(item,null,()=>normalizer.restore(reports.get(source),source,item.target));assert.equal((await fs.stat(item.target)).birthtime.getFullYear(),2020);assert.equal(await fs.readFile(item.target,'utf8'),'date test');
+  await execute(item,null,()=>normalizer.restore(reports.get(source),source,item.target),()=>{},null,null,false,{protectedRoots:()=>[]});assert.equal((await fs.stat(item.target)).birthtime.getFullYear(),2020);assert.equal(await fs.readFile(item.target,'utf8'),'date test');
   await normalizer.prepare([item.target],{fixModified:true});assert.equal((await fs.stat(item.target)).mtime.getFullYear(),2020);
 });
 test('文件夹写入可关闭，内部文件仍梳理；写入错误保留在报告中',async t=>{

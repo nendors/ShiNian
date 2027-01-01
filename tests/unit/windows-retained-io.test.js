@@ -12,6 +12,9 @@ test('Windows native transport binds full parent chains, exact birthtime, local 
   const p=fixturePayload(i),valid=native.movePayload(p,true);
   assert.equal(valid.type,'preview');assert.equal(valid.object.ino,p.rootProof.inoExact);assert.equal(valid.object.birth,String(BigInt(p.rootProof.birthtimeNsExact)/100n+116444736000000000n));
   assert.equal(valid.target,p.target);assert.equal(valid.targetChain.length,3);
+  const file={...p,rootProof:{...p.rootProof,kind:'file',sizeExact:String(i),mtimeNsExact:p.rootProof.birthtimeNsExact}},fp=native.movePayload(file,false,'file');
+  assert.equal(fp.object.kind,'file');assert.equal(fp.object.size,String(i));assert.equal(fp.object.modified,fp.object.birth);
+  assert.throws(()=>native.movePayload({...file,rootProof:{...file.rootProof,mtimeNsExact:'1'}},false,'file'));assert.throws(()=>native.movePayload({...file,rootProof:{...file.rootProof,sizeExact:'-1'}},false,'file'));
   const body=JSON.stringify({source:p.source,unicode:'恢复原件',i}),marker=native.markerPayload(win.join(p.directory,'receipt.json'),body,p.targetAncestorChain);
   assert.equal(Buffer.from(marker.body,'base64').toString(),body);
   assert.throws(()=>native.movePayload({...p,source:'\\\\server\\share\\private'}));
@@ -33,7 +36,7 @@ async function fixture(t){
  const plan={source,target,directory,rootProof:fullProof(await lstatExact(source)),sourceAncestorChain:await handoff.captureChain(source),targetAncestorChain:await handoff.captureChain(target)};
  return {root,from,directory,source,target,plan};
 }
-test('actual Windows handle-relative no-clobber directory handoff retains exact root and all children',onlyWindows,async t=>{
+test('actual Windows handle-bound no-clobber directory handoff retains exact root and all children',onlyWindows,async t=>{
  const f=await fixture(t);
  await native.previewDirectory(f.plan);await fs.access(f.source);await assert.rejects(fs.access(f.target));
  await native.moveDirectory(f.plan);await assert.rejects(fs.access(f.source));
@@ -63,4 +66,23 @@ test('actual Windows marker create uses an exclusive write-through file and orig
  const displaced=path.join(f.root,'displaced');await fs.rename(f.directory,displaced);await fs.mkdir(f.directory);
  await assert.rejects(native.writeMarker(path.join(f.directory,'new-receipt.json'),body,chain));await assert.rejects(fs.access(path.join(f.directory,'new-receipt.json')));
  assert.equal(await fs.readFile(path.join(displaced,'receipt.json'),'utf8'),body);
+});
+
+test('actual Windows source-handle-bound regular-file move preserves inode, creation, mtime, ADS and collision contents',onlyWindows,async t=>{
+ const f=await fixture(t),source=path.join(f.from,'bound.txt'),target=path.join(f.directory,'bound.txt');
+ await fs.writeFile(source,'ordinary synthetic bytes');await fs.writeFile(source+':shinian-test','alternate stream');
+ const before=fullProof(await lstatExact(source)),plan={source,target,directory:f.directory,sourceProof:before,sourceAncestorChain:await handoff.captureChain(source),targetAncestorChain:await handoff.captureChain(target)};
+ await fs.writeFile(target,'existing competitor');await assert.rejects(native.moveFile(plan));assert.equal(await fs.readFile(target,'utf8'),'existing competitor');assert.equal(await fs.readFile(source,'utf8'),'ordinary synthetic bytes');await fs.unlink(target);
+ await native.moveFile(plan);await assert.rejects(fs.access(source));const after=fullProof(await lstatExact(target));
+ for(const key of ['devExact','inoExact','birthtimeNsExact','mtimeNsExact','sizeExact'])assert.equal(after[key],before[key],key);
+ assert.equal(after.nlink,1);assert.equal(await fs.readFile(target,'utf8'),'ordinary synthetic bytes');assert.equal(await fs.readFile(target+':shinian-test','utf8'),'alternate stream');
+});
+test('actual Windows regular-file handoff refuses replaced source and target parent with no mutation and refuses stale revision',onlyWindows,async t=>{
+ for(const role of ['source','target','revision']){
+  const f=await fixture(t),source=path.join(f.from,'bound.txt'),target=path.join(f.directory,'bound.txt');await fs.writeFile(source,'original');
+  const plan={source,target,directory:f.directory,sourceProof:fullProof(await lstatExact(source)),sourceAncestorChain:await handoff.captureChain(source),targetAncestorChain:await handoff.captureChain(target)};
+  if(role==='revision'){await fs.appendFile(source,' changed');await assert.rejects(native.moveFile(plan));assert.equal(await fs.readFile(source,'utf8'),'original changed');}
+  else{const parent=role==='source'?f.from:f.directory,old=path.join(f.root,'displaced');await fs.rename(parent,old);await fs.mkdir(parent);if(role==='source')await fs.writeFile(source,'competitor');await assert.rejects(native.moveFile(plan));if(role==='source'){assert.equal(await fs.readFile(source,'utf8'),'competitor');assert.equal(await fs.readFile(path.join(old,'bound.txt'),'utf8'),'original');}else assert.equal(await fs.readFile(source,'utf8'),'original');}
+  await assert.rejects(fs.access(target));
+ }
 });

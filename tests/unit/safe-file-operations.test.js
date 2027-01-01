@@ -275,15 +275,15 @@ test('no-clobber: source path replaced immediately before link, never delete rep
 test('ordinary fast move: target created immediately before exclusive publication, preserve both originals',async t=>{
  const root=await fixture(t),source=path.join(root,'source.txt'),target=path.join(root,'target.txt');
  await fs.writeFile(source,'incoming');const link=filesystem.link;let injected=0;
- if(process.platform==='linux'){
+ if(['linux','darwin'].includes(process.platform)){
   const handoff=require('../../src/main/custody-handoff'),bound=handoff.moveBound;
   t.mock.method(handoff,'moveBound',async args=>{if(args.target===target){injected++;await fs.writeFile(target,'competitor',{flag:'wx'});}return bound(args);});
  }else t.mock.method(filesystem,'link',async(from,to)=>{if(to===target){injected++;await fs.writeFile(to,'competitor',{flag:'wx'});}return link(from,to);});
  let recovery;
- await assert.rejects(execute({source,target,action:'move'}),e=>{recovery=e.retainedTarget;return process.platform==='linux'?e.code==='SOURCE_CLEANUP_FAILED'&&!!recovery:e.code==='EEXIST';});
+ await assert.rejects(execute({source,target,action:'move'}),e=>{recovery=e.retainedTarget;return ['linux','darwin'].includes(process.platform)?e.code==='SOURCE_CLEANUP_FAILED'&&!!recovery:e.code==='EEXIST';});
  assert.equal(injected,1);
  assert.equal(await fs.readFile(source,'utf8'),'incoming');assert.equal(await fs.readFile(target,'utf8'),'competitor');
- if(process.platform==='linux'){
+ if(['linux','darwin'].includes(process.platform)){
   const retained=path.join(recovery,'original');assert.equal(await fs.readFile(retained,'utf8'),'incoming');assert.notEqual((await fs.stat(retained)).ino,(await fs.stat(source)).ino);
   const tx=(await registry.listRecoveryTransactions()).transactions;assert.ok(tx.some(r=>r.phase==='recovery-required'&&r.locations.quarantined.status==='present'));
  }

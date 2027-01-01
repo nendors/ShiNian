@@ -162,19 +162,19 @@ test('unsupported hardlink UNKNOWN uses native exclusive same-directory rename, 
  await f.review.scan(root,true);const p=await f.review.prepare(f.review.list({scope:'selected'}).items[0].id);
  const service=require('../../src/main/filesystem');let calls=0;t.mock.method(service,'link',async()=>{calls++;throw Object.assign(Error("UNKNOWN: unknown error, link 'synthetic'"),{code:'UNKNOWN',syscall:'link'});});
  const before=await fs.stat(file,{bigint:true}),done=await f.review.confirm(p.token,'独占改名测试通知.txt',false);assert.equal(await fs.readFile(done.updated.target,'utf8'),'标题：独占改名测试通知');await assert.rejects(fs.access(file));
- if(process.platform==='linux'){assert.equal(calls,0);const d=done.updated.copyRecovery;assert.ok(d.nativeMove&&d.custodyVersion===2);assert.equal((await fs.stat(done.updated.target,{bigint:true})).ino,before.ino);assert.equal(await fs.readFile(d.quarantined,'utf8'),'标题：独占改名测试通知');assert.notEqual((await fs.stat(d.quarantined,{bigint:true})).ino,before.ino);}
+ if(['linux','darwin','win32'].includes(process.platform)){assert.equal(calls,0);const d=done.updated.copyRecovery;assert.ok(d.nativeMove&&d.custodyVersion===2);assert.equal((await fs.stat(done.updated.target,{bigint:true})).ino,before.ino);assert.equal(await fs.readFile(d.quarantined,'utf8'),'标题：独占改名测试通知');assert.notEqual((await fs.stat(d.quarantined,{bigint:true})).ino,before.ino);}
  else{assert.equal(calls,1);assert.equal(done.updated.nativeNameRename,true);}
  const reversed=await undo(done.updated);await persistUndoHistory({save:async()=>{}},[reversed]);assert.equal(await fs.readFile(file,'utf8'),'标题：独占改名测试通知');await assert.rejects(fs.access(done.updated.target));
- if(process.platform==='linux'){assert.equal(reversed.undoRecovery.kind,'move');const d=reversed.undoRecovery.copyRecovery;assert.equal((await inspectRecoveryTransaction(d.id)).phase,'custody-retained');assert.equal(await fs.readFile(d.quarantined,'utf8'),'标题：独占改名测试通知');}
+ if(['linux','darwin','win32'].includes(process.platform)){assert.equal(reversed.undoRecovery.kind,'move');const d=reversed.undoRecovery.copyRecovery;assert.equal((await inspectRecoveryTransaction(d.id)).phase,'custody-retained');assert.equal(await fs.readFile(d.quarantined,'utf8'),'标题：独占改名测试通知');}
  else{assert.equal(reversed.undoRecovery.kind,'rename');assert.equal((await inspectRecoveryTransaction(reversed.undoRecovery.id)).phase,'completed');}
 });
 test('unsupported link fallback does not execute if a competing target arrives',async t=>{
  const f=await fixture(t),file=await f.add('x','untitled.txt','original bytes'),target=path.join(f.dir,'existing.txt');const p=await f.review.prepare('x');
  const service=require('../../src/main/filesystem');let calls=0,recovery;
- if(process.platform==='linux'){const handoff=require('../../src/main/custody-handoff'),move=handoff.moveBound;t.mock.method(handoff,'moveBound',async plan=>{calls++;await fs.writeFile(target,'competing',{flag:'wx'});return move(plan);});}
+ if(['linux','darwin','win32'].includes(process.platform)){const win=process.platform==='win32',handoff=win?require('../../src/main/windows-retained-io'):require('../../src/main/custody-handoff'),method=win?'moveFile':'moveBound',move=handoff[method];t.mock.method(handoff,method,async plan=>{calls++;await fs.writeFile(target,'competing',{flag:'wx'});return move(plan);});}
  else t.mock.method(service,'link',async()=>{calls++;await fs.writeFile(target,'competing',{flag:'wx'});throw Object.assign(Error("UNKNOWN: unknown error, link 'synthetic'"),{code:'UNKNOWN',syscall:'link'});});
  await assert.rejects(f.review.confirm(p.token,'existing.txt',false),e=>{recovery=e.retainedTarget;return true;});assert.equal(calls,1);assert.equal(await fs.readFile(file,'utf8'),'original bytes');assert.equal(await fs.readFile(target,'utf8'),'competing');
- if(process.platform==='linux'){assert.ok(recovery);assert.equal(await fs.readFile(path.join(recovery,'original'),'utf8'),'original bytes');}
+ if(['linux','darwin','win32'].includes(process.platform)){assert.ok(recovery);assert.equal(await fs.readFile(path.join(recovery,'original'),'utf8'),'original bytes');}
 });
 test('unsupported link fallback retains durable rename recovery journal when history storage fails',async t=>{
  const f=await fixture(t),root=await fs.mkdtemp(path.join(os.tmpdir(),'shinian-exclusive-fault-'));t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
@@ -184,7 +184,7 @@ test('unsupported link fallback retains durable rename recovery journal when his
  await assert.rejects(f.review.confirm(p.token,'renamed.txt',false),/history failure/);
  assert.equal(await fs.readFile(path.join(root,'renamed.txt'),'utf8'),'original bytes');
  const names=await fs.readdir(root);
- if(process.platform==='linux'){const retained=names.find(n=>n.startsWith('.shinian-verified-move-native-'));assert.ok(retained);assert.equal(await fs.readFile(path.join(root,retained,'original'),'utf8'),'original bytes');assert.equal((await inspectRecoveryTransaction(retained.slice('.shinian-verified-move-native-'.length))).phase,'source-cleanup-finished');}
+ if(['linux','darwin','win32'].includes(process.platform)){const retained=names.find(n=>n.startsWith('.shinian-verified-move-native-'));assert.ok(retained);assert.equal(await fs.readFile(path.join(root,retained,'original'),'utf8'),'original bytes');assert.equal((await inspectRecoveryTransaction(retained.slice('.shinian-verified-move-native-'.length))).phase,'source-cleanup-finished');}
  else assert.ok(names.some(n=>n.startsWith('.shinian-rename-recovery-')));
 });
 
@@ -300,16 +300,16 @@ test('exclusive name fallback keeps original ancestor evidence even if replaced 
  const f=await boundPreviewFixture(t),native=require('../../src/main/rename-history'),rename=native.renameHistoryEntries;
  t.mock.method(f.system,'link',async()=>{throw Object.assign(Error('link unsupported'),{code:'ENOTSUP',syscall:'link'});});
  let called=0,recovery;
- if(process.platform==='linux'){const handoff=require('../../src/main/custody-handoff'),move=handoff.moveBound;t.mock.method(handoff,'moveBound',async plan=>{called++;await f.replaceAncestor();return move(plan);});}
+ if(['linux','darwin','win32'].includes(process.platform)){const win=process.platform==='win32',handoff=win?require('../../src/main/windows-retained-io'):require('../../src/main/custody-handoff'),method=win?'moveFile':'moveBound',move=handoff[method];t.mock.method(handoff,method,async plan=>{called++;await f.replaceAncestor();return move(plan);});}
  else t.mock.method(native,'renameHistoryEntries',async(...args)=>{called++;await f.replaceAncestor();return rename(...args);});
- await assert.rejects(f.review.confirm(f.preview.token,'report.txt',false),e=>{recovery=e.retainedTarget;return process.platform==='linux'?e.code==='SOURCE_CLEANUP_FAILED'&&!!recovery:/目录身份已变化/.test(e.message);});assert.equal(called,1);await f.unchanged();
- if(process.platform==='linux'){assert.equal(await fs.readFile(path.join(recovery,'original'),'utf8'),'same original bytes');const id=path.basename(recovery).slice('.shinian-verified-move-native-'.length);assert.equal((await inspectRecoveryTransaction(id)).phase,'recovery-required');}
+ await assert.rejects(f.review.confirm(f.preview.token,'report.txt',false),e=>{recovery=e.retainedTarget;return ['linux','darwin','win32'].includes(process.platform)?e.code==='SOURCE_CLEANUP_FAILED'&&!!recovery:/目录身份已变化/.test(e.message);});assert.equal(called,1);await f.unchanged();
+ if(['linux','darwin','win32'].includes(process.platform)){assert.equal(await fs.readFile(path.join(recovery,'original'),'utf8'),'same original bytes');const id=path.basename(recovery).slice('.shinian-verified-move-native-'.length);assert.equal((await inspectRecoveryTransaction(id)).phase,'recovery-required');}
  else assert.deepEqual((await fs.readdir(path.dirname(f.source))).sort(),['untitled.txt']);
 });
 test('safe native same-directory exclusive fallback still works for failed ENOTSUP hardlink, not independent-copy retirement',async t=>{
  const f=await boundPreviewFixture(t);let links=0;t.mock.method(f.system,'link',async()=>{links++;throw Object.assign(Error('link unsupported'),{code:'ENOTSUP',syscall:'link'});});
  const result=await f.review.confirm(f.preview.token,'report.txt',false);
- if(process.platform==='linux'){assert.equal(links,0);const d=result.updated.nameReviewRecovery.copyRecovery;assert.ok(d.nativeMove&&d.custodyVersion===2);assert.equal(await fs.readFile(d.quarantined,'utf8'),'same original bytes');assert.notEqual((await fs.stat(d.quarantined)).ino,(await fs.stat(f.target)).ino);}
+ if(['linux','darwin','win32'].includes(process.platform)){assert.equal(links,0);const d=result.updated.nameReviewRecovery.copyRecovery;assert.ok(d.nativeMove&&d.custodyVersion===2);assert.equal(await fs.readFile(d.quarantined,'utf8'),'same original bytes');assert.notEqual((await fs.stat(d.quarantined)).ino,(await fs.stat(f.target)).ino);}
  else{assert.equal(links,1);assert.equal(result.updated.nativeNameRename,true);}
  assert.equal(await fs.readFile(f.target,'utf8'),'same original bytes');await assert.rejects(fs.access(f.source));assert.equal(f.saved(),1);
 });

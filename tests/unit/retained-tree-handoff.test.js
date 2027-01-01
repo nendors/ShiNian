@@ -114,3 +114,20 @@ test('if witness is unavailable after an actual move, remaining intent and recei
  assert.equal((await f.registry.previewEmpty(f.id)).eligible,false);await assert.rejects(f.registry.dismissAbsent(f.id));await assert.rejects(f.registry.folderFor(f.id));
  assert.equal(await f.read(path.join(a.plan.target,'original')),'new data');assert.equal(await f.read(f.target),'new data');
 });
+
+test('actual Windows retained-tree descendant reparse metadata is refused before content reads, preserves both trees',{skip:process.platform!=='win32'},async t=>{
+ const f=await fixture(t),outside=path.join(f.root,'unrelated'),link=path.join(f.d.quarantined,'nested','junction');
+ await fs.mkdir(outside);await fs.writeFile(path.join(outside,'external.txt'),'untouched external bytes');await fs.symlink(outside,link,'junction');
+ const cloud=require('../../src/main/cloud-files'),attrs=await cloud.readAttributes([f.d.sourceRoot],{recursiveDirectories:true});
+ assert.equal(attrs.length,1);assert.ok(cloud.isOnlineOnly(attrs[0])||cloud.isStrictUnknown(attrs[0]),'nested reparse was not recognized by actual Windows metadata');
+ await assert.rejects(tree.prepare(f.registryRoot,{id:f.id,role:'source-root',directory:f.retainedS}));
+ assert.equal(await fs.readFile(path.join(outside,'external.txt'),'utf8'),'untouched external bytes');assert.ok((await fs.lstat(link)).isSymbolicLink());assert.equal(await f.read(f.d.quarantined),'new data');assert.equal(await f.read(f.target),'new data');
+ assert.deepEqual(await fs.readdir(f.retainedS),[]);
+});
+test('actual Windows unknown retained metadata fails closed without streaming the retained payload',{skip:process.platform!=='win32'},async t=>{
+ const f=await fixture(t),cloud=require('../../src/main/cloud-files'),system=require('../../src/main/filesystem'),read=cloud.readAttributes,hash=system.fingerprint;let denied=0,unsafeReads=0;
+ t.mock.method(cloud,'readAttributes',async(files,options)=>{if(files.includes(f.d.sourceRoot)||files.includes(f.d.quarantined)){denied++;return files.map(()=>0);}return read(files,options);});
+ t.mock.method(system,'fingerprint',async(file,...args)=>{if(file===f.d.sourceRoot||file===f.d.quarantined)unsafeReads++;return hash(file,...args);});
+ await assert.rejects(tree.prepare(f.registryRoot,{id:f.id,role:'source-root',directory:f.retainedS}));
+ assert.ok(denied>0);assert.equal(unsafeReads,0);assert.equal(await f.read(f.d.quarantined),'new data');assert.equal(await f.read(f.target),'new data');assert.deepEqual(await fs.readdir(f.retainedS),[]);
+});

@@ -45,7 +45,7 @@ async function verifyPlan(root,plan,roots){
 }
 async function sameParents(plan){assert(sameIdentity(plan.sourceParent,await stat(path.dirname(plan.source),'directory'))&&sameIdentity(plan.targetParent,await stat(plan.directory,'directory')),'移交目录身份已变化，保留登记');if(plan.sourceAncestorChain||plan.targetAncestorChain){assert(validParentChain(plan.source,plan.sourceAncestorChain)&&validParentChain(plan.target,plan.targetAncestorChain),'移交完整原目录身份凭据缺失');await require('./verified-copy').assertDirectoryChain(plan.sourceAncestorChain);await require('./verified-copy').assertDirectoryChain(plan.targetAncestorChain);}}
 async function renameBound(plan,directory=false){
- const helper=path.join(__dirname,'platform',process.platform==='darwin'&&directory?'macos':'linux','handoff-rename');
+ const helper=path.join(__dirname,'platform',process.platform==='darwin'?'macos':'linux','handoff-rename');
  await stat(helper,'file');
  const encode=chain=>chain.flatMap(({dir,st},i)=>[i?path.basename(dir):'/',st.devExact,st.inoExact]);
  const both=plan.sourceAncestorChain||plan.targetAncestorChain;

@@ -61,9 +61,9 @@ async function undo(item) {
       if(rows.length!==1||rows[0].target!==item.source||await fingerprint(item.source)!==item.undoFingerprint)throw Error('独占撤销未核验，请检查恢复中心');
       undoRecovery={kind:'rename',journal:rows.recoveryJournal,id:rows.recoveryTransactionId};
     }else{
-      const bound=process.platform==='linux'&&(!manual&&(item.renameBinding||item.copyRecovery?.renameBinding)||manual&&require('../shared/path-key').samePath(path.dirname(item.target),path.dirname(item.source)));
+      const bound=['linux','darwin','win32'].includes(process.platform)&&(!manual&&(item.renameBinding||item.copyRecovery?.renameBinding)||manual&&require('../shared/path-key').samePath(path.dirname(item.target),path.dirname(item.source)));
       const renameBinding=bound?await require('./in-place-rename-plan').reverseRenameBinding(manual||item,item.source):null;
-      const reversed=await execute({ source:item.target,target:item.source,action:'move',...(item.inPlaceRename||renameBinding?{inPlaceRename:true,conflictPolicy:'skip',...(renameBinding?{renameBinding}:{})}:{}) }, confirmUnchanged);
+      const reversed=await execute({ source:item.target,target:item.source,action:'move',...(item.inPlaceRename||renameBinding?{inPlaceRename:true,conflictPolicy:'skip',...(renameBinding?{renameBinding}:{})}:{}) }, confirmUnchanged,null,()=>{},null,null,false,(item.copyRecovery?.nativeMove||renameBinding)&&process.platform==='win32'?{protectedRoots:()=>require('./cloud-files').syncRoots()}:null);
       if(reversed.copyRecovery?.id)undoRecovery={kind:'move',source:reversed.source,target:reversed.target,copyRecovery:reversed.copyRecovery,undoFingerprint:reversed.undoFingerprint};
     }
     if(item.tagsBefore&&process.platform==='darwin')try{await writeTags(item.source,item.tagsBefore);}catch(e){undoTagError=e.message;}

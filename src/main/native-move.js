@@ -21,21 +21,21 @@ function nativeEligible(item,stat,protectedRoots=[]){
 }
 async function syncDir(file){if(process.platform==='win32')return;const h=await native.open(file,'r');try{await h.sync();}finally{await h.close();}}
 async function requirePhase(id,name,detail){if(!await markRecovery(id,name,detail))throw Error('原生移动恢复登记未确认，停止操作');}
-async function executeNativeMove(item,sourceStat,validateSource,verifyCopy,{protectedRoots=[],residentCheck,moveExclusive,progress=()=>{}}={}){
+async function executeNativeMove(item,sourceStat,validateSource,verifyCopy,{protectedRoots=[],residentCheck,moveExclusive,progress=()=>{},boundMove=false}={}){
  if(!nativeEligible(item,sourceStat,protectedRoots)||typeof residentCheck!=='function'||typeof moveExclusive!=='function')throw Error('原生安全移动前置条件未满足');
  const {source,target}=item,sourceParents=await checkedParent(source),parents=await checkedParent(target);
  const sameVolume=()=>[sourceParents.at(-1).st,parents.at(-1).st].every(s=>hasExactIdentity(s)&&s.devExact===sourceStat.devExact);
  if(!sameVolume())throw Error('原生安全移动只支持可确认同卷');
  // Source and destination parent, not an absent destination, must be
  // verified resident and not reparse/sync paths by the caller's checker.
- const guardParents=async()=>{await recheck(sourceParents);await recheck(parents);if(process.platform==='linux'){await assertDirectoryChain(sourceParents);await assertDirectoryChain(parents);}await residentCheck([...new Set([...sourceParents.map(x=>x.dir),...parents.map(x=>x.dir)])]);};
+ const guardParents=async()=>{await recheck(sourceParents);await recheck(parents);if(['linux','darwin'].includes(process.platform)||boundMove){await assertDirectoryChain(sourceParents);await assertDirectoryChain(parents);}await residentCheck([...new Set([...sourceParents.map(x=>x.dir),...parents.map(x=>x.dir)])]);};
  await guardParents();await residentCheck([source]);if(validateSource)await validateSource();
  if(!sameRevision(sourceStat,await optionalStat(fs,source))||!singleFile(await optionalStat(fs,source)))throw changedError(source);
  if(await optionalStat(fs,target))throw existsError(target);
  const fingerprint=await fs.fingerprint(source);
  if(validateSource)await validateSource();if(!sameRevision(sourceStat,await optionalStat(fs,source)))throw changedError(source);
  const id=randomUUID(),root=path.join(path.dirname(source),'.shinian-verified-move-native-'+id),quarantined=path.join(root,'original'),journal=path.join(root,'RECOVERY.json');
- const encodeParents=chain=>chain.map(({dir,st})=>({dir,st:{...proofOf(st),birthtimeNsExact:st.birthtimeNsExact}})),workflowBinding=(process.platform==='linux'||item.requireNativeCustody)&&!item.renameBinding?{version:1,sourceParents:encodeParents(sourceParents),targetParents:encodeParents(parents)}:null;
+ const encodeParents=chain=>chain.map(({dir,st})=>({dir,st:{...proofOf(st),birthtimeNsExact:st.birthtimeNsExact}})),workflowBinding=(['linux','darwin'].includes(process.platform)||item.requireNativeCustody||boundMove)&&!item.renameBinding?{version:1,sourceParents:encodeParents(sourceParents),targetParents:encodeParents(parents)}:null;
  const custodyBytes=sourceStat.size+256*1024*1024,record={id,operation:'native-move',root,journal,source,target,quarantined,sourceProof:{...proofOf(sourceStat),birthtimeNsExact:sourceStat.birthtimeNsExact},custodyVersion:2,custody:quarantined,custodyBytes,custodyPayloadBytes:custodyBytes,...(item.renameBinding?{renameBinding:item.renameBinding}:workflowBinding?{workflowBinding}:{})};
  let journalStat=null,registration=null,rootStat=null;
  const guard=async()=>{await guardParents();if(item.renameBinding)await require('./verified-copy').assertDirectoryChain(item.renameBinding.parents);if(!sameIdentity(rootStat,await optionalStat(fs,root)))throw changedError(root);await residentCheck([root]);};
@@ -101,7 +101,7 @@ async function finalizeNativeMove(item,{protectedRoots=()=>[]}={}){
   const root=data.root,journal=path.join(root,'RECOVERY.json'),quarantined=path.join(root,'original'),sourceParents=await checkedParent(item.source),parents=await checkedParent(item.target);
   await recheck(sourceParents);await recheck(parents);
   const guardOriginal=async()=>{
-   if(process.platform!=='linux'||data.custodyVersion!==2||data.renameBinding)return;
+   if(data.custodyVersion!==2||data.renameBinding||!['linux','darwin'].includes(process.platform)&&!data.workflowBinding)return;
    const {record}=await require('./recovery-registry').nativeChainRegistration(data.id);
    if(record.source!==item.source||record.target!==item.target||record.root!==data.root||JSON.stringify(record.workflowBinding)!==JSON.stringify(data.workflowBinding))throw Error('原始移动登记或完整父链证明已变化');
    if(record.workflowBinding){await assertDirectoryChain(record.workflowBinding.sourceParents);await assertDirectoryChain(record.workflowBinding.targetParents);}
@@ -146,10 +146,15 @@ async function tryWindowsNativeMove(item,stat,validateSource,verifyCopy,{protect
  try{await native.probeWindowsSameVolumeExclusive(item.source,item.target);}
  catch(error){if(error.code==='ENOTSUP'||error.code==='EXDEV')return null;throw error;}
  await residentCheck([...new Set([item.source,...sourceParents.map(x=>x.dir),...parents.map(x=>x.dir)])]);
- return executeNativeMove(item,stat,validateSource,verifyCopy,{protectedRoots:roots,residentCheck,moveExclusive:native.moveWindowsSameVolumeExclusive,progress});
+ const moveExclusive=async(from,to,sourceStat)=>{
+  await residentCheck([from,path.dirname(to)]);await assertDirectoryChain(sourceParents);await assertDirectoryChain(parents);
+  if(item.renameBinding)await require('./in-place-rename-plan').assertRenameBinding(item);
+  await require('./windows-retained-io').moveFile({source:from,target:to,directory:path.dirname(to),sourceAncestorChain:sourceParents,targetAncestorChain:parents,sourceProof:{...proofOf(sourceStat),birthtimeNsExact:sourceStat.birthtimeNsExact}});
+ };
+ return executeNativeMove(item,stat,validateSource,verifyCopy,{protectedRoots:roots,residentCheck,moveExclusive,progress,boundMove:true});
 }
-async function tryLinuxSharedMove(item,stat,validateSource,verifyCopy,{protectedRoots=[],progress=()=>{}}={}){
- if(process.platform!=='linux'||item.workflowPlan||item.inPlaceRename&&!item.renameBinding||item.allowCustodyMove===false||!require('./recovery-registry').isRecoveryRegistryConfigured())return null;
+async function tryPosixBoundMove(item,stat,validateSource,verifyCopy,{protectedRoots=[],progress=()=>{}}={}){
+ if(!['linux','darwin'].includes(process.platform)||item.workflowPlan||item.inPlaceRename&&!item.renameBinding||item.allowCustodyMove===false||!require('./recovery-registry').isRecoveryRegistryConfigured())return null;
  const currentRoots=()=>[...new Set([...(typeof protectedRoots==='function'?protectedRoots():protectedRoots),...require('./cloud-files').syncRoots()])];
  if(item.allowCustodyMove===false||!nativeEligible(item,stat,currentRoots()))throw require('./verified-copy').independentRetirementBlocked();
  const sourceParents=await checkedParent(item.source),parents=await checkedParent(item.target),sourceParent=sourceParents.at(-1).st,targetParent=parents.at(-1).st;
@@ -166,4 +171,4 @@ async function tryLinuxSharedMove(item,stat,validateSource,verifyCopy,{protected
  };
  return executeNativeMove(item,stat,validateSource,verifyCopy,{protectedRoots:currentRoots(),residentCheck,moveExclusive,progress});
 }
-module.exports={executeNativeMove,finalizeNativeMove,nativeEligible,tryWindowsNativeMove,tryLinuxSharedMove};
+module.exports={executeNativeMove,finalizeNativeMove,nativeEligible,tryWindowsNativeMove,tryPosixBoundMove};
