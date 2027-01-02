@@ -164,7 +164,7 @@ jobs:
           $baseline = '2.0.0'
           "HAZEL_UPGRADE_BASELINE_VERSION=$baseline" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\hazel-baseline" | Out-Null
-          gh release download "v$baseline" --repo "${{ github.repository }}" --pattern "ShiNian-2.0.0-Setup-original.exe" --dir "$env:RUNNER_TEMP\hazel-baseline"
+          gh release download "v$baseline" --repo "nendors/ShiNian-upgrade-baseline" --pattern "ShiNian-2.0.0-Setup-original.exe" --dir "$env:RUNNER_TEMP\hazel-baseline"
           if ((Get-FileHash "$env:RUNNER_TEMP\hazel-baseline\ShiNian-2.0.0-Setup-original.exe" -Algorithm SHA256).Hash.ToLowerInvariant() -ne "749719849615d25ff9aa9cf7d1bef54c226dddaed467fb2ef1f3bc12ffe78084") { throw "Official baseline digest mismatch" }
       - name: Real installed upgrade, history and uninstall/reinstall
         env:
